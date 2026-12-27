@@ -67,14 +67,15 @@ Read-Heavy automatique au plus proche par latence RTT** :
    cp .env.example .env
    chmod 600 .env
    ```
-   - Renseignez `DATABASE_URL` avec l'URI **Transaction Pooler (`region-primary`, port `6543`)** de votre
-     projet Supabase (`example-project`). TLS (`ssl=require`) et `prepare=false` sont activés
-     automatiquement, et `ROW LEVEL SECURITY` verrouille l'API publique PostgREST.
+   - Renseignez `DATABASE_URL` avec l'URI **Session Pooler (`aws-0-region.pooler.supabase.com`,
+     port `5432`, IPv4)** de votre projet Supabase (`example-project`). TLS (`ssl=require`) et
+     `prepare=false` sont activés automatiquement, et `ROW LEVEL SECURITY` verrouille l'API publique
+     PostgREST.
    - Définissez des mots de passe forts (`openssl rand -hex 32`) pour `REPLICA_PG_PASSWORD`,
      `REDIS_PASSWORD`, `OAUTH_SYBIL_PEPPER` et `NEWS_WEBHOOK_SECRET`.
    - Choisissez le mode de synchronisation `DATABASE_FANOUT_MODE` :
-     - `app_async_fanout` _(par défaut, fonctionne immédiatement en IPv4 via le Pooler `:6543`)_ :
-       propage chaque écriture de façon asynchrone vers le réplica Réplica et diffuse
+     - `app_async_fanout` _(par défaut, fonctionne immédiatement en IPv4 via le Session Pooler
+       `:5432`)_ : propage chaque écriture de façon asynchrone vers le réplica Réplica et diffuse
        l'invalidation de cache sur Redis Pub/Sub.
      - `logical_wal` _(réplication logique native PostgreSQL 17 `pgoutput`)_ : exécutez une fois
        [01_primary_publication.sql](packages/shared/src/db/replication/01_primary_publication.sql)

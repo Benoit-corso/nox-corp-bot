@@ -35,8 +35,9 @@ export function resolvePostgresConnectionOptions(databaseUrl: string): ResolvedP
   const isSupabase = host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
   const requireSsl = isSupabase || sslMode === "require" || sslMode === "verify-full";
 
-  const isTransactionPooler = port === "6543" || host.endsWith(".pooler.supabase.com") ||
-    pgbouncer === "true";
+  // Seul le mode "transaction" (port 6543 / pgbouncer=true) est incompatible avec les requêtes
+  // préparées nommées. Le Session Pooler Supabase (port 5432) les supporte.
+  const isTransactionPooler = port === "6543" || pgbouncer === "true";
 
   return {
     ssl: requireSsl ? "require" : false,

@@ -53,7 +53,18 @@ sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhèr
 ## [0.2.0] - 2026-12-27
 
 ### Ajouté
-- **Routeur PostgreSQL Multi-Région (`MultiRegionStore`)** : routage automatique *Read-Heavy* vers la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary` Supabase Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur VPS Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
-- **Cohérence *Read-Your-Own-Writes* (`WriteFence`) & Cache L1 Fan-Out** : barrière temporelle post-écriture par entité absorbant le délai transcontinental (~180 ms) et invalidation de cache inter-instances via Redis Pub/Sub (`store.cache_invalidate`).
-- **Double Mécanisme de Réplication & Fan-Out** : support du mode applicatif asynchrone `app_async_fanout` (compatible IPv4 Supavisor Pooler `:6543`) et des scripts SQL natifs PostgreSQL 17 Logical Replication (`pgoutput` TLS : `01_primary_publication.sql` et `02_replica_subscription.sql`).
-- **Réplica Privé Durci Réplica (`docker-compose.prod.yml`)** : ajout du conteneur privé `postgres_replica` (`wal_level=logical`, `scram-sha-256`, zéro port exposé publiquement) et exposition de la télémétrie RTT multi-région sur `GET /health`.
+
+- **Routeur PostgreSQL Multi-Région (`MultiRegionStore`)** : routage automatique _Read-Heavy_ vers
+  la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary` Supabase
+  Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur VPS
+  Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
+- **Cohérence _Read-Your-Own-Writes_ (`WriteFence`) & Cache L1 Fan-Out** : barrière temporelle
+  post-écriture par entité absorbant le délai transcontinental (~180 ms) et invalidation de cache
+  inter-instances via Redis Pub/Sub (`store.cache_invalidate`).
+- **Double Mécanisme de Réplication & Fan-Out** : support du mode applicatif asynchrone
+  `app_async_fanout` (compatible IPv4 Supavisor Pooler `:6543`) et des scripts SQL natifs PostgreSQL
+  17 Logical Replication (`pgoutput` TLS : `01_primary_publication.sql` et
+  `02_replica_subscription.sql`).
+- **Réplica Privé Durci Réplica (`docker-compose.prod.yml`)** : ajout du conteneur privé
+  `postgres_replica` (`wal_level=logical`, `scram-sha-256`, zéro port exposé publiquement) et
+  exposition de la télémétrie RTT multi-région sur `GET /health`.
