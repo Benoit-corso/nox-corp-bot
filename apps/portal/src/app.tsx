@@ -404,6 +404,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
 <head>
   <meta charset="utf-8" />
   <title>${title}</title>
+  <meta name="theme-color" content="#5865F2" />
+  <meta property="og:site_name" content="${escapeHtml(card.platform.toUpperCase())}" />
   <meta property="og:type" content="video.other" />
   <meta property="og:title" content="${title}" />
   <meta property="og:description" content="${desc}" />

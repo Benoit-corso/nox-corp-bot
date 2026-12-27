@@ -185,10 +185,9 @@ Deno.test("bot/link_fixer - extracts standalone embed + uploads binary media via
   assertEquals(discord.executedWebhooks[0].content, "Super thread !");
   assertEquals(discord.executedWebhooks[0].embeds?.length, 1);
   assertEquals(discord.executedWebhooks[0].embeds![0].author?.name, "Deno (@deno_land)");
-  assert(
-    discord.executedWebhooks[0].embeds![0].description.includes(
-      "https://x.com/deno_land/status/1800000000000000000",
-    ),
+  assertEquals(
+    discord.executedWebhooks[0].embeds![0].url,
+    "https://x.com/deno_land/status/1800000000000000000",
   );
   assertEquals(discord.executedWebhooks[0].files?.length, 1);
   assertEquals(discord.executedWebhooks[0].files![0].name, "media_1.mp4");

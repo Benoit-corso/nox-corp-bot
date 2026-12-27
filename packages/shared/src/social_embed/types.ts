@@ -3,6 +3,7 @@ export type SocialPlatform = "x" | "instagram" | "threads" | "tiktok" | "reddit"
 export interface ExtractedMedia {
   kind: "image" | "video";
   url: string;
+  alternativeUrls?: string[];
   thumbnailUrl?: string;
   width?: number;
   height?: number;

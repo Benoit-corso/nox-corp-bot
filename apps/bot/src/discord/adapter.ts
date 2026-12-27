@@ -17,9 +17,11 @@ export interface BotEmbed {
 }
 
 export interface BotButtonSpec {
-  customId: string;
+  customId?: string;
   label: string;
-  style: "primary" | "secondary" | "success" | "danger";
+  style: "primary" | "secondary" | "success" | "danger" | "link";
+  url?: string;
+  disabled?: boolean;
   emojiName?: string;
 }
 
@@ -97,6 +99,7 @@ export interface DiscordAdapter {
     content?: string;
     embeds?: BotEmbed[];
     files?: BotFileAttachment[];
+    buttons?: BotButtonSpec[];
   }): Promise<void>;
 
   openModal(params: {

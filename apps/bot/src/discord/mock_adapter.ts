@@ -27,6 +27,7 @@ export class MockDiscordAdapter implements DiscordAdapter {
     ephemeral: boolean;
     embeds?: SendChannelMessageOptions["embeds"];
     files?: SendChannelMessageOptions["files"];
+    buttons?: SendChannelMessageOptions["buttons"];
   }> = [];
   readonly deferredInteractions: Array<{ ephemeral: boolean }> = [];
   readonly openedModals: Array<{ customId: string; title: string; fields: ModalFieldSpec[] }> = [];
@@ -145,6 +146,7 @@ export class MockDiscordAdapter implements DiscordAdapter {
     content?: string;
     embeds?: SendChannelMessageOptions["embeds"];
     files?: SendChannelMessageOptions["files"];
+    buttons?: SendChannelMessageOptions["buttons"];
   }): Promise<void> {
     const lastDeferred = this.deferredInteractions[this.deferredInteractions.length - 1];
     this.interactionReplies.push({
@@ -152,6 +154,7 @@ export class MockDiscordAdapter implements DiscordAdapter {
       ephemeral: lastDeferred ? lastDeferred.ephemeral : true,
       embeds: params.embeds,
       files: params.files,
+      buttons: params.buttons,
     });
     return Promise.resolve();
   }

@@ -34,6 +34,7 @@ const BUTTON_STYLE_MAP: Record<BotButtonSpec["style"], ButtonStyles> = {
   secondary: ButtonStyles.Secondary,
   success: ButtonStyles.Success,
   danger: ButtonStyles.Danger,
+  link: ButtonStyles.Link,
 };
 
 function buildAvatarUrl(userId: bigint, avatarHash?: bigint): string | undefined {
@@ -69,13 +70,25 @@ function buildComponents(options: {
   }
 
   if (options.buttons && options.buttons.length > 0) {
-    const btns = options.buttons.slice(0, 5).map((b) => ({
-      type: MessageComponentTypes.Button as const,
-      customId: b.customId,
-      label: b.label,
-      style: BUTTON_STYLE_MAP[b.style],
-      emoji: b.emojiName ? { name: b.emojiName } : undefined,
-    }));
+    const btns = options.buttons.slice(0, 5).map((b) =>
+      b.style === "link"
+        ? {
+          type: MessageComponentTypes.Button as const,
+          label: b.label,
+          style: ButtonStyles.Link,
+          url: b.url ?? "",
+          disabled: b.disabled,
+          emoji: b.emojiName ? { name: b.emojiName } : undefined,
+        }
+        : {
+          type: MessageComponentTypes.Button as const,
+          customId: b.customId ?? "",
+          label: b.label,
+          style: BUTTON_STYLE_MAP[b.style],
+          disabled: b.disabled,
+          emoji: b.emojiName ? { name: b.emojiName } : undefined,
+        }
+    );
     rows.push({
       type: MessageComponentTypes.ActionRow,
       components: btns as unknown as [typeof btns[0]],
@@ -319,11 +332,13 @@ export class DiscordenoAdapter implements DiscordAdapter {
     content?: string;
     embeds?: SendChannelMessageOptions["embeds"];
     files?: SendChannelMessageOptions["files"];
+    buttons?: BotButtonSpec[];
   }): Promise<void> {
     await this.bot.helpers.editOriginalInteractionResponse(params.interactionToken, {
       content: params.content,
       embeds: this.#mapEmbeds(params.embeds),
       files: this.#mapFiles(params.files),
+      components: buildComponents({ buttons: params.buttons }),
     });
   }
 

@@ -190,13 +190,16 @@ async function extractViaXApiV2(
     const item = mediaMap.get(key);
     if (!item) continue;
     if ((item.type === "video" || item.type === "animated_gif") && item.variants) {
-      const best = item.variants
-        .filter((v) => v.content_type?.includes("mp4") && v.url)
-        .sort((a, b) => (b.bit_rate ?? 0) - (a.bit_rate ?? 0))[0];
-      if (best?.url) {
+      const sorted = item.variants
+        .filter((v): v is { bit_rate?: number; content_type?: string; url: string } =>
+          Boolean(v.content_type?.includes("mp4") && v.url)
+        )
+        .sort((a, b) => (b.bit_rate ?? 0) - (a.bit_rate ?? 0));
+      if (sorted[0]) {
         media.push({
           kind: "video",
-          url: best.url,
+          url: sorted[0].url,
+          alternativeUrls: sorted.slice(1).map((v) => v.url),
           thumbnailUrl: item.preview_image_url,
           width: item.width,
           height: item.height,
@@ -285,13 +288,16 @@ async function extractViaSyndication(
         (detail.type === "video" || detail.type === "animated_gif") &&
         detail.video_info?.variants
       ) {
-        const best = detail.video_info.variants
-          .filter((v) => v.content_type?.includes("mp4") && v.url)
-          .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-        if (best?.url) {
+        const sorted = detail.video_info.variants
+          .filter((v): v is { content_type?: string; url: string; bitrate?: number } =>
+            Boolean(v.content_type?.includes("mp4") && v.url)
+          )
+          .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+        if (sorted[0]) {
           media.push({
             kind: "video",
-            url: best.url,
+            url: sorted[0].url,
+            alternativeUrls: sorted.slice(1).map((v) => v.url),
             thumbnailUrl: detail.media_url_https,
             width: detail.original_info?.width,
             height: detail.original_info?.height,
@@ -308,13 +314,16 @@ async function extractViaSyndication(
       }
     }
   } else if (data.video?.variants && data.video.variants.length > 0) {
-    const best = data.video.variants
-      .filter((v) => v.type?.includes("mp4") && v.src)
-      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-    if (best?.src) {
+    const sorted = data.video.variants
+      .filter((v): v is { type?: string; src: string; bitrate?: number } =>
+        Boolean(v.type?.includes("mp4") && v.src)
+      )
+      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    if (sorted[0]) {
       media.push({
         kind: "video",
-        url: best.src,
+        url: sorted[0].src,
+        alternativeUrls: sorted.slice(1).map((v) => v.src),
         thumbnailUrl: data.video.poster,
         mimeType: "video/mp4",
       });
@@ -520,13 +529,16 @@ function extractGraphqlMedia(node?: GraphqlTweetNode): ExtractedMedia[] {
   const media: ExtractedMedia[] = [];
   for (const item of entities.slice(0, 4)) {
     if ((item.type === "video" || item.type === "animated_gif") && item.video_info?.variants) {
-      const best = item.video_info.variants
-        .filter((v) => v.content_type?.includes("mp4") && v.url)
-        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-      if (best?.url) {
+      const sorted = item.video_info.variants
+        .filter((v): v is { content_type?: string; url: string; bitrate?: number } =>
+          Boolean(v.content_type?.includes("mp4") && v.url)
+        )
+        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+      if (sorted[0]) {
         media.push({
           kind: "video",
-          url: best.url,
+          url: sorted[0].url,
+          alternativeUrls: sorted.slice(1).map((v) => v.url),
           thumbnailUrl: item.media_url_https,
           width: item.original_info?.width,
           height: item.original_info?.height,

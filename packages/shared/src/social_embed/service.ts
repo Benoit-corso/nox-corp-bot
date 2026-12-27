@@ -58,6 +58,27 @@ export interface BuiltSocialEmbed {
 }
 
 /**
+ * Formate la ligne compacte de statistiques sociales (`💬 1  🔁 6  ❤️ 28  👁️ 1.3K`).
+ */
+export function formatSocialStatsLine(stats?: ExtractedSocialPost["stats"]): string | undefined {
+  if (!stats) return undefined;
+  const statTokens: string[] = [];
+  if (typeof stats.replies === "number") {
+    statTokens.push(`💬 ${formatCompactCount(stats.replies)}`);
+  }
+  if (typeof stats.reposts === "number") {
+    statTokens.push(`🔁 ${formatCompactCount(stats.reposts)}`);
+  }
+  if (typeof stats.likes === "number") {
+    statTokens.push(`❤️ ${formatCompactCount(stats.likes)}`);
+  }
+  if (typeof stats.views === "number") {
+    statTokens.push(`👁️ ${formatCompactCount(stats.views)}`);
+  }
+  return statTokens.length > 0 ? statTokens.join("  ") : undefined;
+}
+
+/**
  * Construit un Embed Discord fidèle au rendu riche type FixupX à partir d'un post extrait.
  */
 export function buildSocialDiscordEmbed(
@@ -84,25 +105,6 @@ export function buildSocialDiscordEmbed(
   if (post.translatedText && post.translatedLang) {
     parts.push(`**Traduction (${post.translatedLang.toUpperCase()}) :**\n${post.translatedText}`);
   }
-
-  const statTokens: string[] = [];
-  if (typeof post.stats?.replies === "number") {
-    statTokens.push(`💬 ${formatCompactCount(post.stats.replies)}`);
-  }
-  if (typeof post.stats?.reposts === "number") {
-    statTokens.push(`🔁 ${formatCompactCount(post.stats.reposts)}`);
-  }
-  if (typeof post.stats?.likes === "number") {
-    statTokens.push(`❤️ ${formatCompactCount(post.stats.likes)}`);
-  }
-  if (typeof post.stats?.views === "number") {
-    statTokens.push(`👁️ ${formatCompactCount(post.stats.views)}`);
-  }
-  if (statTokens.length > 0) {
-    parts.push(statTokens.join("  "));
-  }
-
-  parts.push(`🔗 [Voir la publication originale](${post.canonicalUrl})`);
 
   const authorDisplay = post.authorHandle
     ? `${post.authorName} (@${post.authorHandle})`
@@ -137,6 +139,7 @@ export interface ResolvedSocialEmbed {
   matchedRawUrl: string;
   post: ExtractedSocialPost;
   embed: BuiltSocialEmbed;
+  statsLine?: string;
   uploadedFiles: UploadedMediaFile[];
   largeVideoCardUrl?: string;
 }
@@ -216,16 +219,23 @@ export class StandaloneSocialEmbedService {
 
     let idx = 1;
     for (const media of post.media.slice(0, 4)) {
-      const dl = await downloadMediaWithLimit(
-        media.url,
-        this.#maxUploadBytes,
-        this.#fetchFn,
-        idx++,
-      );
-      if (dl.ok) {
-        uploadedFiles.push(dl.file);
-        continue;
+      const candidates = [media.url, ...(media.alternativeUrls ?? [])];
+      let uploaded = false;
+      for (const candidateUrl of candidates) {
+        const dl = await downloadMediaWithLimit(
+          candidateUrl,
+          this.#maxUploadBytes,
+          this.#fetchFn,
+          idx,
+        );
+        if (dl.ok) {
+          uploadedFiles.push(dl.file);
+          idx++;
+          uploaded = true;
+          break;
+        }
       }
+      if (uploaded) continue;
 
       // Média > limite Discord ou téléchargement refusé : on utilise le média hébergé par la plateforme
       if (media.kind === "image" && !fallbackImageUrl) {
@@ -255,6 +265,7 @@ export class StandaloneSocialEmbedService {
       matchedRawUrl: first.rawUrl,
       post,
       embed: buildSocialDiscordEmbed(post, fallbackImageUrl),
+      statsLine: formatSocialStatsLine(post.stats),
       uploadedFiles,
       largeVideoCardUrl,
     };

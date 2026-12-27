@@ -3,12 +3,13 @@ import {
   generateOpaqueToken,
   type Logger,
   parseSyndicationFeed,
+  type ResolvedSocialEmbed,
   type RuntimeCoordBus,
   type SentinelEvent,
   type SentinelStore,
   StandaloneSocialEmbedService,
 } from "@sentinel/shared";
-import type { BotFileAttachment, DiscordAdapter } from "./discord/adapter.ts";
+import type { BotButtonSpec, BotFileAttachment, DiscordAdapter } from "./discord/adapter.ts";
 import { evaluateIncomingMember } from "./modules/gatekeeper/evaluator.ts";
 
 export interface BotEngineDependencies {
@@ -387,8 +388,9 @@ export class SentinelBotEngine {
       await this.#discord.suppressMessageEmbeds(event.channelId, event.messageId);
       await this.#discord.sendMessage(event.channelId, {
         content: resolved.largeVideoCardUrl,
-        embeds: [resolved.embed],
+        embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
         files: files.length > 0 ? files : undefined,
+        buttons: this.#buildSocialFooterButtons(resolved, false),
         replyToMessageId: event.messageId,
       });
       return;
@@ -410,16 +412,9 @@ export class SentinelBotEngine {
       username: event.authorDisplayName,
       avatarUrl: event.authorAvatarUrl,
       content: finalContent,
-      embeds: [resolved.embed],
+      embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
       files: files.length > 0 ? files : undefined,
-      buttons: [
-        {
-          customId: "linkfixer:delete",
-          label: "Supprimer",
-          style: "secondary",
-          emojiName: "🗑️",
-        },
-      ],
+      buttons: this.#buildSocialFooterButtons(resolved, true),
     });
 
     await this.#bus.recordRepostOwner(repostId, {
@@ -902,6 +897,36 @@ export class SentinelBotEngine {
     return totalPublished;
   }
 
+  #buildSocialFooterButtons(
+    resolved: ResolvedSocialEmbed,
+    includeDelete: boolean,
+  ): BotButtonSpec[] {
+    const buttons: BotButtonSpec[] = [];
+    if (resolved.statsLine) {
+      buttons.push({
+        customId: "social:stats",
+        label: resolved.statsLine.slice(0, 80),
+        style: "secondary",
+        disabled: true,
+      });
+    }
+    buttons.push({
+      label: "Voir la publication originale",
+      style: "link",
+      url: resolved.post.canonicalUrl,
+      emojiName: "🔗",
+    });
+    if (includeDelete) {
+      buttons.push({
+        customId: "linkfixer:delete",
+        label: "Supprimer",
+        style: "secondary",
+        emojiName: "🗑️",
+      });
+    }
+    return buttons;
+  }
+
   // ===========================================================================
   // Commandes Slash (/panel, /raid, /ticket, /news, /social, /clear)
   // ===========================================================================
@@ -943,8 +968,9 @@ export class SentinelBotEngine {
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
           content: resolved.largeVideoCardUrl,
-          embeds: [resolved.embed],
+          embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
           files: files.length > 0 ? files : undefined,
+          buttons: this.#buildSocialFooterButtons(resolved, false),
         });
       } catch (err) {
         this.#logger.error("Failed to process /social command", {

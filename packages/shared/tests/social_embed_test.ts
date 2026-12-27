@@ -123,7 +123,8 @@ Deno.test("social_embed - extracts X post with quote + uploads video <= maxBytes
   assertEquals(smallRes.embed.author.name, "M (@usrmeys)");
   assert(smallRes.embed.description.includes("Citation de [Mx_nc3 (@cK111ceo)]"));
   assert(smallRes.embed.description.includes("Traduction (EN)"));
-  assert(smallRes.embed.description.includes("https://x.com/usrmeys/status/2137185438213493084"));
+  assertEquals(smallRes.embed.url, "https://x.com/usrmeys/status/2137185438213493084");
+  assert(smallRes.statsLine?.includes("❤️ 26"));
 
   // 2. Large video (> maxUploadBytes) -> falls back to self-hosted /m/:id OpenGraph card
   serveBigVideo = true;
@@ -418,7 +419,8 @@ Deno.test("social_embed - X Tier 1 API v2 parses tweet, media and impression_cou
   assertEquals(resolved?.post.stats?.views, 1300);
   assertEquals(resolved?.post.stats?.reposts, 5);
   assertEquals(resolved?.uploadedFiles.length, 1);
-  assert(resolved?.embed.description.includes("👁️ 1.3K"));
+  assert(resolved?.statsLine?.includes("👁️ 1.3K"));
+  assert(!resolved?.embed.description.includes("Voir la publication originale"));
 });
 
 Deno.test("social_embed - X Tier 2 Guest GraphQL parses tweet, quoted post, views and inherits quoted video media", async () => {
@@ -528,4 +530,109 @@ Deno.test("social_embed - X Tier 2 Guest GraphQL parses tweet, quoted post, view
   assertEquals(post?.media.length, 1);
   assertEquals(post?.media[0].kind, "video");
   assertEquals(post?.media[0].url, "https://video.twimg.com/quoted_high.mp4");
+  assertEquals(post?.media[0].alternativeUrls, ["https://video.twimg.com/quoted_low.mp4"]);
+});
+
+Deno.test("social_embed - multi-bitrate video fallback uploads smaller MP4 when highest bitrate exceeds maxUploadBytes", async () => {
+  const bus = new InMemoryCoordBus();
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/1.1/guest/activate.json")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ guest_token: "guest-tok-999" }), { status: 200 }),
+      );
+    }
+    if (url.includes("/graphql/") && url.includes("TweetResultByRestId")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              tweetResult: {
+                result: {
+                  __typename: "Tweet",
+                  rest_id: "2137185438213493084",
+                  core: {
+                    user_results: {
+                      result: {
+                        legacy: { name: "M", screen_name: "usrmeys" },
+                      },
+                    },
+                  },
+                  legacy: {
+                    full_text: "Video post",
+                    reply_count: 1,
+                    retweet_count: 5,
+                    favorite_count: 26,
+                    extended_entities: {
+                      media: [
+                        {
+                          type: "video",
+                          media_url_https: "https://pbs.twimg.com/thumb.jpg",
+                          video_info: {
+                            variants: [
+                              {
+                                content_type: "video/mp4",
+                                url: "https://video.twimg.com/720p.mp4",
+                                bitrate: 2176000,
+                              },
+                              {
+                                content_type: "video/mp4",
+                                url: "https://video.twimg.com/480p.mp4",
+                                bitrate: 950000,
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  views: { count: "1300" },
+                },
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url === "https://video.twimg.com/720p.mp4") {
+      return Promise.resolve(
+        new Response(null, {
+          status: 200,
+          headers: {
+            "content-type": "video/mp4",
+            "content-length": String(16 * 1024 * 1024),
+          },
+        }),
+      );
+    }
+    if (url === "https://video.twimg.com/480p.mp4") {
+      return Promise.resolve(
+        new Response(new Uint8Array([0, 1, 2, 3, 4]), {
+          status: 200,
+          headers: {
+            "content-type": "video/mp4",
+            "content-length": "5",
+          },
+        }),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    maxUploadBytes: 10 * 1024 * 1024,
+    fetchFn: mockFetch,
+  });
+
+  const resolved = await service.resolveFromContent(
+    "https://x.com/usrmeys/status/2137185438213493084?s=20",
+  );
+
+  assertEquals(resolved?.uploadedFiles.length, 1);
+  assertEquals(resolved?.uploadedFiles[0].contentType, "video/mp4");
+  assertEquals(resolved?.largeVideoCardUrl, undefined);
+  assert(resolved?.statsLine?.includes("👁️ 1.3K"));
 });
