@@ -3,6 +3,7 @@ import {
   computePkceChallengeS256,
   computeSybilAccountHash,
   type DashboardSession,
+  escapeHtml,
   generateOpaqueToken,
   generatePkceVerifier,
   type GuildLocale,
@@ -346,25 +347,27 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           return val ? val : undefined;
         };
 
+        const currentCfg = await store.getGuildConfig(guildId);
+
         await store.upsertGuildConfig(guildId, {
           locale,
           staffRoleId: optStr("staff_role_id"),
           modLogChannelId: optStr("mod_log_channel_id"),
           minAccountAgeDays: clampInt(form.get("min_account_age_days"), 0, 365, 7),
           raidThresholdCount: clampInt(form.get("raid_threshold_count"), 2, 100, 10),
-          raidWindowSeconds: clampInt(form.get("raid_window_seconds"), 5, 300, 30),
+          raidWindowSeconds: currentCfg.raidWindowSeconds,
           quarantineRoleId: optStr("quarantine_role_id"),
           verifiedRoleId: optStr("verified_role_id"),
-          verificationChannelId: optStr("verification_channel_id"),
+          verificationChannelId: currentCfg.verificationChannelId,
           requireAvatar: form.get("require_avatar") === "1",
           raidModeActive: form.get("raid_mode_active") === "1",
           antiSpamEnabled: form.get("anti_spam_enabled") === "1",
           antiSpamMaxMessages: clampInt(form.get("anti_spam_max_messages"), 2, 50, 6),
-          antiSpamWindowSeconds: clampInt(form.get("anti_spam_window_seconds"), 1, 60, 5),
+          antiSpamWindowSeconds: currentCfg.antiSpamWindowSeconds,
           antiSpamAction,
           dynamicVoiceLobbyChannelId: optStr("dynamic_voice_lobby_channel_id"),
           dynamicVoiceCategoryId: optStr("dynamic_voice_category_id"),
-          dynamicVoiceNameTemplate: optStr("dynamic_voice_name_template") ?? "🔊 Salon de {user}",
+          dynamicVoiceNameTemplate: currentCfg.dynamicVoiceNameTemplate,
           linkFixerEnabled: form.get("link_fixer_enabled") === "1",
           disabledLinkRules,
           ticketLogChannelId: optStr("ticket_log_channel_id"),
@@ -381,6 +384,51 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           headers: { Location: `/dashboard/${guildId}?saved=1` },
         });
       }
+      // 0f. Carte vidéo OpenGraph auto-hébergée pour vidéos > 10 Mo (GET /m/:cardId)
+      const mediaCardMatch = pathname.match(/^\/m\/([A-Za-z0-9_-]+)$/);
+      if (req.method === "GET" && mediaCardMatch) {
+        const card = await bus.getSocialMediaCard(mediaCardMatch[1]);
+        if (!card) {
+          return new Response("Media card expired or not found", { status: 404 });
+        }
+        const title = escapeHtml(card.authorName);
+        const desc = escapeHtml(card.text || "Voir la publication originale");
+        const videoUrl = escapeHtml(card.videoUrl);
+        const canonical = escapeHtml(card.canonicalUrl);
+        const thumbMeta = card.thumbnailUrl
+          ? `<meta property="og:image" content="${escapeHtml(card.thumbnailUrl)}" />`
+          : "";
+
+        const html = `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>${title}</title>
+  <meta property="og:type" content="video.other" />
+  <meta property="og:title" content="${title}" />
+  <meta property="og:description" content="${desc}" />
+  <meta property="og:url" content="${canonical}" />
+  <meta property="og:video" content="${videoUrl}" />
+  <meta property="og:video:secure_url" content="${videoUrl}" />
+  <meta property="og:video:type" content="video/mp4" />
+  ${thumbMeta}
+  <meta name="twitter:card" content="player" />
+  <meta name="twitter:player:stream" content="${videoUrl}" />
+  <meta http-equiv="refresh" content="0;url=${canonical}" />
+</head>
+<body>
+  <p><a href="${canonical}">Voir la publication originale</a></p>
+</body>
+</html>`;
+        return new Response(html, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "public, max-age=300",
+          },
+        });
+      }
+
       // 1. Endpoint Healthcheck (Docker Compose / Reverse Proxy + Télémétrie Multi-Région)
       if (req.method === "GET" && pathname === "/health") {
         const [pgOk, redisOk] = await Promise.all([store.ping(), bus.ping()]);

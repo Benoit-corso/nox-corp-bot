@@ -140,16 +140,13 @@ Deno.test("dashboard - Discord OAuth2 flow, guild list filtering, CSRF check, an
     mod_log_channel_id: "ch_log",
     min_account_age_days: "14",
     raid_threshold_count: "12",
-    raid_window_seconds: "20",
     require_avatar: "1",
     raid_mode_active: "1",
     anti_spam_enabled: "1",
     anti_spam_max_messages: "5",
-    anti_spam_window_seconds: "4",
     anti_spam_action: "timeout_5m",
     dynamic_voice_lobby_channel_id: "vc_lobby",
     dynamic_voice_category_id: "cat_voice",
-    dynamic_voice_name_template: "🎧 {user}",
     link_fixer_enabled: "1",
     max_open_tickets_per_user: "50",
   });
@@ -175,7 +172,28 @@ Deno.test("dashboard - Discord OAuth2 flow, guild list filtering, CSRF check, an
   assertEquals(savedCfg.antiSpamEnabled, true);
   assertEquals(savedCfg.antiSpamAction, "timeout_5m");
   assertEquals(savedCfg.dynamicVoiceLobbyChannelId, "vc_lobby");
-  assertEquals(savedCfg.dynamicVoiceNameTemplate, "🎧 {user}");
   assertEquals(savedCfg.maxOpenTicketsPerUser, 50);
   assertEquals(savedCfg.disabledLinkRules, ["reddit", "bluesky"]);
+});
+
+Deno.test("dashboard - GET /m/:cardId serves self-hosted OpenGraph video card and redirects to canonical post", async () => {
+  const { bus, handler } = setupDashboardPortal();
+
+  await bus.saveSocialMediaCard("vid123", {
+    id: "vid123",
+    platform: "x",
+    canonicalUrl: "https://x.com/usrmeys/status/2137185438213493084",
+    authorName: "M (@usrmeys)",
+    text: "Video trop lourde pour upload direct",
+    videoUrl: "https://video.twimg.com/ext_tw_video/1/vid.mp4",
+    thumbnailUrl: "https://pbs.twimg.com/thumb.jpg",
+  });
+
+  const res = await handler(new Request("https://discord.nox-corp.net/m/vid123"));
+  assertEquals(res.status, 200);
+  const html = await res.text();
+  assert(
+    html.includes('property="og:video" content="https://video.twimg.com/ext_tw_video/1/vid.mp4"'),
+  );
+  assert(html.includes('content="0;url=https://x.com/usrmeys/status/2137185438213493084"'));
 });

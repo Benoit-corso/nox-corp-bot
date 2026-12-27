@@ -1,5 +1,10 @@
 import { assert, assertEquals } from "@std/assert";
-import { InMemoryCoordBus, InMemoryStore, Logger } from "@sentinel/shared";
+import {
+  InMemoryCoordBus,
+  InMemoryStore,
+  Logger,
+  StandaloneSocialEmbedService,
+} from "@sentinel/shared";
 import { MockDiscordAdapter } from "../src/discord/mock_adapter.ts";
 import { SentinelBotEngine } from "../src/engine.ts";
 
@@ -8,6 +13,76 @@ async function setupEngine() {
   const bus = new InMemoryCoordBus();
   const discord = new MockDiscordAdapter();
   const logger = new Logger("test:bot", "error");
+
+  const mockSocialFetch: typeof fetch = (input) => {
+    const url = String(input);
+    if (url.includes("cdn.syndication.twimg.com")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id_str: "1800000000000000000",
+            text: "Deno 2.9.10 est là ! https://t.co/abc",
+            favorite_count: 26,
+            conversation_count: 1,
+            user: {
+              name: "Deno",
+              screen_name: "deno_land",
+              profile_image_url_https: "https://pbs.twimg.com/profile_images/1/a.jpg",
+            },
+            video: {
+              poster: "https://pbs.twimg.com/thumb.jpg",
+              variants: [
+                {
+                  type: "video/mp4",
+                  bitrate: 832000,
+                  src: "https://video.twimg.com/ext_tw_video/1/vid.mp4",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("video.twimg.com")) {
+      return Promise.resolve(
+        new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "video/mp4", "content-length": "4" },
+        }),
+      );
+    }
+    if (url.includes("instagram.com")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Nox on Instagram" />
+            <meta property="og:description" content="Super reel !" />
+            <meta property="og:image" content="https://scontent.cdninstagram.com/pic.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("scontent.cdninstagram.com")) {
+      return Promise.resolve(
+        new Response(new Uint8Array([5, 6, 7]), {
+          status: 200,
+          headers: { "content-type": "image/jpeg", "content-length": "3" },
+        }),
+      );
+    }
+    return Promise.resolve(new Response("Not found", { status: 404 }));
+  };
+
+  const socialEmbedService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://auth.example.com",
+    translator: {
+      translate: (txt, lang) => Promise.resolve(`[${lang}] ${txt}`),
+    },
+    fetchFn: mockSocialFetch,
+  });
 
   await store.upsertGuildConfig("guild_1", {
     minAccountAgeDays: 14,
@@ -28,6 +103,7 @@ async function setupEngine() {
     discord,
     portalBaseUrl: "https://auth.example.com",
     logger,
+    socialEmbedService,
   });
   await engine.initSubscriptions();
 
@@ -87,10 +163,10 @@ Deno.test("bot/gatekeeper - quarantines young member, issues OAuth link, and unl
   );
 });
 
-Deno.test("bot/link_fixer - reposts social links via transparent webhook and supports author deletion & attachment fallback", async () => {
+Deno.test("bot/link_fixer - extracts standalone embed + uploads binary media via transparent webhook and supports deletion & attachment fallback", async () => {
   const { discord, engine } = await setupEngine();
 
-  // 1. Standard social link message (no file attachments) -> webhook repost + original deleted
+  // 1. Standard social link message (no file attachments) -> standalone embed + uploaded mp4 + original deleted
   await engine.handleMessageCreate({
     guildId: "guild_1",
     channelId: "chan_chat",
@@ -106,10 +182,16 @@ Deno.test("bot/link_fixer - reposts social links via transparent webhook and sup
   });
 
   assertEquals(discord.executedWebhooks.length, 1);
-  assertEquals(
-    discord.executedWebhooks[0].content,
-    "Super thread https://fixupx.com/deno_land/status/1800000000000000000 !",
+  assertEquals(discord.executedWebhooks[0].content, "Super thread !");
+  assertEquals(discord.executedWebhooks[0].embeds?.length, 1);
+  assertEquals(discord.executedWebhooks[0].embeds![0].author?.name, "Deno (@deno_land)");
+  assert(
+    discord.executedWebhooks[0].embeds![0].description.includes(
+      "https://x.com/deno_land/status/1800000000000000000",
+    ),
   );
+  assertEquals(discord.executedWebhooks[0].files?.length, 1);
+  assertEquals(discord.executedWebhooks[0].files![0].name, "media_1.mp4");
   assertEquals(discord.executedWebhooks[0].username, "Nox");
   assertEquals(discord.deletedMessages.includes("msg_orig_1"), true);
 
@@ -143,7 +225,7 @@ Deno.test("bot/link_fixer - reposts social links via transparent webhook and sup
   });
   assertEquals(discord.deletedMessages.includes(repostMsgId), true);
 
-  // 2. Message WITH uploaded attachment -> fallback: suppresses embeds & replies without deleting user's file
+  // 2. Message WITH uploaded attachment -> fallback: suppresses embeds & replies with standalone embed + image without deleting user's file
   await engine.handleMessageCreate({
     guildId: "guild_1",
     channelId: "chan_chat",
@@ -161,9 +243,26 @@ Deno.test("bot/link_fixer - reposts social links via transparent webhook and sup
   assertEquals(discord.suppressedEmbedMessages.includes("msg_with_file"), true);
   assert(
     discord.sentMessages.some((m) =>
-      m.channelId === "chan_chat" && m.content?.includes("https://kkinstagram.com/reel/C9abcDEF/")
+      m.channelId === "chan_chat" &&
+      (m.embeds?.length ?? 0) === 1 &&
+      m.embeds![0].author?.name === "Nox"
     ),
   );
+
+  // 3. Private / unavailable post (404) -> NEVER deletes original user message
+  await engine.handleMessageCreate({
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    isThread: false,
+    messageId: "msg_private_post",
+    authorId: "user_77",
+    authorDisplayName: "Nox",
+    isBot: false,
+    isWebhook: false,
+    content: "Post privé https://www.threads.net/@zuck/post/private123",
+    hasAttachments: false,
+  });
+  assertEquals(discord.deletedMessages.includes("msg_private_post"), false);
 });
 
 Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, and closes with MD/HTML transcripts", async () => {
@@ -323,10 +422,10 @@ Deno.test("bot/news - publishes & auto-crossposts announcements, runs scheduled 
   assertEquals(discord.sentMessages.length, beforeCount + 1);
 });
 
-Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /ticket, /news, /linkfixer", async () => {
+Deno.test("bot/commands - enforces staff permissions and executes /raid, /panel, and /social", async () => {
   const { store, discord, engine } = await setupEngine();
 
-  // Non-staff blocked
+  // Non-staff blocked on /raid
   await engine.handleSlashCommand({
     interactionId: "cmd_unauth",
     interactionToken: "tok_unauth",
@@ -335,13 +434,12 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
     userId: "regular_user",
     username: "Bob",
     isAdminOrStaff: false,
-    commandName: "gatekeeper",
-    subcommand: "raid",
+    commandName: "raid",
     options: { active: true },
   });
   assertEquals((await store.getGuildConfig("guild_1")).raidModeActive, false);
 
-  // Staff toggles raid mode + deploys verification panel + configures linkfixer
+  // Staff toggles /raid + deploys /panel verify and /panel ticket
   await engine.handleSlashCommand({
     interactionId: "cmd_raid",
     interactionToken: "tok_raid",
@@ -350,22 +448,21 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
     userId: "admin_1",
     username: "Nox",
     isAdminOrStaff: true,
-    commandName: "gatekeeper",
-    subcommand: "raid",
+    commandName: "raid",
     options: { active: true },
   });
   assertEquals((await store.getGuildConfig("guild_1")).raidModeActive, true);
 
   await engine.handleSlashCommand({
-    interactionId: "cmd_panel",
-    interactionToken: "tok_panel",
+    interactionId: "cmd_panel_verify",
+    interactionToken: "tok_panel_verify",
     guildId: "guild_1",
     channelId: "chan_verify",
     userId: "admin_1",
     username: "Nox",
     isAdminOrStaff: true,
-    commandName: "gatekeeper",
-    subcommand: "panel",
+    commandName: "panel",
+    subcommand: "verify",
     options: {},
   });
   assert(
@@ -373,34 +470,22 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
   );
 
   await engine.handleSlashCommand({
-    interactionId: "cmd_lf",
-    interactionToken: "tok_lf",
-    guildId: "guild_1",
-    channelId: "chan_verify",
-    userId: "admin_1",
-    username: "Nox",
-    isAdminOrStaff: true,
-    commandName: "linkfixer",
-    options: { enabled: true, disabled_platforms: "reddit, bluesky" },
-  });
-  assertEquals((await store.getGuildConfig("guild_1")).disabledLinkRules, ["reddit", "bluesky"]);
-
-  // /ticket setup accepts max_open up to 50
-  await engine.handleSlashCommand({
-    interactionId: "cmd_ticket_50",
-    interactionToken: "tok_ticket_50",
+    interactionId: "cmd_panel_ticket",
+    interactionToken: "tok_panel_ticket",
     guildId: "guild_1",
     channelId: "chan_support",
     userId: "admin_1",
     username: "Nox",
     isAdminOrStaff: true,
-    commandName: "ticket",
-    subcommand: "setup",
-    options: { max_open: 50 },
+    commandName: "panel",
+    subcommand: "ticket",
+    options: {},
   });
-  assertEquals((await store.getGuildConfig("guild_1")).maxOpenTicketsPerUser, 50);
+  assert(
+    discord.sentMessages.some((m) => m.channelId === "chan_support" && m.selectMenu !== undefined),
+  );
 
-  // /social is usable by any regular member (non-staff) with optional translation
+  // /social is usable by any regular member (non-staff) with standalone embed, media upload, and translation
   await engine.handleSlashCommand({
     interactionId: "cmd_social_x",
     interactionToken: "tok_social_x",
@@ -417,10 +502,9 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
   });
   const socialXReply = discord.interactionReplies[discord.interactionReplies.length - 1];
   assertEquals(socialXReply.ephemeral, false);
-  assertEquals(
-    socialXReply.content,
-    "https://fixupx.com/deno_land/status/1800000000000000000/fr",
-  );
+  assertEquals(socialXReply.embeds?.length, 1);
+  assert(socialXReply.embeds![0].description.includes("Traduction (FR)"));
+  assertEquals(socialXReply.files?.length, 1);
 
   await engine.handleSlashCommand({
     interactionId: "cmd_social_ig",
@@ -438,8 +522,9 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
   });
   const socialIgReply = discord.interactionReplies[discord.interactionReplies.length - 1];
   assertEquals(socialIgReply.ephemeral, false);
-  assert(socialIgReply.content.startsWith("https://kkinstagram.com/reel/C9abcDEF/"));
-  assert(socialIgReply.content.includes("uniquement pour X/Twitter"));
+  assertEquals(socialIgReply.embeds?.length, 1);
+  assert(socialIgReply.embeds![0].description.includes("Traduction (FR)"));
+  assertEquals(socialIgReply.files?.length, 1);
 });
 
 Deno.test("bot/antispam - deletes burst spam, applies timeout_5m action, and exempts staff", async () => {

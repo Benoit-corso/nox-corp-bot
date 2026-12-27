@@ -1,8 +1,10 @@
 import {
   createProductionMultiRegionStore,
+  createTextTranslator,
   loadConfig,
   Logger,
   RedisCoordBus,
+  StandaloneSocialEmbedService,
 } from "@sentinel/shared";
 import { createSentinelDiscordenoBot, DiscordenoAdapter } from "./discord/discordeno_adapter.ts";
 import { SentinelBotEngine } from "./engine.ts";
@@ -19,12 +21,23 @@ if (import.meta.main) {
   });
   const adapter = new DiscordenoAdapter();
 
+  const socialEmbedService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: config.portalBaseUrl,
+    maxUploadBytes: config.mediaMaxUploadBytes,
+    translator: createTextTranslator({
+      deeplApiKey: config.deeplApiKey,
+      libreTranslateUrl: config.libreTranslateUrl,
+    }),
+  });
+
   const engine = new SentinelBotEngine({
     store,
     bus,
     discord: adapter,
     portalBaseUrl: config.portalBaseUrl,
     logger,
+    socialEmbedService,
   });
 
   await engine.initSubscriptions();

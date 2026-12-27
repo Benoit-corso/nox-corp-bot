@@ -1,15 +1,14 @@
 import {
   computeFeedItemHash,
   generateOpaqueToken,
-  type LinkFixRuleId,
   type Logger,
   parseSyndicationFeed,
-  rewriteSocialLinks,
   type RuntimeCoordBus,
   type SentinelEvent,
   type SentinelStore,
+  StandaloneSocialEmbedService,
 } from "@sentinel/shared";
-import type { DiscordAdapter } from "./discord/adapter.ts";
+import type { BotFileAttachment, DiscordAdapter } from "./discord/adapter.ts";
 import { evaluateIncomingMember } from "./modules/gatekeeper/evaluator.ts";
 
 export interface BotEngineDependencies {
@@ -18,6 +17,7 @@ export interface BotEngineDependencies {
   discord: DiscordAdapter;
   portalBaseUrl: string;
   logger: Logger;
+  socialEmbedService?: StandaloneSocialEmbedService;
 }
 
 export interface IncomingMemberEvent {
@@ -100,6 +100,7 @@ export class SentinelBotEngine {
   readonly #discord: DiscordAdapter;
   readonly #portalBaseUrl: string;
   readonly #logger: Logger;
+  readonly #socialEmbedService: StandaloneSocialEmbedService;
 
   constructor(deps: BotEngineDependencies) {
     this.#store = deps.store;
@@ -107,6 +108,11 @@ export class SentinelBotEngine {
     this.#discord = deps.discord;
     this.#portalBaseUrl = deps.portalBaseUrl.replace(/\/+$/, "");
     this.#logger = deps.logger;
+    this.#socialEmbedService = deps.socialEmbedService ??
+      new StandaloneSocialEmbedService({
+        bus: deps.bus,
+        portalBaseUrl: this.#portalBaseUrl,
+      });
   }
 
   /**
@@ -358,17 +364,31 @@ export class SentinelBotEngine {
 
     if (!event.content.trim() || !cfg.linkFixerEnabled) return;
 
-    const rewrite = rewriteSocialLinks(event.content, {
-      disabledRules: cfg.disabledLinkRules,
+    const resolved = await this.#socialEmbedService.resolveFromContent(event.content, {
+      disabledPlatforms: cfg.disabledLinkRules,
     });
-    if (!rewrite.modified) return;
+    if (!resolved) return;
+
+    const files: BotFileAttachment[] = resolved.uploadedFiles.map((f) => ({
+      name: f.name,
+      content: f.data,
+      contentType: f.contentType,
+    }));
+
+    const commentary = event.content
+      .replace(resolved.matchedRawUrl, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    const contentParts = [commentary, resolved.largeVideoCardUrl].filter((s) => Boolean(s));
+    const finalContent = contentParts.join("\n") || undefined;
 
     // Cas particulier : message contenant un fichier uploadé -> conserver le message et supprimer uniquement l'embed cassé
     if (event.hasAttachments) {
       await this.#discord.suppressMessageEmbeds(event.channelId, event.messageId);
-      const linksOnly = rewrite.replacements.map((r) => r.rewritten).join("\n");
       await this.#discord.sendMessage(event.channelId, {
-        content: linksOnly,
+        content: resolved.largeVideoCardUrl,
+        embeds: [resolved.embed],
+        files: files.length > 0 ? files : undefined,
         replyToMessageId: event.messageId,
       });
       return;
@@ -389,7 +409,9 @@ export class SentinelBotEngine {
       threadId: event.isThread ? event.channelId : undefined,
       username: event.authorDisplayName,
       avatarUrl: event.authorAvatarUrl,
-      content: rewrite.content,
+      content: finalContent,
+      embeds: [resolved.embed],
+      files: files.length > 0 ? files : undefined,
       buttons: [
         {
           customId: "linkfixer:delete",
@@ -881,41 +903,58 @@ export class SentinelBotEngine {
   }
 
   // ===========================================================================
-  // Commandes Slash d'Administration (/gatekeeper, /ticket, /news, /linkfixer)
+  // Commandes Slash (/panel, /raid, /ticket, /news, /social, /clear)
   // ===========================================================================
   async handleSlashCommand(event: SlashCommandInteractionEvent): Promise<void> {
     if (!event.guildId) return;
 
     // 0. /social <link> [langue] — accessible à tous les membres du serveur
     if (event.commandName === "social") {
+      await this.#discord.deferInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: false,
+      });
+
       const link = typeof event.options.link === "string" ? event.options.link.trim() : "";
       const langue = typeof event.options.langue === "string"
         ? event.options.langue.trim().toLowerCase()
         : undefined;
 
-      const result = rewriteSocialLinks(link, { translateLang: langue });
-      if (!result.modified) {
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content:
-            "❌ Lien non reconnu ou non supporté. Plateformes acceptées : `x.com`, `twitter.com`, `instagram.com`, `threads.net`/`threads.com`, `tiktok.com`, `reddit.com`, `bsky.app`.",
+      try {
+        const resolved = await this.#socialEmbedService.resolveFromContent(link, {
+          translateLang: langue,
         });
-        return;
+        if (!resolved) {
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content:
+              "❌ Impossible d'extraire cette publication (lien non supporté, post privé ou indisponible).",
+          });
+          return;
+        }
+
+        const files: BotFileAttachment[] = resolved.uploadedFiles.map((f) => ({
+          name: f.name,
+          content: f.data,
+          contentType: f.contentType,
+        }));
+
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: resolved.largeVideoCardUrl,
+          embeds: [resolved.embed],
+          files: files.length > 0 ? files : undefined,
+        });
+      } catch (err) {
+        this.#logger.error("Failed to process /social command", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: "❌ Erreur technique lors de l'extraction de la publication.",
+        });
       }
-
-      const translatedAny = result.replacements.some((r) => r.translated);
-      const notice = langue && !translatedAny
-        ? "\n-# Traduction automatique actuellement disponible uniquement pour X/Twitter."
-        : "";
-
-      await this.#discord.replyInteraction({
-        interactionId: event.interactionId,
-        interactionToken: event.interactionToken,
-        ephemeral: false,
-        content: `${result.content}${notice}`,
-      });
       return;
     }
 
@@ -929,51 +968,9 @@ export class SentinelBotEngine {
       return;
     }
 
-    // 1. /gatekeeper config | raid | panel
-    if (event.commandName === "gatekeeper") {
-      if (event.subcommand === "config") {
-        const patch: Record<string, unknown> = {};
-        if (typeof event.options.min_age_days === "number") {
-          patch.minAccountAgeDays = event.options.min_age_days;
-        }
-        if (typeof event.options.require_avatar === "boolean") {
-          patch.requireAvatar = event.options.require_avatar;
-        }
-        if (typeof event.options.quarantine_role === "string") {
-          patch.quarantineRoleId = event.options.quarantine_role;
-        }
-        if (typeof event.options.verified_role === "string") {
-          patch.verifiedRoleId = event.options.verified_role;
-        }
-        if (typeof event.options.mod_log_channel === "string") {
-          patch.modLogChannelId = event.options.mod_log_channel;
-        }
-        const updated = await this.#store.upsertGuildConfig(event.guildId, patch);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content:
-            `✅ Configuration Gatekeeper mise à jour (âge min: **${updated.minAccountAgeDays}j**, avatar requis: **${updated.requireAvatar}**).`,
-        });
-        return;
-      }
-
-      if (event.subcommand === "raid") {
-        const active = Boolean(event.options.active);
-        await this.#store.upsertGuildConfig(event.guildId, { raidModeActive: active });
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: false,
-          content: active
-            ? "🚨 **Mode Raid activé** : tous les nouveaux arrivants devront valider leur identité OAuth."
-            : "✅ **Mode Raid désactivé** : retour au filtrage hybride standard.",
-        });
-        return;
-      }
-
-      if (event.subcommand === "panel") {
+    // 1. /panel verify | ticket
+    if (event.commandName === "panel") {
+      if (event.subcommand === "verify") {
         await this.#discord.sendMessage(event.channelId, {
           embeds: [
             {
@@ -1000,26 +997,8 @@ export class SentinelBotEngine {
         });
         return;
       }
-    }
 
-    // 2. /ticket setup | add | remove
-    if (event.commandName === "ticket") {
-      if (event.subcommand === "setup") {
-        const patch: Record<string, unknown> = {};
-        if (typeof event.options.staff_role === "string") {
-          patch.staffRoleId = event.options.staff_role;
-        }
-        if (typeof event.options.log_channel === "string") {
-          patch.ticketLogChannelId = event.options.log_channel;
-        }
-        if (typeof event.options.max_open === "number") {
-          patch.maxOpenTicketsPerUser = Math.min(
-            50,
-            Math.max(1, Math.trunc(event.options.max_open)),
-          );
-        }
-        await this.#store.upsertGuildConfig(event.guildId, patch);
-
+      if (event.subcommand === "ticket") {
         await this.#discord.sendMessage(event.channelId, {
           embeds: [
             {
@@ -1060,7 +1039,6 @@ export class SentinelBotEngine {
             ],
           },
         });
-
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
@@ -1069,7 +1047,25 @@ export class SentinelBotEngine {
         });
         return;
       }
+    }
 
+    // 2. /raid active
+    if (event.commandName === "raid") {
+      const active = Boolean(event.options.active);
+      await this.#store.upsertGuildConfig(event.guildId, { raidModeActive: active });
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: false,
+        content: active
+          ? "🚨 **Mode Raid activé** : tous les nouveaux arrivants devront valider leur identité OAuth."
+          : "✅ **Mode Raid désactivé** : retour au filtrage hybride standard.",
+      });
+      return;
+    }
+
+    // 3. /ticket add | remove
+    if (event.commandName === "ticket") {
       if (event.subcommand === "add" && typeof event.options.user === "string") {
         await this.#discord.addThreadMember(event.channelId, event.options.user);
         await this.#discord.replyInteraction({
@@ -1213,32 +1209,6 @@ export class SentinelBotEngine {
         });
         return;
       }
-    }
-
-    // 4. /linkfixer config
-    if (event.commandName === "linkfixer") {
-      const enabled = typeof event.options.enabled === "boolean" ? event.options.enabled : true;
-      const disabledCsv = typeof event.options.disabled_platforms === "string"
-        ? event.options.disabled_platforms
-        : "";
-      const disabledRules = disabledCsv
-        .split(",")
-        .map((s) => s.trim().toLowerCase())
-        .filter((s): s is LinkFixRuleId =>
-          ["x", "instagram", "threads", "tiktok", "reddit", "bluesky"].includes(s)
-        );
-      await this.#store.upsertGuildConfig(event.guildId, {
-        linkFixerEnabled: enabled,
-        disabledLinkRules: disabledRules,
-      });
-      await this.#discord.replyInteraction({
-        interactionId: event.interactionId,
-        interactionToken: event.interactionToken,
-        ephemeral: true,
-        content: `✅ Link Fixer : **${enabled ? "activé" : "désactivé"}**` +
-          (disabledRules.length > 0 ? ` (exclus : \`${disabledRules.join(", ")}\`)` : ""),
-      });
-      return;
     }
 
     // 5. /clear [amount] [channel] [include_pinned]

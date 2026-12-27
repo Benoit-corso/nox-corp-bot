@@ -33,6 +33,9 @@ export interface SentinelConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   newsSchedulerIntervalMs: number;
   rssPollIntervalMs: number;
+  mediaMaxUploadBytes: number;
+  deeplApiKey?: string;
+  libreTranslateUrl?: string;
 }
 
 /**
@@ -126,5 +129,8 @@ export function loadConfig(
     logLevel,
     newsSchedulerIntervalMs: Number(env.NEWS_SCHEDULER_INTERVAL_MS ?? "30000"),
     rssPollIntervalMs: Number(env.RSS_POLL_INTERVAL_MS ?? "300000"),
+    mediaMaxUploadBytes: Number(env.MEDIA_MAX_UPLOAD_BYTES ?? String(10 * 1024 * 1024)),
+    deeplApiKey: env.DEEPL_API_KEY || undefined,
+    libreTranslateUrl: env.LIBRETRANSLATE_URL || undefined,
   };
 }

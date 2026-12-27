@@ -1,11 +1,17 @@
 import type { CachedChannelWebhook, TranscriptMessage } from "@sentinel/shared";
 
 export interface BotEmbed {
-  title: string;
+  author?: {
+    name: string;
+    url?: string;
+    iconUrl?: string;
+  };
+  title?: string;
   description: string;
   url?: string;
   color?: number;
   imageUrl?: string;
+  thumbnailUrl?: string;
   footerText?: string;
   timestampIso?: string;
 }
@@ -26,7 +32,7 @@ export interface BotSelectOptionSpec {
 
 export interface BotFileAttachment {
   name: string;
-  content: string;
+  content: string | Uint8Array;
   contentType: string;
 }
 
@@ -67,7 +73,9 @@ export interface DiscordAdapter {
     threadId?: string;
     username: string;
     avatarUrl?: string;
-    content: string;
+    content?: string;
+    embeds?: BotEmbed[];
+    files?: BotFileAttachment[];
     buttons?: BotButtonSpec[];
   }): Promise<string>;
 
@@ -86,7 +94,9 @@ export interface DiscordAdapter {
 
   editDeferredInteraction(params: {
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: BotEmbed[];
+    files?: BotFileAttachment[];
   }): Promise<void>;
 
   openModal(params: {

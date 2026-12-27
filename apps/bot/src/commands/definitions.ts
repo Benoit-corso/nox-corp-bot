@@ -1,103 +1,41 @@
 import { ApplicationCommandOptionTypes, type CreateApplicationCommand } from "@discordeno/bot";
 
 /**
- * Définitions complètes des commandes Slash d'administration Sentinel.
+ * Commandes Slash essentielles de Sentinel (les paramètres avancés sont gérés via la Dashboard Web).
  */
 export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
   {
-    name: "gatekeeper",
-    description: "Configurer le filtrage des nouveaux arrivants, le mode raid et le panneau OAuth",
+    name: "panel",
+    description: "Déployer un panneau interactif (Vérification OAuth ou Tickets) dans ce salon",
     options: [
       {
         type: ApplicationCommandOptionTypes.SubCommand,
-        name: "config",
-        description: "Modifier les critères de filtrage et les rôles du Gatekeeper",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.Integer,
-            name: "min_age_days",
-            description: "Âge minimal du compte Discord en jours (ex: 7)",
-            required: false,
-            minValue: 0,
-            maxValue: 365,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Boolean,
-            name: "require_avatar",
-            description: "Exiger un avatar personnalisé pour éviter la quarantaine",
-            required: false,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Role,
-            name: "quarantine_role",
-            description: "Rôle attribué aux comptes filtrés en attente d'OAuth",
-            required: false,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Role,
-            name: "verified_role",
-            description: "Rôle attribué une fois la vérification réussie",
-            required: false,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Channel,
-            name: "mod_log_channel",
-            description: "Salon des journaux Gatekeeper & alertes anti-multicompte",
-            required: false,
-          },
-        ],
+        name: "verify",
+        description: "Publier le bouton de vérification OAuth dans ce salon",
       },
       {
         type: ApplicationCommandOptionTypes.SubCommand,
-        name: "raid",
-        description: "Activer ou désactiver manuellement le Mode Raid (OAuth forcé pour tous)",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.Boolean,
-            name: "active",
-            description: "État du Mode Raid",
-            required: true,
-          },
-        ],
+        name: "ticket",
+        description: "Publier le panneau d'ouverture de tickets dans ce salon",
       },
+    ],
+  },
+  {
+    name: "raid",
+    description: "Activer ou désactiver rapidement le Mode Raid (OAuth forcé)",
+    options: [
       {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "panel",
-        description: "Publier le panneau interactif de vérification OAuth dans ce salon",
+        type: ApplicationCommandOptionTypes.Boolean,
+        name: "active",
+        description: "Activer (true) ou désactiver (false) le Mode Raid",
+        required: true,
       },
     ],
   },
   {
     name: "ticket",
-    description: "Gérer le système de tickets en fils privés",
+    description: "Gérer les participants d'un ticket actif",
     options: [
-      {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "setup",
-        description: "Déployer le panneau d'ouverture de tickets dans ce salon",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.Role,
-            name: "staff_role",
-            description: "Rôle staff habilité à gérer les tickets",
-            required: false,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Channel,
-            name: "log_channel",
-            description: "Salon où archiver les transcripts HTML & Markdown",
-            required: false,
-          },
-          {
-            type: ApplicationCommandOptionTypes.Integer,
-            name: "max_open",
-            description: "Nombre maximal de tickets ouverts par membre (1 à 50)",
-            required: false,
-            minValue: 1,
-            maxValue: 50,
-          },
-        ],
-      },
       {
         type: ApplicationCommandOptionTypes.SubCommand,
         name: "add",
@@ -268,29 +206,8 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
     ],
   },
   {
-    name: "linkfixer",
-    description:
-      "Configurer la réécriture automatique des liens sociaux (fixupx, kkinstagram, etc.)",
-    options: [
-      {
-        type: ApplicationCommandOptionTypes.Boolean,
-        name: "enabled",
-        description: "Activer ou désactiver globalement Link Fixer sur le serveur",
-        required: true,
-      },
-      {
-        type: ApplicationCommandOptionTypes.String,
-        name: "disabled_platforms",
-        description:
-          "Liste séparée par virgules à exclure (x, instagram, threads, tiktok, reddit, bluesky)",
-        required: false,
-      },
-    ],
-  },
-  {
     name: "social",
-    description:
-      "Transformer un lien réseau social en embed optimisé (avec traduction pour X/Twitter)",
+    description: "Intégrer une publication sociale avec ses médias et une traduction optionnelle",
     options: [
       {
         type: ApplicationCommandOptionTypes.String,
@@ -301,7 +218,7 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
       {
         type: ApplicationCommandOptionTypes.String,
         name: "langue",
-        description: "Langue de traduction (actuellement supportée pour X/Twitter)",
+        description: "Langue de traduction souhaitée",
         required: false,
         choices: [
           { name: "Français (fr)", value: "fr" },

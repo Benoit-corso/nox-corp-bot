@@ -17,10 +17,17 @@ export class MockDiscordAdapter implements DiscordAdapter {
     webhookId: string;
     threadId?: string;
     username: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
     returnedMessageId: string;
   }> = [];
-  readonly interactionReplies: Array<{ content: string; ephemeral: boolean }> = [];
+  readonly interactionReplies: Array<{
+    content: string;
+    ephemeral: boolean;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
+  }> = [];
   readonly deferredInteractions: Array<{ ephemeral: boolean }> = [];
   readonly openedModals: Array<{ customId: string; title: string; fields: ModalFieldSpec[] }> = [];
   readonly createdPrivateThreads: Array<
@@ -92,7 +99,9 @@ export class MockDiscordAdapter implements DiscordAdapter {
     threadId?: string;
     username: string;
     avatarUrl?: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
   }): Promise<string> {
     const returnedMessageId = `mock_wh_msg_${this.#nextId++}`;
     this.executedWebhooks.push({
@@ -100,6 +109,8 @@ export class MockDiscordAdapter implements DiscordAdapter {
       threadId: params.threadId,
       username: params.username,
       content: params.content,
+      embeds: params.embeds,
+      files: params.files,
       returnedMessageId,
     });
     return Promise.resolve(returnedMessageId);
@@ -131,12 +142,16 @@ export class MockDiscordAdapter implements DiscordAdapter {
 
   editDeferredInteraction(params: {
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
   }): Promise<void> {
     const lastDeferred = this.deferredInteractions[this.deferredInteractions.length - 1];
     this.interactionReplies.push({
-      content: params.content,
+      content: params.content ?? "",
       ephemeral: lastDeferred ? lastDeferred.ephemeral : true,
+      embeds: params.embeds,
+      files: params.files,
     });
     return Promise.resolve();
   }

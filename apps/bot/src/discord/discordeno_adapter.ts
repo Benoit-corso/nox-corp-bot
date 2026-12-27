@@ -184,26 +184,41 @@ export class DiscordenoAdapter implements DiscordAdapter {
     await this.bot.helpers.removeRole(guildId, userId, roleId, reason);
   }
 
+  #mapEmbeds(embeds?: SendChannelMessageOptions["embeds"]) {
+    return embeds?.map((e) => ({
+      author: e.author
+        ? { name: e.author.name, url: e.author.url, iconUrl: e.author.iconUrl }
+        : undefined,
+      title: e.title,
+      description: e.description,
+      url: e.url,
+      color: e.color,
+      image: e.imageUrl ? { url: e.imageUrl } : undefined,
+      thumbnail: e.thumbnailUrl ? { url: e.thumbnailUrl } : undefined,
+      footer: e.footerText ? { text: e.footerText } : undefined,
+      timestamp: e.timestampIso,
+    }));
+  }
+
+  #mapFiles(files?: SendChannelMessageOptions["files"]) {
+    return files?.map((f) => ({
+      name: f.name,
+      blob: new Blob(
+        [typeof f.content === "string" ? f.content : new Uint8Array(f.content)],
+        { type: f.contentType },
+      ),
+    }));
+  }
+
   async sendMessage(channelId: string, options: SendChannelMessageOptions): Promise<string> {
     const msg = await this.bot.helpers.sendMessage(channelId, {
       content: options.content,
-      embeds: options.embeds?.map((e) => ({
-        title: e.title,
-        description: e.description,
-        url: e.url,
-        color: e.color,
-        image: e.imageUrl ? { url: e.imageUrl } : undefined,
-        footer: e.footerText ? { text: e.footerText } : undefined,
-        timestamp: e.timestampIso,
-      })),
+      embeds: this.#mapEmbeds(options.embeds),
       components: buildComponents({
         buttons: options.buttons,
         selectMenu: options.selectMenu,
       }),
-      files: options.files?.map((f) => ({
-        name: f.name,
-        blob: new Blob([f.content], { type: f.contentType }),
-      })),
+      files: this.#mapFiles(options.files),
       messageReference: options.replyToMessageId
         ? { messageId: options.replyToMessageId, failIfNotExists: false }
         : undefined,
@@ -252,7 +267,9 @@ export class DiscordenoAdapter implements DiscordAdapter {
     threadId?: string;
     username: string;
     avatarUrl?: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
     buttons?: BotButtonSpec[];
   }): Promise<string> {
     const msg = await this.bot.helpers.executeWebhook(params.webhook.id, params.webhook.token, {
@@ -261,6 +278,8 @@ export class DiscordenoAdapter implements DiscordAdapter {
       username: params.username,
       avatarUrl: params.avatarUrl,
       content: params.content,
+      embeds: this.#mapEmbeds(params.embeds),
+      files: this.#mapFiles(params.files),
       allowedMentions: { parse: [] },
       components: buildComponents({ buttons: params.buttons }),
     });
@@ -297,10 +316,14 @@ export class DiscordenoAdapter implements DiscordAdapter {
 
   async editDeferredInteraction(params: {
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    files?: SendChannelMessageOptions["files"];
   }): Promise<void> {
     await this.bot.helpers.editOriginalInteractionResponse(params.interactionToken, {
       content: params.content,
+      embeds: this.#mapEmbeds(params.embeds),
+      files: this.#mapFiles(params.files),
     });
   }
 

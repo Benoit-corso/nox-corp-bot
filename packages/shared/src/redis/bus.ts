@@ -1,5 +1,6 @@
 import { Redis } from "ioredis";
 import type { OAuthProviderId } from "../oauth/types.ts";
+import type { SocialCardPayload } from "../social_embed/types.ts";
 
 export interface VerificationTicketSession {
   guildId: string;
@@ -131,6 +132,13 @@ export interface RuntimeCoordBus {
   unregisterDynamicVoiceChannel(channelId: string): Promise<void>;
   purgeGuildCache(guildId: string): Promise<void>;
 
+  saveSocialMediaCard(
+    id: string,
+    card: SocialCardPayload,
+    ttlSeconds?: number,
+  ): Promise<void>;
+  getSocialMediaCard(id: string): Promise<SocialCardPayload | undefined>;
+
   publishEvent(event: SentinelEvent): Promise<void>;
   subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void>;
   close(): Promise<void>;
@@ -149,6 +157,7 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   readonly #dashboardStates = new Map<string, { redirectTo: string; exp: number }>();
   readonly #spamBuckets = new Map<string, number[]>();
   readonly #dynamicVoiceChannels = new Map<string, { guildId: string; members: Set<string> }>();
+  readonly #mediaCards = new Map<string, { data: SocialCardPayload; exp: number }>();
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
 
   ping(): Promise<boolean> {
@@ -349,6 +358,28 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
       }
     }
     return Promise.resolve();
+  }
+
+  saveSocialMediaCard(
+    id: string,
+    card: SocialCardPayload,
+    ttlSeconds = 86400,
+  ): Promise<void> {
+    this.#mediaCards.set(id, {
+      data: card,
+      exp: Date.now() + ttlSeconds * 1000,
+    });
+    return Promise.resolve();
+  }
+
+  getSocialMediaCard(id: string): Promise<SocialCardPayload | undefined> {
+    const entry = this.#mediaCards.get(id);
+    if (!entry) return Promise.resolve(undefined);
+    if (Date.now() > entry.exp) {
+      this.#mediaCards.delete(id);
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(entry.data);
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {
@@ -606,6 +637,24 @@ export class RedisCoordBus implements RuntimeCoordBus {
     if (keysToDelete.length > 0) {
       await this.#cmd.del(...keysToDelete);
     }
+  }
+
+  async saveSocialMediaCard(
+    id: string,
+    card: SocialCardPayload,
+    ttlSeconds = 86400,
+  ): Promise<void> {
+    await this.#cmd.set(
+      `sentinel:media_card:${id}`,
+      JSON.stringify(card),
+      "EX",
+      ttlSeconds,
+    );
+  }
+
+  async getSocialMediaCard(id: string): Promise<SocialCardPayload | undefined> {
+    const raw = await this.#cmd.get(`sentinel:media_card:${id}`);
+    return raw ? (JSON.parse(raw) as SocialCardPayload) : undefined;
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {

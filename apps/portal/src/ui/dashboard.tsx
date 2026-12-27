@@ -142,9 +142,9 @@ export function renderLandingPage(params: {
           },
           {
             icon: "🔗",
-            title: "Link Fixer & Traduction",
+            title: "Embeds Sociaux Standalone",
             desc:
-              "Corrige X (fixupx + traduction /social), Instagram (kkinstagram), Threads (threads.moe), TikTok, Reddit et Bluesky.",
+              "Extrait et uploade directement les médias (X, Instagram, Threads, TikTok, Reddit, Bluesky) avec traduction /social sans proxy tiers.",
           },
           {
             icon: "🎫",
@@ -314,12 +314,12 @@ function RoleSelect(props: {
 }
 
 const LINK_PLATFORMS: Array<{ id: LinkFixRuleId; label: string }> = [
-  { id: "x", label: "X / Twitter (fixupx.com)" },
-  { id: "instagram", label: "Instagram (kkinstagram.com)" },
-  { id: "threads", label: "Threads (threads.moe)" },
-  { id: "tiktok", label: "TikTok (vxtiktok.com)" },
-  { id: "reddit", label: "Reddit (rxddit.com)" },
-  { id: "bluesky", label: "Bluesky (bskx.app)" },
+  { id: "x", label: "X / Twitter" },
+  { id: "instagram", label: "Instagram" },
+  { id: "threads", label: "Threads" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "reddit", label: "Reddit" },
+  { id: "bluesky", label: "Bluesky" },
 ];
 
 export function renderGuildSettingsPage(params: {
@@ -386,10 +386,10 @@ export function renderGuildSettingsPage(params: {
             </div>
           </section>
 
-          {/* Section 2 : Sécurité & Anti-Raid (Gatekeeper) */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h2 class="text-lg font-bold text-white">🛡️ Sécurité, Gatekeeper &amp; Anti-Raid</h2>
-            <div class="grid sm:grid-cols-3 gap-4">
+          {/* Section 2 : Sécurité (Anti-Raid & Anti-Spam) */}
+          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
+            <h2 class="text-lg font-bold text-white">🛡️ Sécurité (Anti-Raid &amp; Anti-Spam)</h2>
+            <div class="grid sm:grid-cols-2 gap-4">
               <label class="block space-y-1.5">
                 <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
                   Âge min. du compte (jours)
@@ -405,7 +405,7 @@ export function renderGuildSettingsPage(params: {
               </label>
               <label class="block space-y-1.5">
                 <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Seuil Raid (arrivées)
+                  Seuil Raid (arrivées / 30s)
                 </span>
                 <input
                   type="number"
@@ -416,22 +416,9 @@ export function renderGuildSettingsPage(params: {
                   class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
                 />
               </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Fenêtre Raid (secondes)
-                </span>
-                <input
-                  type="number"
-                  name="raid_window_seconds"
-                  min={5}
-                  max={300}
-                  value={config.raidWindowSeconds}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
             </div>
 
-            <div class="grid sm:grid-cols-3 gap-4">
+            <div class="grid sm:grid-cols-2 gap-4">
               <RoleSelect
                 name="quarantine_role_id"
                 label="Rôle Quarantaine"
@@ -443,13 +430,6 @@ export function renderGuildSettingsPage(params: {
                 label="Rôle Vérifié"
                 value={config.verifiedRoleId}
                 roles={roles}
-              />
-              <ChannelSelect
-                name="verification_channel_id"
-                label="Salon Vérification OAuth"
-                value={config.verificationChannelId}
-                channels={channels}
-                allowedTypes={[0]}
               />
             </div>
 
@@ -472,81 +452,67 @@ export function renderGuildSettingsPage(params: {
                   checked={config.raidModeActive}
                   class="rounded border-slate-600 bg-slate-950 text-amber-500"
                 />
-                <span>🚨 Mode Raid actif (OAuth forcé pour tout nouvel arrivant)</span>
+                <span>🚨 Mode Raid actif (OAuth forcé)</span>
               </label>
+            </div>
+
+            <div class="border-t border-slate-800 pt-4 space-y-3">
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-sm font-semibold text-slate-200">⚡ Anti-Spam</span>
+                <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="anti_spam_enabled"
+                    value="1"
+                    checked={config.antiSpamEnabled}
+                    class="rounded border-slate-600 bg-slate-950 text-indigo-600"
+                  />
+                  <span>Activer l'anti-spam</span>
+                </label>
+              </div>
+              <div class="grid sm:grid-cols-2 gap-4">
+                <label class="block space-y-1.5">
+                  <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Max messages / 5s
+                  </span>
+                  <input
+                    type="number"
+                    name="anti_spam_max_messages"
+                    min={2}
+                    max={50}
+                    value={config.antiSpamMaxMessages}
+                    class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
+                  />
+                </label>
+                <label class="block space-y-1.5">
+                  <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Sanction
+                  </span>
+                  <select
+                    name="anti_spam_action"
+                    class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
+                  >
+                    <option value="delete_warn" selected={config.antiSpamAction === "delete_warn"}>
+                      Supprimer + Avertir
+                    </option>
+                    <option value="timeout_5m" selected={config.antiSpamAction === "timeout_5m"}>
+                      Supprimer + Timeout 5 min
+                    </option>
+                    <option value="quarantine" selected={config.antiSpamAction === "quarantine"}>
+                      Supprimer + Quarantaine
+                    </option>
+                  </select>
+                </label>
+              </div>
             </div>
           </section>
 
-          {/* Section 3 : Anti-Spam */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <div class="flex items-center justify-between gap-4">
-              <h2 class="text-lg font-bold text-white">⚡ Protection Anti-Spam</h2>
-              <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="anti_spam_enabled"
-                  value="1"
-                  checked={config.antiSpamEnabled}
-                  class="rounded border-slate-600 bg-slate-950 text-indigo-600"
-                />
-                <span>Activer l'anti-spam</span>
-              </label>
-            </div>
-            <div class="grid sm:grid-cols-3 gap-4">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Max messages
-                </span>
-                <input
-                  type="number"
-                  name="anti_spam_max_messages"
-                  min={2}
-                  max={50}
-                  value={config.antiSpamMaxMessages}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Fenêtre (secondes)
-                </span>
-                <input
-                  type="number"
-                  name="anti_spam_window_seconds"
-                  min={1}
-                  max={60}
-                  value={config.antiSpamWindowSeconds}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Sanction
-                </span>
-                <select
-                  name="anti_spam_action"
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                >
-                  <option value="delete_warn" selected={config.antiSpamAction === "delete_warn"}>
-                    Supprimer + Avertir
-                  </option>
-                  <option value="timeout_5m" selected={config.antiSpamAction === "timeout_5m"}>
-                    Supprimer + Timeout 5 min
-                  </option>
-                  <option value="quarantine" selected={config.antiSpamAction === "quarantine"}>
-                    Supprimer + Quarantaine
-                  </option>
-                </select>
-              </label>
-            </div>
-          </section>
-
-          {/* Section 4 : Salons Vocaux Dynamiques */}
+          {/* Section 3 : Salons Vocaux Dynamiques */}
           <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
             <h2 class="text-lg font-bold text-white">
               🔊 Salons Vocaux Dynamiques (Join-to-Create)
             </h2>
-            <div class="grid sm:grid-cols-3 gap-4">
+            <div class="grid sm:grid-cols-2 gap-4">
               <ChannelSelect
                 name="dynamic_voice_lobby_channel_id"
                 label="Salon Vocal Déclencheur"
@@ -561,25 +527,13 @@ export function renderGuildSettingsPage(params: {
                 channels={channels}
                 allowedTypes={[4]}
               />
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Modèle de nom ({"{user}"})
-                </span>
-                <input
-                  type="text"
-                  name="dynamic_voice_name_template"
-                  maxLength={80}
-                  value={config.dynamicVoiceNameTemplate}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
             </div>
           </section>
 
-          {/* Section 5 : Link Fixer & Tickets */}
+          {/* Section 4 : Médias Sociaux Standalone & Tickets */}
           <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
             <div class="flex items-center justify-between gap-4">
-              <h2 class="text-lg font-bold text-white">🔗 Link Fixer &amp; Tickets</h2>
+              <h2 class="text-lg font-bold text-white">🔗 Médias Sociaux &amp; Tickets</h2>
               <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
                 <input
                   type="checkbox"
@@ -588,13 +542,13 @@ export function renderGuildSettingsPage(params: {
                   checked={config.linkFixerEnabled}
                   class="rounded border-slate-600 bg-slate-950 text-indigo-600"
                 />
-                <span>Activer Link Fixer auto</span>
+                <span>Embeds &amp; upload auto</span>
               </label>
             </div>
 
             <div class="space-y-2">
               <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Plateformes exclues de la réécriture automatique
+                Plateformes exclues de l'extraction automatique
               </span>
               <div class="grid sm:grid-cols-3 gap-2 text-sm">
                 {LINK_PLATFORMS.map((p) => (
