@@ -1,0 +1,54 @@
+# Journal d'Apprentissage (PRAR Learning Log) — Sentinel
+
+Ce journal est immuable et horodaté. Chaque cycle **Perceive, Reason, Act, Refine (PRAR)** y est
+consigné conformément au protocole d'apprentissage.
+
+---
+
+## [2026-12-27T10:15:00+01:00] Cycle PRAR #1 — Conception & Fondation de Sentinel (Deno 2.9.10)
+
+### 1. Perceive (Perception)
+
+- **Besoin exprimé** : Bot Discord self-hostable en Deno `2.9.10` combinant filtrage des nouveaux
+  comptes, vérification OAuth conditionnelle (X dès la v1, puis Twitch, YouTube, Reddit, Steam
+  consignés en checklist Markdown), gestion des tickets en fils privés avec transcripts, publication
+  hybride de news (staff + RSS/webhooks) et correction automatique des liens sociaux par Webhook
+  transparent.
+- **Environnement vérifié** : Deno `2.9.10` (TypeScript `6.0.3`, V8 `15.8`), dossier préexistant
+  `OAuth/` vide destiné au suivi OAuth.
+
+### 2. Reason (Raisonnement & Architecture)
+
+- **Séparation des responsabilités** : Un workspace Deno en 3 briques (`packages/shared`,
+  `apps/portal`, `apps/bot`) permet de tester unitairement 100 % de la logique pure (PKCE,
+  anti-Sybil `HMAC-SHA256`, réécriture d'URLs, transcripts HTML/Markdown, parseur RSS/Atom, score de
+  risque Gatekeeper) sans dépendre d'une connexion réseau Discord ou X active.
+- **Confidentialité & Anti-Sybil** : Plutôt que de chiffrer et stocker des tokens OAuth X inutiles
+  après la vérification initiale, l'utilisation d'une empreinte déterministe
+  `HMAC-SHA256(OAUTH_SYBIL_PEPPER, provider + ":" + externalId)` élimine le risque de fuite de
+  jetons tout en garantissant mathématiquement la contrainte `1 compte social = 1 compte Discord`.
+- **Sécurité Link Fixer** : Un Webhook reprenant le contenu d'un membre peut être détourné pour
+  mentionner `@everyone` si `allowed_mentions` n'est pas verrouillé à `{ parse: [] }`. De plus,
+  supprimer un message contenant un fichier uploadé ferait perdre le média de l'utilisateur : une
+  règle de repli (suppression d'embed + réponse) a donc été intégrée dès la conception.
+
+### 3. Act & Refine (En cours)
+
+- Mise en place du cadre documentaire complet (`GEMINI.md`, `OAuth/PROVIDERS.md`, `SRS`, `PRD`,
+  `ADD`, `TDD`, `backlog.md`) avant l'écriture des tests unitaires TDD du socle `packages/shared`.
+
+### 4. Résultats Act & Refine (Vérification Finale v0.1.0)
+
+- **Typage `@discordeno/bot` v21 (`desiredProperties`)** : `createBot` renvoie un type générique
+  `Bot<CompleteDesiredProperties<typeof SENTINEL_DESIRED_PROPERTIES>>`. Aligner `SentinelRawBot` sur
+  `CompleteDesiredProperties<...>` garantit une inférence stricte zéro-`any` tout en limitant
+  l'empreinte mémoire aux seules propriétés déclarées.
+- **Signature du Handler HTTP Deno 2.9.10** : Typer `createPortalHandler` en
+  `(req: Request) => Promise<Response>` plutôt qu'en `Deno.ServeHandler` permet à la fois de le
+  passer directement à `Deno.serve(...)` (covariance des paramètres) et de l'invoquer directement en
+  TDD sans instancier de faux `ServeHandlerInfo`.
+- **Couverture TDD** : 27 tests unitaires et d'intégration couvrant les vecteurs RFC 7636 PKCE,
+  l'anti-multicompte `HMAC-SHA256`, la réécriture des 6 familles de liens sociaux (avec préservation
+  des blocs de code, `<liens>` et fichiers joints), l'échappement XSS des transcripts HTML, le
+  parsing RSS 2.0/Atom, le flux complet du portail OAuth X, les webhooks entrants signés HMAC et
+  tous les gestionnaires du bot Discord.

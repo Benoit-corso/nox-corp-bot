@@ -1,0 +1,66 @@
+import { loadConfig, Logger, PostgresStore, RedisCoordBus } from "@sentinel/shared";
+import { createSentinelDiscordenoBot, DiscordenoAdapter } from "./discord/discordeno_adapter.ts";
+import { SentinelBotEngine } from "./engine.ts";
+
+if (import.meta.main) {
+  const config = loadConfig(Deno.env.toObject(), { requireBotSecrets: true });
+  const logger = new Logger("bot", config.logLevel);
+
+  const store = new PostgresStore(config.databaseUrl);
+  await store.migrate();
+
+  const bus = new RedisCoordBus(config.redisUrl);
+  const adapter = new DiscordenoAdapter();
+
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord: adapter,
+    portalBaseUrl: config.portalBaseUrl,
+    logger,
+  });
+
+  await engine.initSubscriptions();
+
+  const bot = createSentinelDiscordenoBot({
+    token: config.discordBotToken,
+    applicationId: config.discordApplicationId,
+    devGuildId: config.discordDevGuildId,
+    adapter,
+    engine,
+    store,
+    logger,
+  });
+
+  const newsTimer = setInterval(() => {
+    engine.processDueScheduledNews().catch((err) => {
+      logger.error("Scheduled news worker error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }, config.newsSchedulerIntervalMs);
+
+  const rssTimer = setInterval(() => {
+    engine.pollAllRssFeeds().catch((err) => {
+      logger.error("RSS polling worker error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }, config.rssPollIntervalMs);
+
+  const shutdown = async () => {
+    logger.info("Shutting down Sentinel Discord Bot...");
+    clearInterval(newsTimer);
+    clearInterval(rssTimer);
+    await bot.shutdown().catch(() => {});
+    await bus.close();
+    await store.close();
+    Deno.exit(0);
+  };
+
+  Deno.addSignalListener("SIGINT", shutdown);
+  Deno.addSignalListener("SIGTERM", shutdown);
+
+  logger.info("Starting Sentinel Discord Gateway connection...");
+  await bot.start();
+}

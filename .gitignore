@@ -1,0 +1,19 @@
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# Local runtime & database volumes
+data/
+pgdata/
+redisdata/
+
+# Coverage & build outputs
+coverage/
+_fresh/
+dist/
+docs/api/
+
+# OS / Editor artifacts
+.DS_Store
+*.swp

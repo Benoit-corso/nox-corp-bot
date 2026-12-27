@@ -1,0 +1,385 @@
+import { assert, assertEquals } from "@std/assert";
+import { InMemoryCoordBus, InMemoryStore, Logger } from "@sentinel/shared";
+import { MockDiscordAdapter } from "../src/discord/mock_adapter.ts";
+import { SentinelBotEngine } from "../src/engine.ts";
+
+async function setupEngine() {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:bot", "error");
+
+  await store.upsertGuildConfig("guild_1", {
+    minAccountAgeDays: 14,
+    requireAvatar: true,
+    quarantineRoleId: "role_quarantine",
+    verifiedRoleId: "role_verified",
+    staffRoleId: "role_staff",
+    modLogChannelId: "chan_modlog",
+    verificationChannelId: "chan_verify",
+    ticketLogChannelId: "chan_ticketlog",
+    maxOpenTicketsPerUser: 1,
+    linkFixerEnabled: true,
+  });
+
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://auth.example.com",
+    logger,
+  });
+  await engine.initSubscriptions();
+
+  return { store, bus, discord, engine };
+}
+
+Deno.test("bot/gatekeeper - quarantines young member, issues OAuth link, and unlocks on oauth.verified", async () => {
+  const { bus, discord, engine } = await setupEngine();
+
+  // Young Snowflake (created ~1 hour ago relative to 2026-12-27)
+  const nowMs = Date.now();
+  const youngSnowflake = (BigInt(nowMs - 3_600_000 - 1420070400000) << 22n).toString();
+
+  await engine.handleMemberJoin({
+    guildId: "guild_1",
+    userId: youngSnowflake,
+    username: "newbie",
+    hasCustomAvatar: false,
+    isBot: false,
+  });
+
+  assert(
+    discord.addedRoles.some((r) => r.userId === youngSnowflake && r.roleId === "role_quarantine"),
+  );
+  assert(discord.sentMessages.some((m) => m.channelId === "chan_modlog"));
+
+  // Click "Verify" button -> ephemeral response with /verify?token=...
+  await engine.handleButtonInteraction({
+    interactionId: "inter_1",
+    interactionToken: "tok_1",
+    guildId: "guild_1",
+    channelId: "chan_verify",
+    userId: youngSnowflake,
+    username: "newbie",
+    isStaff: false,
+    customId: "gatekeeper:verify",
+  });
+
+  const reply = discord.interactionReplies[0];
+  assertEquals(reply.ephemeral, true);
+  assert(reply.content.includes("https://auth.example.com/verify?token="));
+
+  // Simulate Portal completing OAuth X verification
+  await bus.publishEvent({
+    type: "oauth.verified",
+    guildId: "guild_1",
+    discordUserId: youngSnowflake,
+    provider: "x",
+    externalUsername: "newbie_on_x",
+  });
+
+  assert(
+    discord.removedRoles.some((r) => r.userId === youngSnowflake && r.roleId === "role_quarantine"),
+  );
+  assert(
+    discord.addedRoles.some((r) => r.userId === youngSnowflake && r.roleId === "role_verified"),
+  );
+});
+
+Deno.test("bot/link_fixer - reposts social links via transparent webhook and supports author deletion & attachment fallback", async () => {
+  const { discord, engine } = await setupEngine();
+
+  // 1. Standard social link message (no file attachments) -> webhook repost + original deleted
+  await engine.handleMessageCreate({
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    isThread: false,
+    messageId: "msg_orig_1",
+    authorId: "user_77",
+    authorDisplayName: "Nox",
+    authorAvatarUrl: "https://cdn.discordapp.com/avatars/77/a.png",
+    isBot: false,
+    isWebhook: false,
+    content: "Super thread https://x.com/deno_land/status/1800000000000000000?s=20 !",
+    hasAttachments: false,
+  });
+
+  assertEquals(discord.executedWebhooks.length, 1);
+  assertEquals(
+    discord.executedWebhooks[0].content,
+    "Super thread https://fixupx.com/deno_land/status/1800000000000000000 !",
+  );
+  assertEquals(discord.executedWebhooks[0].username, "Nox");
+  assertEquals(discord.deletedMessages.includes("msg_orig_1"), true);
+
+  const repostMsgId = discord.executedWebhooks[0].returnedMessageId;
+
+  // Another user cannot delete Nox's repost
+  await engine.handleButtonInteraction({
+    interactionId: "inter_del_bad",
+    interactionToken: "tok_bad",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    messageId: repostMsgId,
+    userId: "other_user_99",
+    username: "Intruder",
+    isStaff: false,
+    customId: "linkfixer:delete",
+  });
+  assertEquals(discord.deletedMessages.includes(repostMsgId), false);
+
+  // Original author CAN delete their repost
+  await engine.handleButtonInteraction({
+    interactionId: "inter_del_ok",
+    interactionToken: "tok_ok",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    messageId: repostMsgId,
+    userId: "user_77",
+    username: "Nox",
+    isStaff: false,
+    customId: "linkfixer:delete",
+  });
+  assertEquals(discord.deletedMessages.includes(repostMsgId), true);
+
+  // 2. Message WITH uploaded attachment -> fallback: suppresses embeds & replies without deleting user's file
+  await engine.handleMessageCreate({
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    isThread: false,
+    messageId: "msg_with_file",
+    authorId: "user_77",
+    authorDisplayName: "Nox",
+    isBot: false,
+    isWebhook: false,
+    content: "Ma vidéo + source https://www.instagram.com/reel/C9abcDEF/?igsh=123",
+    hasAttachments: true,
+  });
+
+  assertEquals(discord.deletedMessages.includes("msg_with_file"), false);
+  assertEquals(discord.suppressedEmbedMessages.includes("msg_with_file"), true);
+  assert(
+    discord.sentMessages.some((m) =>
+      m.channelId === "chan_chat" && m.content?.includes("https://kkinstagram.com/reel/C9abcDEF/")
+    ),
+  );
+});
+
+Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, and closes with MD/HTML transcripts", async () => {
+  const { discord, engine } = await setupEngine();
+
+  // Open ticket via modal submit
+  await engine.handleModalSubmit({
+    interactionId: "mod_1",
+    interactionToken: "mtok_1",
+    guildId: "guild_1",
+    channelId: "chan_support",
+    userId: "user_55",
+    username: "Alice",
+    isStaff: false,
+    customId: "ticket:open_modal:support",
+    fields: {
+      subject: "Besoin d'aide OAuth",
+      description: "Mon compte X affiche une erreur.",
+    },
+  });
+
+  assertEquals(discord.createdPrivateThreads.length, 1);
+  const threadId = discord.createdPrivateThreads[0].threadId;
+
+  // Second ticket attempt while maxOpenTicketsPerUser === 1 -> rejected ephemerally
+  await engine.handleModalSubmit({
+    interactionId: "mod_2",
+    interactionToken: "mtok_2",
+    guildId: "guild_1",
+    channelId: "chan_support",
+    userId: "user_55",
+    username: "Alice",
+    isStaff: false,
+    customId: "ticket:open_modal:support",
+    fields: {
+      subject: "Spam ticket",
+      description: "Deuxième ticket simultané",
+    },
+  });
+  assertEquals(discord.createdPrivateThreads.length, 1);
+
+  // Staff claims ticket
+  await engine.handleButtonInteraction({
+    interactionId: "claim_1",
+    interactionToken: "ctok_1",
+    guildId: "guild_1",
+    channelId: threadId,
+    userId: "staff_1",
+    username: "ModNox",
+    isStaff: true,
+    customId: "ticket:claim",
+  });
+
+  // Seed thread messages for transcript
+  discord.seedThreadMessages(threadId, [
+    {
+      id: "m1",
+      authorId: "user_55",
+      authorTag: "Alice",
+      content: "Bonjour le staff !",
+      createdAtIso: "2026-12-27T10:10:00.000Z",
+      attachments: [],
+    },
+  ]);
+
+  // Staff closes ticket via modal
+  await engine.handleModalSubmit({
+    interactionId: "close_1",
+    interactionToken: "cltok_1",
+    guildId: "guild_1",
+    channelId: threadId,
+    userId: "staff_1",
+    username: "ModNox",
+    isStaff: true,
+    customId: "ticket:close_modal",
+    fields: {
+      reason: "Problème résolu ensemble",
+    },
+  });
+
+  // Verify transcript files (.md and .html) sent to #chan_ticketlog and thread archived+locked
+  const logMsg = discord.sentMessages.find((m) => m.channelId === "chan_ticketlog");
+  assert(logMsg !== undefined);
+  assertEquals(logMsg.files?.length, 2);
+  assert(logMsg.files?.some((f) => f.name.endsWith(".md")));
+  assert(logMsg.files?.some((f) => f.name.endsWith(".html")));
+  assert(discord.archivedLockedThreads.includes(threadId));
+});
+
+Deno.test("bot/news - publishes & auto-crossposts announcements, runs scheduled news, and polls RSS feeds with deduplication", async () => {
+  const { store, bus, discord, engine } = await setupEngine();
+  discord.markAnnouncementChannel("chan_announce");
+
+  // 1. Direct publication to announcement channel -> auto-published (crossposted)
+  const msgId = await engine.publishNews({
+    guildId: "guild_1",
+    channelId: "chan_announce",
+    title: "Annonce Officielle",
+    body: "Bienvenue sur le nouveau serveur !",
+    url: "https://example.com/welcome",
+    rolePingId: "role_news",
+    sourceLabel: "Staff",
+  });
+  assert(
+    discord.crosspostedMessages.some((c) =>
+      c.channelId === "chan_announce" && c.messageId === msgId
+    ),
+  );
+
+  // 2. Scheduled news due now
+  await store.scheduleNews({
+    guildId: "guild_1",
+    channelId: "chan_announce",
+    authorId: "staff_1",
+    title: "Maintenance Programmée",
+    body: "Ce soir à 22h.",
+    publishAtIso: new Date(Date.now() - 5_000).toISOString(),
+  });
+  const processedCount = await engine.processDueScheduledNews();
+  assertEquals(processedCount, 1);
+
+  // 3. RSS feed polling with deduplication
+  await store.createNewsFeed({
+    guildId: "guild_1",
+    channelId: "chan_announce",
+    name: "Deno Blog",
+    sourceType: "rss",
+    feedUrl: "https://deno.com/feed.xml",
+  });
+
+  const sampleRss = `<?xml version="1.0"?><rss version="2.0"><channel><title>Deno</title>
+    <item><guid>post-1</guid><title>Deno 2.9.10</title><link>https://deno.com/v2.9.10</link><description>Fast!</description></item>
+  </channel></rss>`;
+  const mockRssFetch: typeof fetch = () =>
+    Promise.resolve(new Response(sampleRss, { status: 200, headers: { etag: '"v1"' } }));
+
+  const firstPollPublished = await engine.pollAllRssFeeds(mockRssFetch);
+  assertEquals(firstPollPublished, 1);
+
+  // Second poll with identical feed -> 0 new items published (deduplicated!)
+  const secondPollPublished = await engine.pollAllRssFeeds(mockRssFetch);
+  assertEquals(secondPollPublished, 0);
+
+  // 4. Incoming signed webhook event via Redis Pub/Sub
+  const beforeCount = discord.sentMessages.length;
+  await bus.publishEvent({
+    type: "news.webhook_received",
+    guildId: "guild_1",
+    channelId: "chan_announce",
+    sourceName: "GitHub Releases",
+    title: "v0.1.0 Released",
+    body: "Première release stable.",
+    url: "https://github.com/example/repo/releases/tag/v0.1.0",
+  });
+  assertEquals(discord.sentMessages.length, beforeCount + 1);
+});
+
+Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /ticket, /news, /linkfixer", async () => {
+  const { store, discord, engine } = await setupEngine();
+
+  // Non-staff blocked
+  await engine.handleSlashCommand({
+    interactionId: "cmd_unauth",
+    interactionToken: "tok_unauth",
+    guildId: "guild_1",
+    channelId: "chan_admin",
+    userId: "regular_user",
+    username: "Bob",
+    isAdminOrStaff: false,
+    commandName: "gatekeeper",
+    subcommand: "raid",
+    options: { active: true },
+  });
+  assertEquals((await store.getGuildConfig("guild_1")).raidModeActive, false);
+
+  // Staff toggles raid mode + deploys verification panel + configures linkfixer
+  await engine.handleSlashCommand({
+    interactionId: "cmd_raid",
+    interactionToken: "tok_raid",
+    guildId: "guild_1",
+    channelId: "chan_verify",
+    userId: "admin_1",
+    username: "Nox",
+    isAdminOrStaff: true,
+    commandName: "gatekeeper",
+    subcommand: "raid",
+    options: { active: true },
+  });
+  assertEquals((await store.getGuildConfig("guild_1")).raidModeActive, true);
+
+  await engine.handleSlashCommand({
+    interactionId: "cmd_panel",
+    interactionToken: "tok_panel",
+    guildId: "guild_1",
+    channelId: "chan_verify",
+    userId: "admin_1",
+    username: "Nox",
+    isAdminOrStaff: true,
+    commandName: "gatekeeper",
+    subcommand: "panel",
+    options: {},
+  });
+  assert(
+    discord.sentMessages.some((m) => m.channelId === "chan_verify" && (m.buttons?.length ?? 0) > 0),
+  );
+
+  await engine.handleSlashCommand({
+    interactionId: "cmd_lf",
+    interactionToken: "tok_lf",
+    guildId: "guild_1",
+    channelId: "chan_verify",
+    userId: "admin_1",
+    username: "Nox",
+    isAdminOrStaff: true,
+    commandName: "linkfixer",
+    options: { enabled: true, disabled_platforms: "reddit, bluesky" },
+  });
+  assertEquals((await store.getGuildConfig("guild_1")).disabledLinkRules, ["reddit", "bluesky"]);
+});
