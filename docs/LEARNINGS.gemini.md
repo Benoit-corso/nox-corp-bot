@@ -78,3 +78,28 @@ consigné conformément au protocole d'apprentissage.
 - Implémentation et test TDD de `resolvePostgresConnectionOptions`, ajout du verrouillage RLS dans
   `001_initial_schema.sql`, et création de `docker-compose.prod.yml` (`127.0.0.1:8000`,
   `internal: true` pour Redis authentifié, `read_only`, `cap_drop: ALL`, `no-new-privileges:true`).
+
+---
+
+## [2026-12-27T11:12:00+01:00] Cycle PRAR #3 — Routage PostgreSQL Multi-Région (Réplica APAC $\leftrightarrow$ Primary EU/US), Read-Heavy & Fan-Out
+
+### 1. Perceive & Reason
+
+- **Latence inter-régions** : Entre Réplica (`region-replica`) et l'Primary (`region-primary`), chaque
+  requête SQL synchrone coûte ~180 ms. Pour un bot Discord _read-heavy_ (vérification de
+  configuration à chaque message/membre) et des applications réparties entre APAC, Europe et
+  Amériques, les lectures doivent être servies localement (`< 1 ms` à Réplica, `~20 ms` en Europe)
+  tout en préservant une source de vérité unique pour l'anti-multicompte OAuth.
+- **Résolution du lag de réplication & des contraintes réseau** :
+  - La barrière `WriteFence` ciblée par clé logique (`guild:<id>`, `ticket:<threadId>`) offre une
+    garantie _Read-Your-Own-Writes_ stricte pendant la fenêtre de propagation transcontinentale sans
+    pénaliser les lectures non mutées.
+  - Le double support `logical_wal` (`pgoutput`) + `app_async_fanout` garantit que la réplication
+    vers Réplica fonctionne même lorsque l'environnement Docker ne dispose que d'une connectivité
+    sortante IPv4 vers le Transaction Pooler Supabase (`:6543`).
+
+### 2. Act & Refine
+
+- Validation complète par 35 tests TDD unitaires et d'intégration (élection RTT dynamique APAC vs
+  EU, `WriteFence` sous lag simulé, Fan-Out d'écriture et d'invalidation L1 inter-instances, et
+  failover automatique en cas de perte du réplica Réplica).

@@ -10,4 +10,5 @@ export * from "./src/news/rss_parser.ts";
 export * from "./src/db/types.ts";
 export * from "./src/db/memory_store.ts";
 export * from "./src/db/postgres_store.ts";
+export * from "./src/db/multi_region_store.ts";
 export * from "./src/redis/bus.ts";

@@ -4,6 +4,7 @@ import {
   generateOpaqueToken,
   generatePkceVerifier,
   type Logger,
+  MultiRegionStore,
   type OAuthProvider,
   type OAuthProviderRegistry,
   type RuntimeCoordBus,
@@ -32,12 +33,20 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     const { pathname } = url;
 
     try {
-      // 1. Endpoint Healthcheck (Docker Compose / Reverse Proxy)
+      // 1. Endpoint Healthcheck (Docker Compose / Reverse Proxy + Télémétrie Multi-Région)
       if (req.method === "GET" && pathname === "/health") {
         const [pgOk, redisOk] = await Promise.all([store.ping(), bus.ping()]);
         const healthy = pgOk && redisOk;
+        const topology = store instanceof MultiRegionStore
+          ? store.getTopologySnapshot()
+          : undefined;
         return Response.json(
-          { status: healthy ? "ok" : "degraded", postgres: pgOk, redis: redisOk },
+          {
+            status: healthy ? "ok" : "degraded",
+            postgres: pgOk,
+            redis: redisOk,
+            ...(topology ? { topology } : {}),
+          },
           { status: healthy ? 200 : 503 },
         );
       }

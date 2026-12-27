@@ -68,3 +68,18 @@
     `{ type: "oauth.sybil_detected", guildId, discordUserId, existingDiscordUserId, provider }`
   - `news.webhook_received` :
     `{ type: "news.webhook_received", guildId, channelId, rolePingId, title, body, url, imageUrl, sourceName }`
+
+## 3. Contrats Multi-Région & Fan-Out (`MultiRegionStore`)
+
+- **Variables d'environnement** :
+  - `DATABASE_PRIMARY_REGION` (défaut : `region-primary`)
+  - `DATABASE_URL` / `DATABASE_PRIMARY_URL` : URI du Primary Supabase Primary (`ssl=require`,
+    `prepare=false` auto sur `:6543`).
+  - `DATABASE_READ_REPLICAS` : liste `region=postgres://...` (ex :
+    `region-replica=postgres://sentinel_sg:...@postgres_replica:5432/sentinel_replica`).
+  - `DATABASE_FANOUT_MODE` : `app_async_fanout` (miroir d'écriture asynchrone IPv4) ou `logical_wal`
+    (PostgreSQL 17 `PUBLICATION` / `SUBSCRIPTION`).
+  - `DATABASE_WRITE_FENCE_MS` (défaut : `3000`) & `DATABASE_CACHE_TTL_MS` (défaut : `30000`).
+- **Événement Pub/Sub Fan-Out (`sentinel:events`)** :
+  - `store.cache_invalidate` :
+    `{ type: "store.cache_invalidate", scopeKey, fenceUntilMs, originInstanceId }`.

@@ -49,33 +49,49 @@ serveur Discord, prête à être auto-hébergée via **Docker Compose**.
 
 ---
 
-## Démarrage en Production (VPS Durci + Supabase Privé)
+## Démarrage en Production Multi-Région (VPS Réplica + Supabase Primary Privés)
 
-Cette topologie expose **uniquement le portail OAuth/Webhooks en HTTPS public** via votre
-reverse-proxy, tout en gardant **PostgreSQL (Supabase) et Redis 100 % privés** :
+Cette architecture géo-distribuée combine **deux bases PostgreSQL 100 % privées** et un **routage
+Read-Heavy automatique au plus proche par latence RTT** :
+
+- **Primary (`region-primary` Primary — Supabase `example-project`)** : source de vérité globale des
+  écritures (unicité OAuth anti-multicompte garantie sans conflit) et base de lecture la plus proche
+  (`~15–80 ms`) pour l'Europe et les Amériques.
+- **Réplica APAC (`region-replica` Réplica — `postgres_replica` privé sur le VPS)** : zéro port
+  publié sur Internet, sert 100 % des lectures _read-heavy_ locales du Bot et du Portail à
+  **`< 1 ms`**, avec cache L1 mémoire, invalidation temps réel par **Fan-Out Pub/Sub**, garantie
+  **_Read-Your-Own-Writes_ (`WriteFence`)** et **failover automatique** vers l'Primary.
 
 1. **Configurer `.env`** :
    ```bash
    cp .env.example .env
    chmod 600 .env
    ```
-   - Renseignez `DATABASE_URL` avec l'URI **Transaction Pooler (port `6543`, compatible IPv4)** de
-     votre projet Supabase (`example-project`). Le driver active automatiquement **TLS
-     (`ssl=require`)** et désactive les requêtes préparées incompatibles avec PgBouncer
-     (`prepare=false`).
-   - Les migrations SQL activent automatiquement **Row Level Security (`RLS`)** et révoquent les
-     droits des rôles `anon` et `authenticated` : aucune table du bot n'est accessible via l'API
-     publique REST de Supabase.
-   - Générez des secrets forts (`openssl rand -hex 32`) pour `OAUTH_SYBIL_PEPPER`,
-     `NEWS_WEBHOOK_SECRET` et `REDIS_PASSWORD`.
+   - Renseignez `DATABASE_URL` avec l'URI **Transaction Pooler (`region-primary`, port `6543`)** de votre
+     projet Supabase (`example-project`). TLS (`ssl=require`) et `prepare=false` sont activés
+     automatiquement, et `ROW LEVEL SECURITY` verrouille l'API publique PostgREST.
+   - Définissez des mots de passe forts (`openssl rand -hex 32`) pour `REPLICA_PG_PASSWORD`,
+     `REDIS_PASSWORD`, `OAUTH_SYBIL_PEPPER` et `NEWS_WEBHOOK_SECRET`.
+   - Choisissez le mode de synchronisation `DATABASE_FANOUT_MODE` :
+     - `app_async_fanout` _(par défaut, fonctionne immédiatement en IPv4 via le Pooler `:6543`)_ :
+       propage chaque écriture de façon asynchrone vers le réplica Réplica et diffuse
+       l'invalidation de cache sur Redis Pub/Sub.
+     - `logical_wal` _(réplication logique native PostgreSQL 17 `pgoutput`)_ : exécutez une fois
+       [01_primary_publication.sql](packages/shared/src/db/replication/01_primary_publication.sql)
+       sur Supabase Primary puis
+       [02_replica_subscription.sql](packages/shared/src/db/replication/02_replica_subscription.sql)
+       sur `postgres_replica`.
    - Définissez `PORTAL_BASE_URL=https://auth.votre-domaine.tld` et déclarez
      `https://auth.votre-domaine.tld/oauth/x/callback` dans le portail développeur X.
 
-2. **Démarrer la pile durcie** (`read_only`, `cap_drop: ALL`, `no-new-privileges`, Redis sur réseau
-   `internal: true` sans port hôte, portail lié uniquement sur `127.0.0.1:8000`) :
+2. **Démarrer la pile durcie** (`read_only`, `cap_drop: ALL`, `no-new-privileges`,
+   `postgres_replica` et `redis` privés sans port hôte, portail lié uniquement sur
+   `127.0.0.1:8000`) :
    ```bash
    docker compose -f docker-compose.prod.yml up -d --build
    ```
+   Vérifiez l'élection RTT de la base la plus proche via `curl -s http://127.0.0.1:8000/health`
+   (`topology.nearestReadRegion` doit afficher `"region-replica"` sur le VPS Réplica).
 
 3. **Exposer publiquement le portail via votre Reverse-Proxy HTTPS** (exemple Caddy ou Nginx sur le
    VPS) :

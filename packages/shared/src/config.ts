@@ -1,3 +1,10 @@
+export type DatabaseFanOutMode = "logical_wal" | "app_async_fanout";
+
+export interface ReadReplicaEndpointConfig {
+  region: string;
+  url: string;
+}
+
 /**
  * Configuration typée de Sentinel (chargée depuis les variables d'environnement).
  */
@@ -13,10 +20,36 @@ export interface SentinelConfig {
   xClientId?: string;
   xClientSecret?: string;
   databaseUrl: string;
+  databasePrimaryRegion: string;
+  databaseReadReplicas: ReadReplicaEndpointConfig[];
+  databaseFanOutMode: DatabaseFanOutMode;
+  databaseWriteFenceMs: number;
+  databaseCacheTtlMs: number;
+  databaseProbeIntervalMs: number;
   redisUrl: string;
   logLevel: "debug" | "info" | "warn" | "error";
   newsSchedulerIntervalMs: number;
   rssPollIntervalMs: number;
+}
+
+/**
+ * Parse la variable `DATABASE_READ_REPLICAS` au format `region1=postgres://...,region2=postgres://...`.
+ */
+export function parseReadReplicaConfigs(raw?: string): ReadReplicaEndpointConfig[] {
+  if (!raw || !raw.trim()) return [];
+  const entries: ReadReplicaEndpointConfig[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const region = trimmed.slice(0, eqIdx).trim();
+    const url = trimmed.slice(eqIdx + 1).trim();
+    if (region && url) {
+      entries.push({ region, url });
+    }
+  }
+  return entries;
 }
 
 /**
@@ -50,6 +83,15 @@ export function loadConfig(
       ? rawLevel
       : "info";
 
+  const rawFanOut = (env.DATABASE_FANOUT_MODE ?? "logical_wal").toLowerCase();
+  const databaseFanOutMode: DatabaseFanOutMode = rawFanOut === "app_async_fanout"
+    ? "app_async_fanout"
+    : "logical_wal";
+
+  const primaryUrl = env.DATABASE_PRIMARY_URL ??
+    env.DATABASE_URL ??
+    "postgres://sentinel:sentinel_dev_password@localhost:5432/sentinel_bot";
+
   return {
     discordBotToken,
     discordApplicationId,
@@ -61,8 +103,13 @@ export function loadConfig(
     newsWebhookSecret: env.NEWS_WEBHOOK_SECRET ?? oauthSybilPepper,
     xClientId: env.X_CLIENT_ID || undefined,
     xClientSecret: env.X_CLIENT_SECRET || undefined,
-    databaseUrl: env.DATABASE_URL ??
-      "postgres://sentinel:sentinel_dev_password@localhost:5432/sentinel_bot",
+    databaseUrl: primaryUrl,
+    databasePrimaryRegion: env.DATABASE_PRIMARY_REGION ?? "region-primary",
+    databaseReadReplicas: parseReadReplicaConfigs(env.DATABASE_READ_REPLICAS),
+    databaseFanOutMode,
+    databaseWriteFenceMs: Number(env.DATABASE_WRITE_FENCE_MS ?? "3000"),
+    databaseCacheTtlMs: Number(env.DATABASE_CACHE_TTL_MS ?? "30000"),
+    databaseProbeIntervalMs: Number(env.DATABASE_PROBE_INTERVAL_MS ?? "30000"),
     redisUrl: env.REDIS_URL ?? "redis://localhost:6379",
     logLevel,
     newsSchedulerIntervalMs: Number(env.NEWS_SCHEDULER_INTERVAL_MS ?? "30000"),

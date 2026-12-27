@@ -1,18 +1,64 @@
 # ==============================================================================
-# Production Docker Compose — Hardened VPS + Private External PostgreSQL (Supabase)
+# Production Docker Compose — Multi-Region PostgreSQL (Primary Primary + Replica Replica)
 # Usage: docker compose -f docker-compose.prod.yml up -d --build
 #
-# Architecture Réseau & Sécurité :
-# - Portail Web PUBLIC : écoute uniquement sur 127.0.0.1:8000 sur l'hôte VPS pour
-#   être exposé publiquement en HTTPS (443) par votre reverse-proxy (Caddy/Nginx).
-# - BDD PRIVÉES :
-#   1. PostgreSQL externe (Supabase) joint uniquement en TLS sortant (ssl=require)
-#      avec tables verrouillées par RLS (inaccessibles via l'API publique Supabase).
-#   2. Redis confiné sur un réseau Docker interne (`internal: true`), sans aucun
-#      port exposé sur le VPS et protégé par mot de passe (`REDIS_PASSWORD`).
+# Topologie Géo-Distribuée & Sécurité (« Portail Public, Deux BDD 100% Privées ») :
+# 1. PRIMARY (region-primary Primary — Supabase example-project) :
+#    - Source de vérité des écritures (TLS obligatoire + RLS verrouillant PostgREST).
+#    - Sert également de nœud de lecture le plus proche (~15-80 ms) pour toute
+#      application déployée en Europe ou sur le continent Américain.
+# 2. REPLICA APAC (region-replica Réplica — postgres_replica sur le VPS) :
+#    - ZÉRO port publié sur l'IP publique du VPS (strictement privé au réseau Docker).
+#    - Sert 100% des lectures locales Read-Heavy du Bot et du Portail à < 1 ms,
+#      alimenté par Réplication Logique WAL (`pgoutput` TLS) ou Fan-Out Async,
+#      avec garantie Read-Your-Own-Writes et bascule (failover) automatique vers
+#      l'Primary en cas de maintenance.
+# 3. REDIS PRIVÉ :
+#    - Confiné sur `sentinel_internal` (`internal: true`), authentifié, sert au
+#      cache L2, à la fenêtre anti-raid et au bus Pub/Sub de Fan-Out d'invalidation.
 # ==============================================================================
 
 services:
+  postgres_replica:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SG_REPLICA_PG_USER:-sentinel_sg}
+      POSTGRES_PASSWORD: ${REPLICA_PG_PASSWORD:?REPLICA_PG_PASSWORD must be defined in .env}
+      POSTGRES_DB: ${SG_REPLICA_PG_DB:-sentinel_replica}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    command:
+      [
+        "postgres",
+        "-c",
+        "wal_level=logical",
+        "-c",
+        "max_replication_slots=4",
+        "-c",
+        "max_logical_replication_workers=4",
+        "-c",
+        "password_encryption=scram-sha-256",
+      ]
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+    networks:
+      - sentinel_internal
+      # Permet uniquement au réplica de tirer en sortant (TLS) le flux WAL depuis Supabase Primary (aucun port entrant publié)
+      - sentinel_egress
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${SG_REPLICA_PG_USER:-sentinel_sg} -d ${SG_REPLICA_PG_DB:-sentinel_replica}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -59,10 +105,14 @@ services:
     environment:
       PORTAL_HOST: 0.0.0.0
       PORTAL_PORT: 8000
+      DATABASE_PRIMARY_REGION: ${DATABASE_PRIMARY_REGION:-region-primary}
+      DATABASE_READ_REPLICAS: region-replica=postgres://${SG_REPLICA_PG_USER:-sentinel_sg}:${REPLICA_PG_PASSWORD}@postgres_replica:5432/${SG_REPLICA_PG_DB:-sentinel_replica}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
     ports:
       - "127.0.0.1:${PORTAL_BIND_PORT:-8000}:8000"
     depends_on:
+      postgres_replica:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -97,8 +147,12 @@ services:
     env_file:
       - .env
     environment:
+      DATABASE_PRIMARY_REGION: ${DATABASE_PRIMARY_REGION:-region-primary}
+      DATABASE_READ_REPLICAS: region-replica=postgres://${SG_REPLICA_PG_USER:-sentinel_sg}:${REPLICA_PG_PASSWORD}@postgres_replica:5432/${SG_REPLICA_PG_DB:-sentinel_replica}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
     depends_on:
+      postgres_replica:
+        condition: service_healthy
       redis:
         condition: service_healthy
       portal:
@@ -117,13 +171,14 @@ services:
     mem_limit: 384m
 
 networks:
-  # Réseau strictement isolé sans accès Internet ni exposition hôte (Redis <-> Bot/Portal)
+  # Réseau strictement isolé sans accès Internet ni exposition hôte (Redis / Replica <-> Bot / Portal)
   sentinel_internal:
     driver: bridge
     internal: true
-  # Réseau sortant (Discord Gateway, X OAuth2 API, Supabase TLS, RSS)
+  # Réseau sortant (Discord Gateway, X OAuth2 API, Supabase Primary TLS, RSS)
   sentinel_egress:
     driver: bridge
 
 volumes:
+  postgres_replica_data:
   redis_data:

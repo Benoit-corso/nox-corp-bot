@@ -1,4 +1,9 @@
-import { loadConfig, Logger, PostgresStore, RedisCoordBus } from "@sentinel/shared";
+import {
+  createProductionMultiRegionStore,
+  loadConfig,
+  Logger,
+  RedisCoordBus,
+} from "@sentinel/shared";
 import { createSentinelDiscordenoBot, DiscordenoAdapter } from "./discord/discordeno_adapter.ts";
 import { SentinelBotEngine } from "./engine.ts";
 
@@ -6,10 +11,12 @@ if (import.meta.main) {
   const config = loadConfig(Deno.env.toObject(), { requireBotSecrets: true });
   const logger = new Logger("bot", config.logLevel);
 
-  const store = new PostgresStore(config.databaseUrl);
-  await store.migrate();
-
   const bus = new RedisCoordBus(config.redisUrl);
+  const store = await createProductionMultiRegionStore({
+    config,
+    bus,
+    logger,
+  });
   const adapter = new DiscordenoAdapter();
 
   const engine = new SentinelBotEngine({
@@ -53,14 +60,16 @@ if (import.meta.main) {
     clearInterval(newsTimer);
     clearInterval(rssTimer);
     await bot.shutdown().catch(() => {});
-    await bus.close();
     await store.close();
+    await bus.close();
     Deno.exit(0);
   };
 
   Deno.addSignalListener("SIGINT", shutdown);
   Deno.addSignalListener("SIGTERM", shutdown);
 
-  logger.info("Starting Sentinel Discord Gateway connection...");
+  logger.info("Starting Sentinel Discord Gateway connection...", {
+    topology: store.getTopologySnapshot(),
+  });
   await bot.start();
 }

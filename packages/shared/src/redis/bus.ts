@@ -49,6 +49,12 @@ export type SentinelEvent =
     body: string;
     url?: string;
     imageUrl?: string;
+  }
+  | {
+    type: "store.cache_invalidate";
+    scopeKey: string;
+    fenceUntilMs: number;
+    originInstanceId: string;
   };
 
 /**

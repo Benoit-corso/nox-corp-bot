@@ -1,8 +1,8 @@
 import {
   createDefaultOAuthRegistry,
+  createProductionMultiRegionStore,
   loadConfig,
   Logger,
-  PostgresStore,
   RedisCoordBus,
 } from "@sentinel/shared";
 import { createPortalHandler } from "./app.tsx";
@@ -11,9 +11,12 @@ if (import.meta.main) {
   const config = loadConfig();
   const logger = new Logger("portal", config.logLevel);
 
-  const store = new PostgresStore(config.databaseUrl);
-  await store.migrate();
   const bus = new RedisCoordBus(config.redisUrl);
+  const store = await createProductionMultiRegionStore({
+    config,
+    bus,
+    logger,
+  });
 
   const registry = createDefaultOAuthRegistry({
     x: config.xClientId && config.xClientSecret
@@ -43,6 +46,7 @@ if (import.meta.main) {
           hostname,
           port,
           activeProviders: registry.list().map((p) => p.id),
+          topology: store.getTopologySnapshot(),
         });
       },
     },
@@ -52,8 +56,8 @@ if (import.meta.main) {
   const shutdown = async () => {
     logger.info("Shutting down portal...");
     await server.shutdown();
-    await bus.close();
     await store.close();
+    await bus.close();
     Deno.exit(0);
   };
 
