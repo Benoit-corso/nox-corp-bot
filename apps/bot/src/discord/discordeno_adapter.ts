@@ -111,6 +111,7 @@ export const SENTINEL_DESIRED_PROPERTIES = {
     member: true,
     attachments: true,
     webhookId: true,
+    pinned: true,
   },
   attachment: {
     id: true,
@@ -140,6 +141,16 @@ export const SENTINEL_DESIRED_PROPERTIES = {
     member: true,
     message: true,
     data: true,
+  },
+  voiceState: {
+    guildId: true,
+    channelId: true,
+    userId: true,
+  },
+  guild: {
+    id: true,
+    name: true,
+    systemChannelId: true,
   },
 } as const;
 
@@ -271,6 +282,28 @@ export class DiscordenoAdapter implements DiscordAdapter {
     });
   }
 
+  async deferInteraction(params: {
+    interactionId: string;
+    interactionToken: string;
+    ephemeral?: boolean;
+  }): Promise<void> {
+    await this.bot.helpers.sendInteractionResponse(params.interactionId, params.interactionToken, {
+      type: InteractionResponseTypes.DeferredChannelMessageWithSource,
+      data: {
+        flags: params.ephemeral ? MessageFlags.Ephemeral : undefined,
+      },
+    });
+  }
+
+  async editDeferredInteraction(params: {
+    interactionToken: string;
+    content: string;
+  }): Promise<void> {
+    await this.bot.helpers.editOriginalInteractionResponse(params.interactionToken, {
+      content: params.content,
+    });
+  }
+
   async openModal(params: {
     interactionId: string;
     interactionToken: string;
@@ -348,6 +381,109 @@ export class DiscordenoAdapter implements DiscordAdapter {
       locked: true,
     });
   }
+
+  async timeoutMember(
+    guildId: string,
+    userId: string,
+    durationMs: number,
+    reason?: string,
+  ): Promise<void> {
+    await this.bot.helpers.editMember(
+      guildId,
+      userId,
+      { communicationDisabledUntil: new Date(Date.now() + durationMs).toISOString() },
+      reason,
+    );
+  }
+
+  async createVoiceChannel(params: {
+    guildId: string;
+    name: string;
+    parentCategoryId?: string;
+  }): Promise<string> {
+    const ch = await this.bot.helpers.createChannel(params.guildId, {
+      name: params.name,
+      type: ChannelTypes.GuildVoice,
+      parentId: params.parentCategoryId,
+    });
+    return ch.id.toString();
+  }
+
+  async moveMemberVoiceChannel(
+    guildId: string,
+    userId: string,
+    channelId: string,
+  ): Promise<void> {
+    await this.bot.helpers.editMember(guildId, userId, { channelId });
+  }
+
+  async deleteChannel(channelId: string, reason?: string): Promise<void> {
+    await this.bot.helpers.deleteChannel(channelId, reason);
+  }
+
+  async findWelcomeChannelId(
+    guildId: string,
+    systemChannelId?: string,
+  ): Promise<string | undefined> {
+    if (systemChannelId) return systemChannelId;
+    const channels = await this.bot.helpers.getChannels(guildId).catch(() => []);
+    const firstText = channels.find((c) => c.type === ChannelTypes.GuildText);
+    return firstText?.id.toString();
+  }
+
+  async purgeChannelMessages(params: {
+    channelId: string;
+    limit?: number;
+    includePinned?: boolean;
+  }): Promise<number> {
+    const maxToDelete = params.limit ? Math.min(100, Math.max(1, params.limit)) : 1000;
+    const fourteenDaysThresholdMs = Date.now() - (14 * 86_400_000 - 60_000);
+    let deleted = 0;
+    let before: string | undefined;
+
+    while (deleted < maxToDelete) {
+      const batch = await this.bot.helpers.getMessages(params.channelId, {
+        limit: 100,
+        before,
+      });
+      if (batch.length === 0) break;
+
+      const oldestId = batch[batch.length - 1].id.toString();
+      const eligible = params.includePinned ? batch : batch.filter((m) => !m.pinned);
+      const remaining = maxToDelete - deleted;
+      const toDelete = eligible.slice(0, remaining);
+
+      const recentIds: string[] = [];
+      const oldIds: string[] = [];
+
+      for (const msg of toDelete) {
+        const createdMs = Number(msg.id >> 22n) + 1420070400000;
+        if (createdMs > fourteenDaysThresholdMs) {
+          recentIds.push(msg.id.toString());
+        } else {
+          oldIds.push(msg.id.toString());
+        }
+      }
+
+      if (recentIds.length >= 2) {
+        await this.bot.helpers.deleteMessages(params.channelId, recentIds, "Sentinel /clear");
+        deleted += recentIds.length;
+      } else if (recentIds.length === 1) {
+        await this.bot.helpers.deleteMessage(params.channelId, recentIds[0], "Sentinel /clear");
+        deleted += 1;
+      }
+
+      for (const oldId of oldIds) {
+        await this.bot.helpers.deleteMessage(params.channelId, oldId, "Sentinel /clear");
+        deleted += 1;
+      }
+
+      if (batch.length < 100 || toDelete.length === 0) break;
+      before = oldestId;
+    }
+
+    return deleted;
+  }
 }
 
 const ADMINISTRATOR_PERMISSION_BIT = 8n;
@@ -367,19 +503,27 @@ export function createSentinelDiscordenoBot(params: {
 }): SentinelRawBot {
   const { token, applicationId, devGuildId, adapter, engine, store, logger } = params;
 
+  const voiceChannelByMember = new Map<string, string>();
+  const knownGuildIds = new Set<string>();
+
   const bot = createBot({
     token,
     applicationId: BigInt(applicationId),
     intents: GatewayIntents.Guilds |
       GatewayIntents.GuildMembers |
       GatewayIntents.GuildMessages |
-      GatewayIntents.MessageContent,
+      GatewayIntents.MessageContent |
+      GatewayIntents.GuildVoiceStates,
     desiredProperties: SENTINEL_DESIRED_PROPERTIES,
     events: {
-      ready: async ({ shardId, user }) => {
+      ready: async ({ shardId, user, guilds }) => {
+        for (const gId of guilds) {
+          knownGuildIds.add(gId.toString());
+        }
         logger.info("Discord Gateway shard ready", {
           shardId,
           botUser: user.username,
+          guildCount: guilds.length,
         });
         try {
           if (devGuildId) {
@@ -425,6 +569,12 @@ export function createSentinelDiscordenoBot(params: {
           const displayName = message.member?.nick ?? message.author.globalName ??
             message.author.username;
 
+          const cfg = await store.getGuildConfig(message.guildId.toString());
+          const memberRoles = message.member?.roles ?? [];
+          const isStaff = cfg.staffRoleId
+            ? memberRoles.some((r) => r.toString() === cfg.staffRoleId)
+            : false;
+
           await engine.handleMessageCreate({
             guildId: message.guildId.toString(),
             channelId: message.channelId.toString(),
@@ -436,11 +586,82 @@ export function createSentinelDiscordenoBot(params: {
             authorAvatarUrl: buildAvatarUrl(message.author.id, message.author.avatar),
             isBot: Boolean(message.author.toggles?.bot),
             isWebhook: Boolean(message.webhookId),
+            isStaff,
             content: message.content,
             hasAttachments: (message.attachments?.length ?? 0) > 0,
           });
         } catch (err) {
           logger.error("Error in messageCreate handler", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+
+      voiceStateUpdate: async (voiceState) => {
+        try {
+          const guildId = voiceState.guildId.toString();
+          const userId = voiceState.userId.toString();
+          const key = `${guildId}:${userId}`;
+          const oldChannelId = voiceChannelByMember.get(key);
+          const newChannelId = voiceState.channelId?.toString();
+
+          if (newChannelId) {
+            voiceChannelByMember.set(key, newChannelId);
+          } else {
+            voiceChannelByMember.delete(key);
+          }
+
+          if (oldChannelId === newChannelId) return;
+
+          const user = await bot.helpers.getUser(voiceState.userId).catch(() => undefined);
+          const username = user?.globalName ?? user?.username ?? userId;
+
+          await engine.handleVoiceStateUpdate({
+            guildId,
+            userId,
+            username,
+            oldChannelId,
+            newChannelId,
+          });
+        } catch (err) {
+          logger.error("Error in voiceStateUpdate handler", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+
+      guildCreate: async (guild) => {
+        const guildId = guild.id.toString();
+        if (knownGuildIds.has(guildId)) return;
+        knownGuildIds.add(guildId);
+        try {
+          await engine.handleGuildJoin({
+            guildId,
+            guildName: guild.name,
+            systemChannelId: guild.systemChannelId?.toString(),
+          });
+        } catch (err) {
+          logger.error("Error in guildCreate handler", {
+            guildId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+
+      guildUnavailable: (id) => {
+        logger.warn("Guild temporarily unavailable (Discord outage) — keeping data intact", {
+          guildId: id.toString(),
+        });
+      },
+
+      guildDelete: async (id) => {
+        const guildId = id.toString();
+        knownGuildIds.delete(guildId);
+        try {
+          await engine.handleGuildLeave(guildId);
+        } catch (err) {
+          logger.error("Error in guildDelete handler", {
+            guildId,
             error: err instanceof Error ? err.message : String(err),
           });
         }

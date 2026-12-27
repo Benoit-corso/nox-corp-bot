@@ -11,6 +11,9 @@ export interface ReadReplicaEndpointConfig {
 export interface SentinelConfig {
   discordBotToken: string;
   discordApplicationId: string;
+  discordClientId: string;
+  discordClientSecret: string;
+  discordInviteUrl: string;
   discordDevGuildId?: string;
   portalHost: string;
   portalPort: number;
@@ -73,6 +76,12 @@ export function loadConfig(
 
   const discordBotToken = env.DISCORD_BOT_TOKEN ?? "";
   const discordApplicationId = env.DISCORD_APPLICATION_ID ?? "";
+  const discordClientId = env.DISCORD_CLIENT_ID || discordApplicationId;
+  const discordClientSecret = env.DISCORD_CLIENT_SECRET ?? "";
+  const discordInviteUrl = env.DISCORD_INVITE_URL ||
+    (discordClientId
+      ? `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413195217926&integration_type=0&scope=bot+applications.commands`
+      : "");
   if (options.requireBotSecrets && (!discordBotToken || !discordApplicationId)) {
     throw new Error("DISCORD_BOT_TOKEN and DISCORD_APPLICATION_ID are required to start the bot.");
   }
@@ -95,6 +104,9 @@ export function loadConfig(
   return {
     discordBotToken,
     discordApplicationId,
+    discordClientId,
+    discordClientSecret,
+    discordInviteUrl,
     discordDevGuildId: env.DISCORD_DEV_GUILD_ID || undefined,
     portalHost: env.PORTAL_HOST ?? "0.0.0.0",
     portalPort,

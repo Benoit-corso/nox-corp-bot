@@ -298,6 +298,10 @@ export class MultiRegionStore implements SentinelStore {
   // ===========================================================================
   // Implémentation SentinelStore
   // ===========================================================================
+  async hasGuildConfig(guildId: string): Promise<boolean> {
+    return await this.#executeRead(["guild:" + guildId], (s) => s.hasGuildConfig(guildId));
+  }
+
   async getGuildConfig(guildId: string): Promise<GuildConfig> {
     if (this.#cacheTtlMs > 0) {
       const cached = this.#guildConfigCache.get(guildId);
@@ -333,6 +337,13 @@ export class MultiRegionStore implements SentinelStore {
       });
     }
     return updated;
+  }
+
+  async purgeGuildData(guildId: string): Promise<void> {
+    await this.#primaryState.node.store.purgeGuildData(guildId);
+    this.#guildConfigCache.delete(guildId);
+    this.#writeFences.delete(`guild:${guildId}`);
+    await this.#recordWriteAndFanOut(`guild:${guildId}`, (rep) => rep.purgeGuildData(guildId));
   }
 
   async recordOAuthIdentity(params: {

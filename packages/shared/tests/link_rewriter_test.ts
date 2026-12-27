@@ -52,3 +52,37 @@ Deno.test("link_fixer - ignores profile root URLs that are not posts when requir
   });
   assertEquals(disabledX.modified, false);
 });
+
+Deno.test("link_fixer - appends translation suffix for X/Twitter (and existing fixupx links) only when translateLang is set", () => {
+  // Without translateLang, already-fixed fixupx links are untouched
+  assertEquals(
+    rewriteSocialLinks("https://fixupx.com/deno_land/status/1800000000000000000").modified,
+    false,
+  );
+
+  // With translateLang = "fr", X/Twitter & fixupx get /fr appended
+  const xRes = rewriteSocialLinks(
+    "https://x.com/deno_land/status/1800000000000000000?s=20",
+    { translateLang: "fr" },
+  );
+  assertEquals(xRes.modified, true);
+  assertEquals(xRes.content, "https://fixupx.com/deno_land/status/1800000000000000000/fr");
+  assertEquals(xRes.replacements[0].translated, true);
+
+  const fxRes = rewriteSocialLinks(
+    "https://fixupx.com/deno_land/status/1800000000000000000/en",
+    { translateLang: "fr" },
+  );
+  assertEquals(fxRes.modified, true);
+  assertEquals(fxRes.content, "https://fixupx.com/deno_land/status/1800000000000000000/fr");
+  assertEquals(fxRes.replacements[0].translated, true);
+
+  // Non-X platforms rewrite cleanly without appending unsupported language path
+  const igRes = rewriteSocialLinks(
+    "https://www.instagram.com/reel/C9abcDEF/?igsh=123",
+    { translateLang: "fr" },
+  );
+  assertEquals(igRes.modified, true);
+  assertEquals(igRes.content, "https://kkinstagram.com/reel/C9abcDEF/");
+  assertEquals(igRes.replacements[0].translated, false);
+});

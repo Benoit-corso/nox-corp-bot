@@ -2,12 +2,14 @@ export type LinkFixRuleId = "x" | "instagram" | "threads" | "tiktok" | "reddit" 
 
 export interface LinkRewriteOptions {
   disabledRules?: LinkFixRuleId[];
+  translateLang?: string;
 }
 
 export interface LinkReplacement {
   ruleId: LinkFixRuleId;
   original: string;
   rewritten: string;
+  translated: boolean;
 }
 
 export interface LinkRewriteResult {
@@ -19,16 +21,26 @@ export interface LinkRewriteResult {
 interface DomainRule {
   id: LinkFixRuleId;
   hosts: Set<string>;
+  translationHosts?: Set<string>;
   targetHost: string;
   pathPattern: RegExp;
+  supportsTranslation?: boolean;
 }
 
 const DOMAIN_RULES: DomainRule[] = [
   {
     id: "x",
     hosts: new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"]),
+    translationHosts: new Set([
+      "fixupx.com",
+      "www.fixupx.com",
+      "fxtwitter.com",
+      "www.fxtwitter.com",
+      "vxtwitter.com",
+    ]),
     targetHost: "fixupx.com",
     pathPattern: /^\/(?:i\/web\/status|[A-Za-z0-9_]+\/status)\/\d+/i,
+    supportsTranslation: true,
   },
   {
     id: "instagram",
@@ -91,6 +103,8 @@ export function rewriteSocialLinks(
   options: LinkRewriteOptions = {},
 ): LinkRewriteResult {
   const disabled = new Set<LinkFixRuleId>(options.disabledRules ?? []);
+  const rawLang = options.translateLang?.trim().toLowerCase();
+  const normalizedLang = rawLang && /^[a-z]{2}$/.test(rawLang) ? rawLang : undefined;
   const replacements: LinkReplacement[] = [];
 
   const rewrittenContent = content.replace(PROTECTED_OR_URL_REGEX, (token) => {
@@ -116,7 +130,9 @@ export function rewriteSocialLinks(
     }
 
     const hostname = parsed.hostname.toLowerCase();
-    const rule = DOMAIN_RULES.find((r) => r.hosts.has(hostname));
+    const rule = DOMAIN_RULES.find((r) =>
+      r.hosts.has(hostname) || (normalizedLang !== undefined && r.translationHosts?.has(hostname))
+    );
     if (!rule || disabled.has(rule.id)) {
       return token;
     }
@@ -133,11 +149,19 @@ export function rewriteSocialLinks(
       }
     }
 
+    let translated = false;
+    if (normalizedLang && rule.supportsTranslation) {
+      const cleanPath = parsed.pathname.replace(/\/[a-z]{2}\/?$/i, "").replace(/\/+$/, "");
+      parsed.pathname = `${cleanPath}/${normalizedLang}`;
+      translated = true;
+    }
+
     const rewritten = parsed.toString();
     replacements.push({
       ruleId: rule.id,
       original: cleanToken,
       rewritten,
+      translated,
     });
     return `${rewritten}${trailingPunctuation}`;
   });

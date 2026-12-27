@@ -244,12 +244,14 @@ Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, 
     },
   });
 
-  // Verify transcript files (.md and .html) sent to #chan_ticketlog and thread archived+locked
+  // Verify embed-only archive summary (no .md/.html attachments) sent to #chan_ticketlog and thread archived+locked
+  // Both open and close modals must defer immediately (< 3s Discord ACK)
+  assertEquals(discord.deferredInteractions.length, 3);
   const logMsg = discord.sentMessages.find((m) => m.channelId === "chan_ticketlog");
   assert(logMsg !== undefined);
-  assertEquals(logMsg.files?.length, 2);
-  assert(logMsg.files?.some((f) => f.name.endsWith(".md")));
-  assert(logMsg.files?.some((f) => f.name.endsWith(".html")));
+  assertEquals(logMsg.files, undefined);
+  assertEquals(logMsg.embeds?.length, 1);
+  assert(logMsg.embeds![0].description.includes(`<#${threadId}>`));
   assert(discord.archivedLockedThreads.includes(threadId));
 });
 
@@ -382,4 +384,306 @@ Deno.test("bot/commands - enforces staff permissions and executes /gatekeeper, /
     options: { enabled: true, disabled_platforms: "reddit, bluesky" },
   });
   assertEquals((await store.getGuildConfig("guild_1")).disabledLinkRules, ["reddit", "bluesky"]);
+
+  // /ticket setup accepts max_open up to 50
+  await engine.handleSlashCommand({
+    interactionId: "cmd_ticket_50",
+    interactionToken: "tok_ticket_50",
+    guildId: "guild_1",
+    channelId: "chan_support",
+    userId: "admin_1",
+    username: "Nox",
+    isAdminOrStaff: true,
+    commandName: "ticket",
+    subcommand: "setup",
+    options: { max_open: 50 },
+  });
+  assertEquals((await store.getGuildConfig("guild_1")).maxOpenTicketsPerUser, 50);
+
+  // /social is usable by any regular member (non-staff) with optional translation
+  await engine.handleSlashCommand({
+    interactionId: "cmd_social_x",
+    interactionToken: "tok_social_x",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "regular_user",
+    username: "Bob",
+    isAdminOrStaff: false,
+    commandName: "social",
+    options: {
+      link: "https://x.com/deno_land/status/1800000000000000000?s=20",
+      langue: "fr",
+    },
+  });
+  const socialXReply = discord.interactionReplies[discord.interactionReplies.length - 1];
+  assertEquals(socialXReply.ephemeral, false);
+  assertEquals(
+    socialXReply.content,
+    "https://fixupx.com/deno_land/status/1800000000000000000/fr",
+  );
+
+  await engine.handleSlashCommand({
+    interactionId: "cmd_social_ig",
+    interactionToken: "tok_social_ig",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "regular_user",
+    username: "Bob",
+    isAdminOrStaff: false,
+    commandName: "social",
+    options: {
+      link: "https://www.instagram.com/reel/C9abcDEF/?igsh=123",
+      langue: "fr",
+    },
+  });
+  const socialIgReply = discord.interactionReplies[discord.interactionReplies.length - 1];
+  assertEquals(socialIgReply.ephemeral, false);
+  assert(socialIgReply.content.startsWith("https://kkinstagram.com/reel/C9abcDEF/"));
+  assert(socialIgReply.content.includes("uniquement pour X/Twitter"));
+});
+
+Deno.test("bot/antispam - deletes burst spam, applies timeout_5m action, and exempts staff", async () => {
+  const { store, discord, engine } = await setupEngine();
+  await store.upsertGuildConfig("guild_1", {
+    antiSpamEnabled: true,
+    antiSpamMaxMessages: 2,
+    antiSpamWindowSeconds: 10,
+    antiSpamAction: "timeout_5m",
+  });
+
+  // 2 messages allowed
+  for (let i = 1; i <= 2; i++) {
+    await engine.handleMessageCreate({
+      guildId: "guild_1",
+      channelId: "chan_chat",
+      isThread: false,
+      messageId: `spam_${i}`,
+      authorId: "spammer_1",
+      authorDisplayName: "Spammer",
+      isBot: false,
+      isWebhook: false,
+      isStaff: false,
+      content: `hello ${i}`,
+      hasAttachments: false,
+    });
+  }
+  assertEquals(discord.deletedMessages.length, 0);
+
+  // 3rd message triggers anti-spam deletion + 5m timeout
+  await engine.handleMessageCreate({
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    isThread: false,
+    messageId: "spam_3",
+    authorId: "spammer_1",
+    authorDisplayName: "Spammer",
+    isBot: false,
+    isWebhook: false,
+    isStaff: false,
+    content: "spam burst!",
+    hasAttachments: false,
+  });
+  assert(discord.deletedMessages.includes("spam_3"));
+  assertEquals(discord.timedOutMembers.length, 1);
+  assertEquals(discord.timedOutMembers[0].userId, "spammer_1");
+
+  // Staff member is exempt
+  for (let i = 1; i <= 4; i++) {
+    await engine.handleMessageCreate({
+      guildId: "guild_1",
+      channelId: "chan_chat",
+      isThread: false,
+      messageId: `staff_msg_${i}`,
+      authorId: "staff_user",
+      authorDisplayName: "Mod",
+      isBot: false,
+      isWebhook: false,
+      isStaff: true,
+      content: `mod ${i}`,
+      hasAttachments: false,
+    });
+  }
+  assertEquals(discord.deletedMessages.includes("staff_msg_4"), false);
+});
+
+Deno.test("bot/dynamic_voice - creates temporary voice channel on lobby join and deletes when empty", async () => {
+  const { store, discord, engine } = await setupEngine();
+  await store.upsertGuildConfig("guild_1", {
+    dynamicVoiceLobbyChannelId: "vc_lobby",
+    dynamicVoiceCategoryId: "cat_voice",
+    dynamicVoiceNameTemplate: "🔊 Vocal de {user}",
+  });
+
+  // User joins lobby -> creates channel and moves user
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_1",
+    userId: "user_10",
+    username: "Nox",
+    oldChannelId: undefined,
+    newChannelId: "vc_lobby",
+  });
+
+  assertEquals(discord.createdVoiceChannels.length, 1);
+  const createdId = discord.createdVoiceChannels[0].channelId;
+  assertEquals(discord.createdVoiceChannels[0].name, "🔊 Vocal de Nox");
+  assertEquals(discord.createdVoiceChannels[0].parentCategoryId, "cat_voice");
+  assertEquals(discord.movedVoiceMembers[0].channelId, createdId);
+
+  // Move event completes to new channel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_1",
+    userId: "user_10",
+    username: "Nox",
+    oldChannelId: "vc_lobby",
+    newChannelId: createdId,
+  });
+
+  // User leaves -> channel is now empty -> auto-deleted
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_1",
+    userId: "user_10",
+    username: "Nox",
+    oldChannelId: createdId,
+    newChannelId: undefined,
+  });
+
+  assert(discord.deletedChannels.includes(createdId));
+});
+
+Deno.test("bot/lifecycle - posts dashboard link on new guild join (once) and purges all DB & Redis data on guild leave", async () => {
+  const { store, bus, discord, engine } = await setupEngine();
+
+  // 1. First join on a brand new guild -> posts embed with direct dashboard URL
+  await engine.handleGuildJoin({
+    guildId: "guild_new",
+    guildName: "Serveur Test",
+    systemChannelId: "chan_sys_1",
+  });
+
+  const welcomeMsg = discord.sentMessages.find((m) => m.channelId === "chan_sys_1");
+  assert(welcomeMsg !== undefined);
+  assertEquals(welcomeMsg.embeds?.length, 1);
+  assert(
+    welcomeMsg.embeds![0].description.includes("https://auth.example.com/dashboard/guild_new"),
+  );
+  assertEquals(await store.hasGuildConfig("guild_new"), true);
+
+  // 2. Subsequent guildCreate (e.g. bot restart) does NOT duplicate the welcome message
+  const countBefore = discord.sentMessages.length;
+  await engine.handleGuildJoin({
+    guildId: "guild_new",
+    guildName: "Serveur Test",
+    systemChannelId: "chan_sys_1",
+  });
+  assertEquals(discord.sentMessages.length, countBefore);
+
+  // 3. Seed guild data across all tables & Redis cache
+  await store.recordOAuthIdentity({
+    guildId: "guild_new",
+    discordUserId: "u_1",
+    provider: "x",
+    accountHash: "hash_purge_test",
+  });
+  await store.createTicket({
+    guildId: "guild_new",
+    threadId: "thread_purge_1",
+    parentChannelId: "chan_sys_1",
+    authorId: "u_1",
+    category: "support",
+    subject: "Test",
+  });
+  await store.createNewsFeed({
+    guildId: "guild_new",
+    channelId: "chan_sys_1",
+    name: "Feed",
+    sourceType: "rss",
+    feedUrl: "https://example.com/rss.xml",
+  });
+  await store.scheduleNews({
+    guildId: "guild_new",
+    channelId: "chan_sys_1",
+    authorId: "u_1",
+    title: "News",
+    body: "Body",
+    publishAtIso: new Date(Date.now() + 60_000).toISOString(),
+  });
+  await bus.registerDynamicVoiceChannel("vc_tmp_99", "guild_new", "u_1");
+  await bus.recordSpamMessageAndCount("guild_new", "u_1", 10);
+
+  // 4. Bot leaves guild -> ALL DB rows & Redis cache keys for guild_new are purged
+  await engine.handleGuildLeave("guild_new");
+
+  assertEquals(await store.hasGuildConfig("guild_new"), false);
+  assertEquals((await store.listNewsFeeds("guild_new")).length, 0);
+  assertEquals(await store.getTicketByThreadId("thread_purge_1"), undefined);
+  assertEquals(await bus.isDynamicVoiceChannel("vc_tmp_99"), false);
+
+  // Re-using the same OAuth hash under a different user succeeds because old identity was wiped
+  const afterPurgeIdentity = await store.recordOAuthIdentity({
+    guildId: "guild_new",
+    discordUserId: "u_2",
+    provider: "x",
+    accountHash: "hash_purge_test",
+  });
+  assertEquals(afterPurgeIdentity.ok, true);
+});
+
+Deno.test("bot/clear - enforces staff permissions, defers ephemerally, and purges channel messages", async () => {
+  const { discord, engine } = await setupEngine();
+
+  // Regular user cannot use /clear
+  await engine.handleSlashCommand({
+    interactionId: "clr_unauth",
+    interactionToken: "tok_clr_unauth",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "regular_user",
+    username: "Bob",
+    isAdminOrStaff: false,
+    commandName: "clear",
+    options: { amount: 10 },
+  });
+  assertEquals(discord.purgedChannels.length, 0);
+
+  // Staff clears specific amount (15)
+  await engine.handleSlashCommand({
+    interactionId: "clr_15",
+    interactionToken: "tok_clr_15",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "staff_1",
+    username: "ModNox",
+    isAdminOrStaff: true,
+    commandName: "clear",
+    options: { amount: 15 },
+  });
+  assertEquals(discord.purgedChannels.length, 1);
+  assertEquals(discord.purgedChannels[0], {
+    channelId: "chan_chat",
+    limit: 15,
+    includePinned: false,
+  });
+  assert(
+    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
+      "15",
+    ),
+  );
+
+  // Staff clears entire target channel including pinned
+  await engine.handleSlashCommand({
+    interactionId: "clr_all",
+    interactionToken: "tok_clr_all",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "staff_1",
+    username: "ModNox",
+    isAdminOrStaff: true,
+    commandName: "clear",
+    options: { channel: "chan_other", include_pinned: true },
+  });
+  assertEquals(discord.purgedChannels[1], {
+    channelId: "chan_other",
+    limit: undefined,
+    includePinned: true,
+  });
 });

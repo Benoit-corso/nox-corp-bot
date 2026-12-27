@@ -2,8 +2,10 @@ import postgres from "postgres";
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 import {
+  type AntiSpamAction,
   createDefaultGuildConfig,
   type GuildConfig,
+  type GuildLocale,
   type NewsFeedRecord,
   type ScheduledNewsRecord,
   type SentinelStore,
@@ -63,9 +65,11 @@ export class PostgresStore implements SentinelStore {
   }
 
   async migrate(): Promise<void> {
-    const schemaUrl = new URL("./migrations/001_initial_schema.sql", import.meta.url);
-    const sqlText = await Deno.readTextFile(schemaUrl);
-    await this.sql.unsafe(sqlText);
+    for (const file of ["001_initial_schema.sql", "002_dashboard_settings.sql"]) {
+      const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
+      const sqlText = await Deno.readTextFile(schemaUrl);
+      await this.sql.unsafe(sqlText);
+    }
   }
 
   async close(): Promise<void> {
@@ -79,6 +83,13 @@ export class PostgresStore implements SentinelStore {
     } catch {
       return false;
     }
+  }
+
+  async hasGuildConfig(guildId: string): Promise<boolean> {
+    const rows = await this.sql`
+      SELECT 1 FROM guild_configs WHERE guild_id = ${guildId} LIMIT 1
+    `;
+    return rows.length > 0;
   }
 
   async getGuildConfig(guildId: string): Promise<GuildConfig> {
@@ -104,13 +115,17 @@ export class PostgresStore implements SentinelStore {
     const merged: GuildConfig = { ...current, ...patch, guildId };
     const rows = await this.sql`
       INSERT INTO guild_configs (
-        guild_id, min_account_age_days, require_avatar, raid_mode_active,
+        guild_id, locale, min_account_age_days, require_avatar, raid_mode_active,
         raid_threshold_count, raid_window_seconds, quarantine_role_id,
         verified_role_id, staff_role_id, mod_log_channel_id,
         verification_channel_id, ticket_log_channel_id, max_open_tickets_per_user,
-        link_fixer_enabled, disabled_link_rules, required_oauth_providers, updated_at
+        link_fixer_enabled, disabled_link_rules, required_oauth_providers,
+        anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
+        dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        updated_at
       ) VALUES (
         ${merged.guildId},
+        ${merged.locale},
         ${merged.minAccountAgeDays},
         ${merged.requireAvatar},
         ${merged.raidModeActive},
@@ -126,9 +141,17 @@ export class PostgresStore implements SentinelStore {
         ${merged.linkFixerEnabled},
         ${merged.disabledLinkRules},
         ${merged.requiredOauthProviders},
+        ${merged.antiSpamEnabled},
+        ${merged.antiSpamMaxMessages},
+        ${merged.antiSpamWindowSeconds},
+        ${merged.antiSpamAction},
+        ${merged.dynamicVoiceLobbyChannelId ?? null},
+        ${merged.dynamicVoiceCategoryId ?? null},
+        ${merged.dynamicVoiceNameTemplate},
         NOW()
       )
       ON CONFLICT (guild_id) DO UPDATE SET
+        locale = EXCLUDED.locale,
         min_account_age_days = EXCLUDED.min_account_age_days,
         require_avatar = EXCLUDED.require_avatar,
         raid_mode_active = EXCLUDED.raid_mode_active,
@@ -144,10 +167,28 @@ export class PostgresStore implements SentinelStore {
         link_fixer_enabled = EXCLUDED.link_fixer_enabled,
         disabled_link_rules = EXCLUDED.disabled_link_rules,
         required_oauth_providers = EXCLUDED.required_oauth_providers,
+        anti_spam_enabled = EXCLUDED.anti_spam_enabled,
+        anti_spam_max_messages = EXCLUDED.anti_spam_max_messages,
+        anti_spam_window_seconds = EXCLUDED.anti_spam_window_seconds,
+        anti_spam_action = EXCLUDED.anti_spam_action,
+        dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
+        dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
+        dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
         updated_at = NOW()
       RETURNING *
     `;
     return this.#mapGuildConfig(rows[0]);
+  }
+
+  async purgeGuildData(guildId: string): Promise<void> {
+    await this.sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      await q`DELETE FROM scheduled_news WHERE guild_id = ${guildId}`;
+      await q`DELETE FROM news_feeds WHERE guild_id = ${guildId}`;
+      await q`DELETE FROM tickets WHERE guild_id = ${guildId}`;
+      await q`DELETE FROM oauth_identities WHERE guild_id = ${guildId}`;
+      await q`DELETE FROM guild_configs WHERE guild_id = ${guildId}`;
+    });
   }
 
   async recordOAuthIdentity(params: {
@@ -358,6 +399,7 @@ export class PostgresStore implements SentinelStore {
   #mapGuildConfig(row: postgres.Row): GuildConfig {
     return {
       guildId: String(row.guild_id),
+      locale: (row.locale ? String(row.locale) : "fr") as GuildLocale,
       minAccountAgeDays: Number(row.min_account_age_days),
       requireAvatar: Boolean(row.require_avatar),
       raidModeActive: Boolean(row.raid_mode_active),
@@ -375,6 +417,20 @@ export class PostgresStore implements SentinelStore {
       linkFixerEnabled: Boolean(row.link_fixer_enabled),
       disabledLinkRules: (row.disabled_link_rules ?? []) as LinkFixRuleId[],
       requiredOauthProviders: (row.required_oauth_providers ?? ["x"]) as OAuthProviderId[],
+      antiSpamEnabled: Boolean(row.anti_spam_enabled ?? false),
+      antiSpamMaxMessages: Number(row.anti_spam_max_messages ?? 6),
+      antiSpamWindowSeconds: Number(row.anti_spam_window_seconds ?? 5),
+      antiSpamAction:
+        (row.anti_spam_action ? String(row.anti_spam_action) : "delete_warn") as AntiSpamAction,
+      dynamicVoiceLobbyChannelId: row.dynamic_voice_lobby_channel_id
+        ? String(row.dynamic_voice_lobby_channel_id)
+        : undefined,
+      dynamicVoiceCategoryId: row.dynamic_voice_category_id
+        ? String(row.dynamic_voice_category_id)
+        : undefined,
+      dynamicVoiceNameTemplate: row.dynamic_voice_name_template
+        ? String(row.dynamic_voice_name_template)
+        : "🔊 Salon de {user}",
     };
   }
 

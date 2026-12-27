@@ -27,6 +27,10 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve(true);
   }
 
+  hasGuildConfig(guildId: string): Promise<boolean> {
+    return Promise.resolve(this.#configs.has(guildId));
+  }
+
   getGuildConfig(guildId: string): Promise<GuildConfig> {
     const existing = this.#configs.get(guildId);
     if (existing) return Promise.resolve({ ...existing });
@@ -47,6 +51,46 @@ export class InMemoryStore implements SentinelStore {
     };
     this.#configs.set(guildId, updated);
     return { ...updated };
+  }
+
+  purgeGuildData(guildId: string): Promise<void> {
+    this.#configs.delete(guildId);
+
+    for (const key of Array.from(this.#identities.keys())) {
+      if (key.startsWith(`${guildId}:`)) {
+        this.#identities.delete(key);
+      }
+    }
+
+    for (const [threadId, ticket] of Array.from(this.#tickets.entries())) {
+      if (ticket.guildId === guildId) {
+        this.#tickets.delete(threadId);
+      }
+    }
+
+    const removedFeedIds = new Set<number>();
+    for (const [feedId, feed] of Array.from(this.#feeds.entries())) {
+      if (feed.guildId === guildId) {
+        removedFeedIds.add(feedId);
+        this.#feeds.delete(feedId);
+      }
+    }
+    if (removedFeedIds.size > 0) {
+      for (const itemKey of Array.from(this.#seenFeedItems.values())) {
+        const feedId = Number(itemKey.split(":")[0]);
+        if (removedFeedIds.has(feedId)) {
+          this.#seenFeedItems.delete(itemKey);
+        }
+      }
+    }
+
+    for (const [id, item] of Array.from(this.#scheduledNews.entries())) {
+      if (item.guildId === guildId) {
+        this.#scheduledNews.delete(id);
+      }
+    }
+
+    return Promise.resolve();
   }
 
   recordOAuthIdentity(params: {

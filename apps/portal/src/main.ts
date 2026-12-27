@@ -6,6 +6,7 @@ import {
   RedisCoordBus,
 } from "@sentinel/shared";
 import { createPortalHandler } from "./app.tsx";
+import { HttpPortalDiscordApi } from "./discord_api.ts";
 
 if (import.meta.main) {
   const config = loadConfig();
@@ -28,6 +29,14 @@ if (import.meta.main) {
       : undefined,
   });
 
+  const discordApi = config.discordClientId && config.discordClientSecret
+    ? new HttpPortalDiscordApi({
+      clientId: config.discordClientId,
+      clientSecret: config.discordClientSecret,
+      botToken: config.discordBotToken || undefined,
+    })
+    : undefined;
+
   const handler = createPortalHandler({
     store,
     bus,
@@ -35,6 +44,11 @@ if (import.meta.main) {
     oauthSybilPepper: config.oauthSybilPepper,
     newsWebhookSecret: config.newsWebhookSecret,
     logger,
+    portalBaseUrl: config.portalBaseUrl,
+    discordClientId: config.discordClientId || undefined,
+    discordClientSecret: config.discordClientSecret || undefined,
+    discordInviteUrl: config.discordInviteUrl || undefined,
+    discordApi,
   });
 
   const server = Deno.serve(
@@ -42,10 +56,11 @@ if (import.meta.main) {
       hostname: config.portalHost,
       port: config.portalPort,
       onListen: ({ hostname, port }) => {
-        logger.info("Sentinel OAuth & Webhook Portal listening", {
+        logger.info("Sentinel OAuth & Dashboard Portal listening", {
           hostname,
           port,
           activeProviders: registry.list().map((p) => p.id),
+          dashboardEnabled: Boolean(discordApi),
           topology: store.getTopologySnapshot(),
         });
       },

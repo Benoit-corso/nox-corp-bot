@@ -91,10 +91,10 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
           {
             type: ApplicationCommandOptionTypes.Integer,
             name: "max_open",
-            description: "Nombre maximal de tickets ouverts par membre",
+            description: "Nombre maximal de tickets ouverts par membre (1 à 50)",
             required: false,
             minValue: 1,
-            maxValue: 10,
+            maxValue: 50,
           },
         ],
       },
@@ -283,6 +283,64 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
         name: "disabled_platforms",
         description:
           "Liste séparée par virgules à exclure (x, instagram, threads, tiktok, reddit, bluesky)",
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "social",
+    description:
+      "Transformer un lien réseau social en embed optimisé (avec traduction pour X/Twitter)",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.String,
+        name: "link",
+        description: "Lien X/Twitter, Instagram, Threads, TikTok, Reddit ou Bluesky",
+        required: true,
+      },
+      {
+        type: ApplicationCommandOptionTypes.String,
+        name: "langue",
+        description: "Langue de traduction (actuellement supportée pour X/Twitter)",
+        required: false,
+        choices: [
+          { name: "Français (fr)", value: "fr" },
+          { name: "Anglais (en)", value: "en" },
+          { name: "Espagnol (es)", value: "es" },
+          { name: "Allemand (de)", value: "de" },
+          { name: "Italien (it)", value: "it" },
+          { name: "Portugais (pt)", value: "pt" },
+          { name: "Japonais (ja)", value: "ja" },
+          { name: "Coréen (ko)", value: "ko" },
+          { name: "Chinois (zh)", value: "zh" },
+          { name: "Arabe (ar)", value: "ar" },
+          { name: "Russe (ru)", value: "ru" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "clear",
+    description: "Vider les messages d'un salon (nombre précis ou tout le salon)",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.Integer,
+        name: "amount",
+        description: "Nombre de messages à supprimer (laisser vide pour vider le salon, max 1000)",
+        required: false,
+        minValue: 1,
+        maxValue: 100,
+      },
+      {
+        type: ApplicationCommandOptionTypes.Channel,
+        name: "channel",
+        description: "Salon cible (par défaut le salon actuel)",
+        required: false,
+      },
+      {
+        type: ApplicationCommandOptionTypes.Boolean,
+        name: "include_pinned",
+        description: "Supprimer aussi les messages épinglés (défaut : non)",
         required: false,
       },
     ],

@@ -1,8 +1,12 @@
 import {
+  type AntiSpamAction,
   computePkceChallengeS256,
   computeSybilAccountHash,
+  type DashboardSession,
   generateOpaqueToken,
   generatePkceVerifier,
+  type GuildLocale,
+  type LinkFixRuleId,
   type Logger,
   MultiRegionStore,
   type OAuthProvider,
@@ -11,6 +15,12 @@ import {
   type SentinelStore,
   verifyHmacSha256Hex,
 } from "@sentinel/shared";
+import { canManageGuild, type PortalDiscordApi } from "./discord_api.ts";
+import {
+  renderDashboardGuildListPage,
+  renderGuildSettingsPage,
+  renderLandingPage,
+} from "./ui/dashboard.tsx";
 import { renderHtmlPage } from "./ui/layout.tsx";
 
 export interface PortalDependencies {
@@ -20,19 +30,357 @@ export interface PortalDependencies {
   oauthSybilPepper: string;
   newsWebhookSecret: string;
   logger: Logger;
+  portalBaseUrl?: string;
+  discordClientId?: string;
+  discordClientSecret?: string;
+  discordInviteUrl?: string;
+  discordApi?: PortalDiscordApi;
+}
+
+const SESSION_COOKIE_NAME = "sentinel_sid";
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.get("cookie") ?? "";
+  const result: Record<string, string> = {};
+  for (const pair of header.split(";")) {
+    const idx = pair.indexOf("=");
+    if (idx <= 0) continue;
+    const key = pair.slice(0, idx).trim();
+    const val = pair.slice(idx + 1).trim();
+    if (key) result[key] = decodeURIComponent(val);
+  }
+  return result;
+}
+
+function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
+  if (raw === null || raw.trim() === "") return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (Number.isNaN(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function buildSessionCookieHeader(
+  sessionId: string,
+  maxAgeSeconds: number,
+  isHttps: boolean,
+): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionId)}`,
+    "Path=/",
+    `Max-Age=${maxAgeSeconds}`,
+    "HttpOnly",
+    "SameSite=Lax",
+  ];
+  if (isHttps) parts.push("Secure");
+  return parts.join("; ");
 }
 
 /**
  * Construit le gestionnaire HTTP Fetch standard (`Request -> Promise<Response>`) du Portail OAuth & Webhooks.
  */
 export function createPortalHandler(deps: PortalDependencies): (req: Request) => Promise<Response> {
-  const { store, bus, registry, oauthSybilPepper, newsWebhookSecret, logger } = deps;
+  const {
+    store,
+    bus,
+    registry,
+    oauthSybilPepper,
+    newsWebhookSecret,
+    logger,
+    discordClientId,
+    discordInviteUrl,
+    discordApi,
+  } = deps;
+
+  const resolveBaseUrl = (reqUrl: URL): string =>
+    (deps.portalBaseUrl ?? reqUrl.origin).replace(/\/+$/, "");
+
+  const resolveInviteUrl = (baseUrl: string): string => {
+    if (discordInviteUrl) return discordInviteUrl;
+    if (!discordClientId) return "";
+    const redirectBack = encodeURIComponent(`${baseUrl}/dashboard`);
+    return `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413195217926&integration_type=0&scope=bot+applications.commands&response_type=code&redirect_uri=${redirectBack}`;
+  };
+
+  const getActiveSession = async (req: Request): Promise<DashboardSession | undefined> => {
+    const sid = parseCookies(req)[SESSION_COOKIE_NAME];
+    if (!sid) return undefined;
+    return await bus.getDashboardSession(sid);
+  };
 
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const { pathname } = url;
+    const baseUrl = resolveBaseUrl(url);
+    const isHttps = baseUrl.startsWith("https://");
 
     try {
+      // 0. Landing Page publique (discord.nox-corp.net)
+      if (req.method === "GET" && pathname === "/") {
+        const session = await getActiveSession(req);
+        return renderLandingPage({
+          inviteUrl: resolveInviteUrl(baseUrl),
+          session,
+        });
+      }
+
+      // 0b. Connexion Discord OAuth2 pour la Dashboard
+      if (req.method === "GET" && pathname === "/auth/discord/login") {
+        if (!discordClientId || !discordApi) {
+          return renderHtmlPage(
+            {
+              title: "Dashboard Discord non configurée",
+              statusTone: "danger",
+              children: (
+                <p>Les identifiants Discord OAuth2 ne sont pas renseignés sur ce portail.</p>
+              ),
+            },
+            503,
+          );
+        }
+
+        const state = generateOpaqueToken(24);
+        const nextPath = url.searchParams.get("next") ?? "/dashboard";
+        await bus.saveDashboardOAuthState(
+          state,
+          nextPath.startsWith("/") ? nextPath : "/dashboard",
+        );
+
+        const authUrl = new URL("https://discord.com/oauth2/authorize");
+        authUrl.searchParams.set("client_id", discordClientId);
+        authUrl.searchParams.set("redirect_uri", `${baseUrl}/auth/discord/callback`);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("scope", "identify guilds");
+        authUrl.searchParams.set("state", state);
+
+        return new Response(null, {
+          status: 302,
+          headers: { Location: authUrl.toString(), "Cache-Control": "no-store" },
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/auth/discord/callback") {
+        if (!discordApi) {
+          return new Response("Discord OAuth not configured", { status: 503 });
+        }
+        const code = url.searchParams.get("code") ?? "";
+        const state = url.searchParams.get("state") ?? "";
+        const guildIdFromInvite = url.searchParams.get("guild_id");
+
+        // Retour direct après invitation du bot sur un serveur (sans state OAuth utilisateur)
+        if (guildIdFromInvite && !state) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: `/dashboard/${encodeURIComponent(guildIdFromInvite)}` },
+          });
+        }
+
+        if (!code || !state) {
+          return renderHtmlPage(
+            {
+              title: "Connexion Discord annulée",
+              statusTone: "danger",
+              children: <p>Autorisation Discord incomplète ou annulée.</p>,
+            },
+            400,
+          );
+        }
+
+        const redirectTo = await bus.consumeDashboardOAuthState(state);
+        if (!redirectTo) {
+          return renderHtmlPage(
+            {
+              title: "Session expirée",
+              statusTone: "danger",
+              children: <p>Votre session de connexion a expiré. Veuillez réessayer.</p>,
+            },
+            410,
+          );
+        }
+
+        const userToken = await discordApi.exchangeOAuthCode({
+          code,
+          redirectUri: `${baseUrl}/auth/discord/callback`,
+        });
+        const [user, rawGuilds] = await Promise.all([
+          discordApi.fetchCurrentUser(userToken),
+          discordApi.fetchUserGuilds(userToken),
+        ]);
+
+        const manageableGuilds = rawGuilds.filter(canManageGuild);
+        const sessionId = generateOpaqueToken(32);
+        const csrfToken = generateOpaqueToken(24);
+
+        await bus.saveDashboardSession(sessionId, {
+          userId: user.id,
+          username: user.username,
+          avatar: user.avatar,
+          csrfToken,
+          guilds: manageableGuilds,
+        });
+
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: redirectTo,
+            "Set-Cookie": buildSessionCookieHeader(sessionId, 86400, isHttps),
+            "Cache-Control": "no-store",
+          },
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/auth/logout") {
+        const sid = parseCookies(req)[SESSION_COOKIE_NAME];
+        if (sid) await bus.deleteDashboardSession(sid);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "/",
+            "Set-Cookie": buildSessionCookieHeader("", 0, isHttps),
+          },
+        });
+      }
+
+      // 0c. Dashboard : Liste des serveurs
+      if (req.method === "GET" && pathname === "/dashboard") {
+        const session = await getActiveSession(req);
+        if (!session) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: "/auth/discord/login" },
+          });
+        }
+
+        const guildsWithPresence = await Promise.all(
+          session.guilds.map(async (g) => ({
+            ...g,
+            botPresent: discordApi ? await discordApi.checkBotInGuild(g.id) : false,
+          })),
+        );
+
+        return renderDashboardGuildListPage({
+          session,
+          guilds: guildsWithPresence,
+          inviteBaseUrl: resolveInviteUrl(baseUrl),
+        });
+      }
+
+      // 0d. Dashboard : Page de configuration d'un serveur
+      const dashGuildMatch = pathname.match(/^\/dashboard\/([0-9]+)$/);
+      if (req.method === "GET" && dashGuildMatch) {
+        const guildId = dashGuildMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: `/auth/discord/login?next=${encodeURIComponent(pathname)}` },
+          });
+        }
+
+        const targetGuild = session.guilds.find((g) => g.id === guildId);
+        if (!targetGuild) {
+          return renderHtmlPage(
+            {
+              title: "Accès refusé",
+              statusTone: "danger",
+              children: <p>Vous n'avez pas les permissions d'administration sur ce serveur.</p>,
+            },
+            403,
+          );
+        }
+
+        const [config, channels, roles] = await Promise.all([
+          store.getGuildConfig(guildId),
+          discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
+          discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
+        ]);
+
+        return renderGuildSettingsPage({
+          session,
+          guild: targetGuild,
+          config,
+          channels,
+          roles,
+          saved: url.searchParams.get("saved") === "1",
+        });
+      }
+
+      // 0e. Dashboard : Enregistrement des paramètres d'un serveur
+      const dashSaveMatch = pathname.match(/^\/dashboard\/([0-9]+)\/settings$/);
+      if (req.method === "POST" && dashSaveMatch) {
+        const guildId = dashSaveMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+
+        const targetGuild = session.guilds.find((g) => g.id === guildId);
+        if (!targetGuild) {
+          return new Response("Forbidden", { status: 403 });
+        }
+
+        const form = new URLSearchParams(await req.text());
+        const csrfToken = form.get("csrf_token") ?? "";
+        if (!csrfToken || csrfToken !== session.csrfToken) {
+          return new Response("Invalid CSRF token", { status: 403 });
+        }
+
+        const rawLocale = form.get("locale") ?? "fr";
+        const locale: GuildLocale = rawLocale === "en" || rawLocale === "es" || rawLocale === "de"
+          ? rawLocale
+          : "fr";
+
+        const rawSpamAction = form.get("anti_spam_action") ?? "delete_warn";
+        const antiSpamAction: AntiSpamAction =
+          rawSpamAction === "timeout_5m" || rawSpamAction === "quarantine"
+            ? rawSpamAction
+            : "delete_warn";
+
+        const disabledLinkRules = form
+          .getAll("disabled_link_rules")
+          .filter((r): r is LinkFixRuleId =>
+            ["x", "instagram", "threads", "tiktok", "reddit", "bluesky"].includes(r)
+          );
+
+        const optStr = (key: string): string | undefined => {
+          const val = form.get(key)?.trim();
+          return val ? val : undefined;
+        };
+
+        await store.upsertGuildConfig(guildId, {
+          locale,
+          staffRoleId: optStr("staff_role_id"),
+          modLogChannelId: optStr("mod_log_channel_id"),
+          minAccountAgeDays: clampInt(form.get("min_account_age_days"), 0, 365, 7),
+          raidThresholdCount: clampInt(form.get("raid_threshold_count"), 2, 100, 10),
+          raidWindowSeconds: clampInt(form.get("raid_window_seconds"), 5, 300, 30),
+          quarantineRoleId: optStr("quarantine_role_id"),
+          verifiedRoleId: optStr("verified_role_id"),
+          verificationChannelId: optStr("verification_channel_id"),
+          requireAvatar: form.get("require_avatar") === "1",
+          raidModeActive: form.get("raid_mode_active") === "1",
+          antiSpamEnabled: form.get("anti_spam_enabled") === "1",
+          antiSpamMaxMessages: clampInt(form.get("anti_spam_max_messages"), 2, 50, 6),
+          antiSpamWindowSeconds: clampInt(form.get("anti_spam_window_seconds"), 1, 60, 5),
+          antiSpamAction,
+          dynamicVoiceLobbyChannelId: optStr("dynamic_voice_lobby_channel_id"),
+          dynamicVoiceCategoryId: optStr("dynamic_voice_category_id"),
+          dynamicVoiceNameTemplate: optStr("dynamic_voice_name_template") ?? "🔊 Salon de {user}",
+          linkFixerEnabled: form.get("link_fixer_enabled") === "1",
+          disabledLinkRules,
+          ticketLogChannelId: optStr("ticket_log_channel_id"),
+          maxOpenTicketsPerUser: clampInt(form.get("max_open_tickets_per_user"), 1, 50, 2),
+        });
+
+        logger.info("Updated guild config via Dashboard", {
+          guildId,
+          userId: session.userId,
+        });
+
+        return new Response(null, {
+          status: 303,
+          headers: { Location: `/dashboard/${guildId}?saved=1` },
+        });
+      }
       // 1. Endpoint Healthcheck (Docker Compose / Reverse Proxy + Télémétrie Multi-Région)
       if (req.method === "GET" && pathname === "/health") {
         const [pgOk, redisOk] = await Promise.all([store.ping(), bus.ping()]);

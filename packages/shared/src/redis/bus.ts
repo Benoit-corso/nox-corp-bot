@@ -24,6 +24,22 @@ export interface RepostAuthorRecord {
   channelId: string;
 }
 
+export interface DashboardGuildSummary {
+  id: string;
+  name: string;
+  icon?: string | null;
+  permissions: string;
+  owner?: boolean;
+}
+
+export interface DashboardSession {
+  userId: string;
+  username: string;
+  avatar?: string | null;
+  csrfToken: string;
+  guilds: DashboardGuildSummary[];
+}
+
 export type SentinelEvent =
   | {
     type: "oauth.verified";
@@ -91,6 +107,30 @@ export interface RuntimeCoordBus {
   recordRepostOwner(messageId: string, record: RepostAuthorRecord): Promise<void>;
   getRepostOwner(messageId: string): Promise<RepostAuthorRecord | undefined>;
 
+  saveDashboardSession(
+    sessionId: string,
+    session: DashboardSession,
+    ttlSeconds?: number,
+  ): Promise<void>;
+  getDashboardSession(sessionId: string): Promise<DashboardSession | undefined>;
+  deleteDashboardSession(sessionId: string): Promise<void>;
+  saveDashboardOAuthState(state: string, redirectTo: string, ttlSeconds?: number): Promise<void>;
+  consumeDashboardOAuthState(state: string): Promise<string | undefined>;
+
+  recordSpamMessageAndCount(
+    guildId: string,
+    userId: string,
+    windowSeconds: number,
+    nowMs?: number,
+  ): Promise<number>;
+
+  registerDynamicVoiceChannel(channelId: string, guildId: string, ownerId: string): Promise<void>;
+  isDynamicVoiceChannel(channelId: string): Promise<boolean>;
+  trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number>;
+  trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number>;
+  unregisterDynamicVoiceChannel(channelId: string): Promise<void>;
+  purgeGuildCache(guildId: string): Promise<void>;
+
   publishEvent(event: SentinelEvent): Promise<void>;
   subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void>;
   close(): Promise<void>;
@@ -105,6 +145,10 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   readonly #raidJoins = new Map<string, Array<{ userId: string; ts: number }>>();
   readonly #webhooks = new Map<string, CachedChannelWebhook>();
   readonly #repostOwners = new Map<string, RepostAuthorRecord>();
+  readonly #dashboardSessions = new Map<string, { data: DashboardSession; exp: number }>();
+  readonly #dashboardStates = new Map<string, { redirectTo: string; exp: number }>();
+  readonly #spamBuckets = new Map<string, number[]>();
+  readonly #dynamicVoiceChannels = new Map<string, { guildId: string; members: Set<string> }>();
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
 
   ping(): Promise<boolean> {
@@ -192,6 +236,119 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
 
   getRepostOwner(messageId: string): Promise<RepostAuthorRecord | undefined> {
     return Promise.resolve(this.#repostOwners.get(messageId));
+  }
+
+  saveDashboardSession(
+    sessionId: string,
+    session: DashboardSession,
+    ttlSeconds = 86400,
+  ): Promise<void> {
+    this.#dashboardSessions.set(sessionId, {
+      data: session,
+      exp: Date.now() + ttlSeconds * 1000,
+    });
+    return Promise.resolve();
+  }
+
+  getDashboardSession(sessionId: string): Promise<DashboardSession | undefined> {
+    const entry = this.#dashboardSessions.get(sessionId);
+    if (!entry) return Promise.resolve(undefined);
+    if (Date.now() > entry.exp) {
+      this.#dashboardSessions.delete(sessionId);
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(entry.data);
+  }
+
+  deleteDashboardSession(sessionId: string): Promise<void> {
+    this.#dashboardSessions.delete(sessionId);
+    return Promise.resolve();
+  }
+
+  saveDashboardOAuthState(state: string, redirectTo: string, ttlSeconds = 600): Promise<void> {
+    this.#dashboardStates.set(state, {
+      redirectTo,
+      exp: Date.now() + ttlSeconds * 1000,
+    });
+    return Promise.resolve();
+  }
+
+  consumeDashboardOAuthState(state: string): Promise<string | undefined> {
+    const entry = this.#dashboardStates.get(state);
+    this.#dashboardStates.delete(state);
+    if (!entry || Date.now() > entry.exp) return Promise.resolve(undefined);
+    return Promise.resolve(entry.redirectTo);
+  }
+
+  recordSpamMessageAndCount(
+    guildId: string,
+    userId: string,
+    windowSeconds: number,
+    nowMs = Date.now(),
+  ): Promise<number> {
+    const key = `${guildId}:${userId}`;
+    const cutoff = nowMs - windowSeconds * 1000;
+    const list = (this.#spamBuckets.get(key) ?? []).filter((ts) => ts >= cutoff);
+    list.push(nowMs);
+    this.#spamBuckets.set(key, list);
+    return Promise.resolve(list.length);
+  }
+
+  registerDynamicVoiceChannel(
+    channelId: string,
+    guildId: string,
+    _ownerId: string,
+  ): Promise<void> {
+    this.#dynamicVoiceChannels.set(channelId, { guildId, members: new Set() });
+    return Promise.resolve();
+  }
+
+  isDynamicVoiceChannel(channelId: string): Promise<boolean> {
+    return Promise.resolve(this.#dynamicVoiceChannels.has(channelId));
+  }
+
+  trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
+    const entry = this.#dynamicVoiceChannels.get(channelId);
+    if (!entry) return Promise.resolve(0);
+    entry.members.add(userId);
+    return Promise.resolve(entry.members.size);
+  }
+
+  trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number> {
+    const entry = this.#dynamicVoiceChannels.get(channelId);
+    if (!entry) return Promise.resolve(0);
+    entry.members.delete(userId);
+    return Promise.resolve(entry.members.size);
+  }
+
+  unregisterDynamicVoiceChannel(channelId: string): Promise<void> {
+    this.#dynamicVoiceChannels.delete(channelId);
+    return Promise.resolve();
+  }
+
+  purgeGuildCache(guildId: string): Promise<void> {
+    this.#raidJoins.delete(guildId);
+    for (const key of Array.from(this.#spamBuckets.keys())) {
+      if (key.startsWith(`${guildId}:`)) {
+        this.#spamBuckets.delete(key);
+      }
+    }
+    for (const [tok, entry] of Array.from(this.#verifySessions.entries())) {
+      if (entry.data.guildId === guildId) {
+        this.#verifySessions.delete(tok);
+      }
+    }
+    for (const [state, entry] of Array.from(this.#pkceStates.entries())) {
+      if (entry.data.guildId === guildId) {
+        this.#pkceStates.delete(state);
+      }
+    }
+    for (const [channelId, entry] of Array.from(this.#dynamicVoiceChannels.entries())) {
+      if (entry.guildId === guildId) {
+        this.#dynamicVoiceChannels.delete(channelId);
+      }
+    }
+    return Promise.resolve();
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {
@@ -311,6 +468,144 @@ export class RedisCoordBus implements RuntimeCoordBus {
   async getRepostOwner(messageId: string): Promise<RepostAuthorRecord | undefined> {
     const raw = await this.#cmd.get(`sentinel:repost_owner:${messageId}`);
     return raw ? (JSON.parse(raw) as RepostAuthorRecord) : undefined;
+  }
+
+  async saveDashboardSession(
+    sessionId: string,
+    session: DashboardSession,
+    ttlSeconds = 86400,
+  ): Promise<void> {
+    await this.#cmd.set(
+      `sentinel:dash_session:${sessionId}`,
+      JSON.stringify(session),
+      "EX",
+      ttlSeconds,
+    );
+  }
+
+  async getDashboardSession(sessionId: string): Promise<DashboardSession | undefined> {
+    const raw = await this.#cmd.get(`sentinel:dash_session:${sessionId}`);
+    return raw ? (JSON.parse(raw) as DashboardSession) : undefined;
+  }
+
+  async deleteDashboardSession(sessionId: string): Promise<void> {
+    await this.#cmd.del(`sentinel:dash_session:${sessionId}`);
+  }
+
+  async saveDashboardOAuthState(
+    state: string,
+    redirectTo: string,
+    ttlSeconds = 600,
+  ): Promise<void> {
+    await this.#cmd.set(`sentinel:dash_state:${state}`, redirectTo, "EX", ttlSeconds);
+  }
+
+  async consumeDashboardOAuthState(state: string): Promise<string | undefined> {
+    const raw = await this.#cmd.getdel(`sentinel:dash_state:${state}`);
+    return raw ?? undefined;
+  }
+
+  async recordSpamMessageAndCount(
+    guildId: string,
+    userId: string,
+    windowSeconds: number,
+    nowMs = Date.now(),
+  ): Promise<number> {
+    const key = `sentinel:spam:${guildId}:${userId}`;
+    const cutoff = nowMs - windowSeconds * 1000;
+    const member = `${nowMs}:${Math.random().toString(36).slice(2, 8)}`;
+    const tx = this.#cmd.multi();
+    tx.zremrangebyscore(key, "-inf", cutoff);
+    tx.zadd(key, String(nowMs), member);
+    tx.zcard(key);
+    tx.expire(key, windowSeconds + 30);
+    const res = await tx.exec();
+    return Number(res?.[2]?.[1] ?? 1);
+  }
+
+  async registerDynamicVoiceChannel(
+    channelId: string,
+    guildId: string,
+    ownerId: string,
+  ): Promise<void> {
+    await this.#cmd.set(
+      `sentinel:dyn_voice:${channelId}`,
+      JSON.stringify({ guildId, ownerId }),
+      "EX",
+      86400,
+    );
+  }
+
+  async isDynamicVoiceChannel(channelId: string): Promise<boolean> {
+    const exists = await this.#cmd.exists(`sentinel:dyn_voice:${channelId}`);
+    return exists === 1;
+  }
+
+  async trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
+    const key = `sentinel:dyn_voice_members:${channelId}`;
+    await this.#cmd.sadd(key, userId);
+    await this.#cmd.expire(key, 86400);
+    return await this.#cmd.scard(key);
+  }
+
+  async trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number> {
+    const key = `sentinel:dyn_voice_members:${channelId}`;
+    await this.#cmd.srem(key, userId);
+    return await this.#cmd.scard(key);
+  }
+
+  async unregisterDynamicVoiceChannel(channelId: string): Promise<void> {
+    await this.#cmd.del(
+      `sentinel:dyn_voice:${channelId}`,
+      `sentinel:dyn_voice_members:${channelId}`,
+    );
+  }
+
+  async purgeGuildCache(guildId: string): Promise<void> {
+    const keysToDelete: string[] = [`sentinel:raid_joins:${guildId}`];
+
+    let cursor = "0";
+    do {
+      const [next, batch] = await this.#cmd.scan(
+        cursor,
+        "MATCH",
+        `sentinel:spam:${guildId}:*`,
+        "COUNT",
+        100,
+      );
+      cursor = next;
+      keysToDelete.push(...batch);
+    } while (cursor !== "0");
+
+    cursor = "0";
+    do {
+      const [next, batch] = await this.#cmd.scan(
+        cursor,
+        "MATCH",
+        "sentinel:dyn_voice:*",
+        "COUNT",
+        100,
+      );
+      cursor = next;
+      for (const key of batch) {
+        const raw = await this.#cmd.get(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { guildId?: string };
+            if (parsed.guildId === guildId) {
+              const chId = key.slice("sentinel:dyn_voice:".length);
+              keysToDelete.push(key, `sentinel:dyn_voice_members:${chId}`);
+            }
+          } catch {
+            // ignore malformed entry
+          }
+        }
+      }
+    } while (cursor !== "0");
+
+    if (keysToDelete.length > 0) {
+      await this.#cmd.del(...keysToDelete);
+    }
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {

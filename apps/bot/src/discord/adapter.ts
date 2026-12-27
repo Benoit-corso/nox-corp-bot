@@ -78,6 +78,17 @@ export interface DiscordAdapter {
     ephemeral?: boolean;
   }): Promise<void>;
 
+  deferInteraction(params: {
+    interactionId: string;
+    interactionToken: string;
+    ephemeral?: boolean;
+  }): Promise<void>;
+
+  editDeferredInteraction(params: {
+    interactionToken: string;
+    content: string;
+  }): Promise<void>;
+
   openModal(params: {
     interactionId: string;
     interactionToken: string;
@@ -95,4 +106,24 @@ export interface DiscordAdapter {
   removeThreadMember(threadId: string, userId: string): Promise<void>;
   fetchThreadTranscriptMessages(threadId: string): Promise<TranscriptMessage[]>;
   archiveAndLockThread(threadId: string): Promise<void>;
+
+  timeoutMember(
+    guildId: string,
+    userId: string,
+    durationMs: number,
+    reason?: string,
+  ): Promise<void>;
+  createVoiceChannel(params: {
+    guildId: string;
+    name: string;
+    parentCategoryId?: string;
+  }): Promise<string>;
+  moveMemberVoiceChannel(guildId: string, userId: string, channelId: string): Promise<void>;
+  deleteChannel(channelId: string, reason?: string): Promise<void>;
+  findWelcomeChannelId(guildId: string, systemChannelId?: string): Promise<string | undefined>;
+  purgeChannelMessages(params: {
+    channelId: string;
+    limit?: number;
+    includePinned?: boolean;
+  }): Promise<number>;
 }

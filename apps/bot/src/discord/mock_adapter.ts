@@ -21,11 +21,23 @@ export class MockDiscordAdapter implements DiscordAdapter {
     returnedMessageId: string;
   }> = [];
   readonly interactionReplies: Array<{ content: string; ephemeral: boolean }> = [];
+  readonly deferredInteractions: Array<{ ephemeral: boolean }> = [];
   readonly openedModals: Array<{ customId: string; title: string; fields: ModalFieldSpec[] }> = [];
   readonly createdPrivateThreads: Array<
     { parentChannelId: string; threadId: string; name: string }
   > = [];
   readonly archivedLockedThreads: string[] = [];
+  readonly timedOutMembers: Array<{ guildId: string; userId: string; durationMs: number }> = [];
+  readonly createdVoiceChannels: Array<{
+    guildId: string;
+    channelId: string;
+    name: string;
+    parentCategoryId?: string;
+  }> = [];
+  readonly movedVoiceMembers: Array<{ guildId: string; userId: string; channelId: string }> = [];
+  readonly deletedChannels: string[] = [];
+  readonly purgedChannels: Array<{ channelId: string; limit?: number; includePinned: boolean }> =
+    [];
 
   readonly #announcementChannels = new Set<string>();
   readonly #threadMessages = new Map<string, TranscriptMessage[]>();
@@ -106,6 +118,29 @@ export class MockDiscordAdapter implements DiscordAdapter {
     return Promise.resolve();
   }
 
+  deferInteraction(params: {
+    interactionId: string;
+    interactionToken: string;
+    ephemeral?: boolean;
+  }): Promise<void> {
+    this.deferredInteractions.push({
+      ephemeral: Boolean(params.ephemeral),
+    });
+    return Promise.resolve();
+  }
+
+  editDeferredInteraction(params: {
+    interactionToken: string;
+    content: string;
+  }): Promise<void> {
+    const lastDeferred = this.deferredInteractions[this.deferredInteractions.length - 1];
+    this.interactionReplies.push({
+      content: params.content,
+      ephemeral: lastDeferred ? lastDeferred.ephemeral : true,
+    });
+    return Promise.resolve();
+  }
+
   openModal(params: {
     interactionId: string;
     interactionToken: string;
@@ -146,5 +181,52 @@ export class MockDiscordAdapter implements DiscordAdapter {
   archiveAndLockThread(threadId: string): Promise<void> {
     this.archivedLockedThreads.push(threadId);
     return Promise.resolve();
+  }
+
+  timeoutMember(guildId: string, userId: string, durationMs: number): Promise<void> {
+    this.timedOutMembers.push({ guildId, userId, durationMs });
+    return Promise.resolve();
+  }
+
+  createVoiceChannel(params: {
+    guildId: string;
+    name: string;
+    parentCategoryId?: string;
+  }): Promise<string> {
+    const channelId = `mock_voice_${this.#nextId++}`;
+    this.createdVoiceChannels.push({
+      guildId: params.guildId,
+      channelId,
+      name: params.name,
+      parentCategoryId: params.parentCategoryId,
+    });
+    return Promise.resolve(channelId);
+  }
+
+  moveMemberVoiceChannel(guildId: string, userId: string, channelId: string): Promise<void> {
+    this.movedVoiceMembers.push({ guildId, userId, channelId });
+    return Promise.resolve();
+  }
+
+  deleteChannel(channelId: string): Promise<void> {
+    this.deletedChannels.push(channelId);
+    return Promise.resolve();
+  }
+
+  findWelcomeChannelId(_guildId: string, systemChannelId?: string): Promise<string | undefined> {
+    return Promise.resolve(systemChannelId ?? "mock_general_channel");
+  }
+
+  purgeChannelMessages(params: {
+    channelId: string;
+    limit?: number;
+    includePinned?: boolean;
+  }): Promise<number> {
+    this.purgedChannels.push({
+      channelId: params.channelId,
+      limit: params.limit,
+      includePinned: Boolean(params.includePinned),
+    });
+    return Promise.resolve(params.limit ?? 25);
   }
 }

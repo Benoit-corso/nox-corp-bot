@@ -1,8 +1,12 @@
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 
+export type GuildLocale = "fr" | "en" | "es" | "de";
+export type AntiSpamAction = "delete_warn" | "timeout_5m" | "quarantine";
+
 export interface GuildConfig {
   guildId: string;
+  locale: GuildLocale;
   minAccountAgeDays: number;
   requireAvatar: boolean;
   raidModeActive: boolean;
@@ -18,11 +22,19 @@ export interface GuildConfig {
   linkFixerEnabled: boolean;
   disabledLinkRules: LinkFixRuleId[];
   requiredOauthProviders: OAuthProviderId[];
+  antiSpamEnabled: boolean;
+  antiSpamMaxMessages: number;
+  antiSpamWindowSeconds: number;
+  antiSpamAction: AntiSpamAction;
+  dynamicVoiceLobbyChannelId?: string;
+  dynamicVoiceCategoryId?: string;
+  dynamicVoiceNameTemplate: string;
 }
 
 export function createDefaultGuildConfig(guildId: string): GuildConfig {
   return {
     guildId,
+    locale: "fr",
     minAccountAgeDays: 7,
     requireAvatar: true,
     raidModeActive: false,
@@ -32,6 +44,11 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     linkFixerEnabled: true,
     disabledLinkRules: [],
     requiredOauthProviders: ["x"],
+    antiSpamEnabled: false,
+    antiSpamMaxMessages: 6,
+    antiSpamWindowSeconds: 5,
+    antiSpamAction: "delete_warn",
+    dynamicVoiceNameTemplate: "🔊 Salon de {user}",
   };
 }
 
@@ -85,11 +102,13 @@ export interface ScheduledNewsRecord {
 
 export interface SentinelStore {
   ping(): Promise<boolean>;
+  hasGuildConfig(guildId: string): Promise<boolean>;
   getGuildConfig(guildId: string): Promise<GuildConfig>;
   upsertGuildConfig(
     guildId: string,
     patch: Partial<Omit<GuildConfig, "guildId">>,
   ): Promise<GuildConfig>;
+  purgeGuildData(guildId: string): Promise<void>;
 
   recordOAuthIdentity(params: {
     guildId: string;

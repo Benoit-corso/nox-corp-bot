@@ -1,8 +1,6 @@
 import {
   computeFeedItemHash,
   generateOpaqueToken,
-  generateTicketTranscriptHtml,
-  generateTicketTranscriptMarkdown,
   type LinkFixRuleId,
   type Logger,
   parseSyndicationFeed,
@@ -41,8 +39,17 @@ export interface IncomingMessageEvent {
   authorAvatarUrl?: string;
   isBot: boolean;
   isWebhook: boolean;
+  isStaff?: boolean;
   content: string;
   hasAttachments: boolean;
+}
+
+export interface VoiceStateEvent {
+  guildId: string;
+  userId: string;
+  username: string;
+  oldChannelId?: string;
+  newChannelId?: string;
 }
 
 export interface ButtonOrSelectInteractionEvent {
@@ -181,6 +188,47 @@ export class SentinelBotEngine {
   }
 
   // ===========================================================================
+  // Cycle de vie Serveur (Arrivée -> Lien Dashboard, Départ -> Purge complète)
+  // ===========================================================================
+  async handleGuildJoin(event: {
+    guildId: string;
+    guildName: string;
+    systemChannelId?: string;
+  }): Promise<void> {
+    const alreadyConfigured = await this.#store.hasGuildConfig(event.guildId);
+    await this.#store.getGuildConfig(event.guildId);
+    if (alreadyConfigured) return;
+
+    const targetChannelId = await this.#discord.findWelcomeChannelId(
+      event.guildId,
+      event.systemChannelId,
+    );
+    if (!targetChannelId) return;
+
+    const dashboardUrl = `${this.#portalBaseUrl}/dashboard/${event.guildId}`;
+    await this.#discord.sendMessage(targetChannelId, {
+      embeds: [
+        {
+          title: `Merci d'avoir ajouté Sentinel sur ${event.guildName} !`,
+          description:
+            `Configurez la langue, la sécurité anti-raid/OAuth, l'anti-spam, les salons vocaux dynamiques, le Link Fixer et les tickets directement depuis votre panel d'administration :\n\n` +
+            `👉 **[Ouvrir le panel d'administration](${dashboardUrl})**\n` +
+            `\`${dashboardUrl}\``,
+          url: dashboardUrl,
+          color: 0x5865f2,
+          timestampIso: new Date().toISOString(),
+        },
+      ],
+    });
+  }
+
+  async handleGuildLeave(guildId: string): Promise<void> {
+    await this.#store.purgeGuildData(guildId);
+    await this.#bus.purgeGuildCache(guildId);
+    this.#logger.info("Purged all stored data and cache for departed guild", { guildId });
+  }
+
+  // ===========================================================================
   // Module A — Gatekeeper & Anti-Raid
   // ===========================================================================
   async handleMemberJoin(event: IncomingMemberEvent): Promise<void> {
@@ -249,13 +297,66 @@ export class SentinelBotEngine {
   }
 
   // ===========================================================================
-  // Module C — Link Fixer (Webhook Transparent + Repli Pièces Jointes)
+  // Module C — Anti-Spam + Link Fixer (Webhook Transparent + Repli Pièces Jointes)
   // ===========================================================================
   async handleMessageCreate(event: IncomingMessageEvent): Promise<void> {
-    if (!event.guildId || event.isBot || event.isWebhook || !event.content.trim()) return;
+    if (!event.guildId || event.isBot || event.isWebhook) return;
 
     const cfg = await this.#store.getGuildConfig(event.guildId);
-    if (!cfg.linkFixerEnabled) return;
+
+    if (cfg.antiSpamEnabled && !event.isStaff) {
+      const msgCount = await this.#bus.recordSpamMessageAndCount(
+        event.guildId,
+        event.authorId,
+        cfg.antiSpamWindowSeconds,
+      );
+      if (msgCount > cfg.antiSpamMaxMessages) {
+        await this.#discord.deleteMessage(
+          event.channelId,
+          event.messageId,
+          "Sentinel Anti-Spam",
+        ).catch(() => {});
+
+        if (cfg.antiSpamAction === "timeout_5m") {
+          await this.#discord.timeoutMember(
+            event.guildId,
+            event.authorId,
+            5 * 60_000,
+            "Sentinel Anti-Spam (5m timeout)",
+          ).catch(() => {});
+        } else if (cfg.antiSpamAction === "quarantine" && cfg.quarantineRoleId) {
+          await this.#discord.addRole(
+            event.guildId,
+            event.authorId,
+            cfg.quarantineRoleId,
+            "Sentinel Anti-Spam quarantine",
+          ).catch(() => {});
+        } else {
+          await this.#discord.sendMessage(event.channelId, {
+            content:
+              `⚠️ <@${event.authorId}>, merci de ralentir vos envois (protection anti-spam).`,
+          }).catch(() => {});
+        }
+
+        if (cfg.modLogChannelId) {
+          await this.#discord.sendMessage(cfg.modLogChannelId, {
+            embeds: [
+              {
+                title: "Anti-Spam déclenché",
+                description: `Membre : <@${event.authorId}> (\`${event.authorId}\`)\n` +
+                  `Salon : <#${event.channelId}>\n` +
+                  `Action : \`${cfg.antiSpamAction}\` (${msgCount} msgs / ${cfg.antiSpamWindowSeconds}s)`,
+                color: 0xf97316,
+                timestampIso: new Date().toISOString(),
+              },
+            ],
+          }).catch(() => {});
+        }
+        return;
+      }
+    }
+
+    if (!event.content.trim() || !cfg.linkFixerEnabled) return;
 
     const rewrite = rewriteSocialLinks(event.content, {
       disabledRules: cfg.disabledLinkRules,
@@ -309,6 +410,49 @@ export class SentinelBotEngine {
       event.messageId,
       "Sentinel Link Fixer transparent repost",
     );
+  }
+
+  // ===========================================================================
+  // Module F — Salons Vocaux Dynamiques (Join-to-Create)
+  // ===========================================================================
+  async handleVoiceStateUpdate(event: VoiceStateEvent): Promise<void> {
+    if (event.oldChannelId === event.newChannelId) return;
+
+    if (event.oldChannelId && await this.#bus.isDynamicVoiceChannel(event.oldChannelId)) {
+      const remaining = await this.#bus.trackDynamicVoiceLeave(event.oldChannelId, event.userId);
+      if (remaining <= 0) {
+        await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty")
+          .catch(() => {});
+        await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
+      }
+    }
+
+    if (event.newChannelId) {
+      if (await this.#bus.isDynamicVoiceChannel(event.newChannelId)) {
+        await this.#bus.trackDynamicVoiceJoin(event.newChannelId, event.userId);
+        return;
+      }
+
+      const cfg = await this.#store.getGuildConfig(event.guildId);
+      if (
+        cfg.dynamicVoiceLobbyChannelId &&
+        event.newChannelId === cfg.dynamicVoiceLobbyChannelId
+      ) {
+        const channelName = (cfg.dynamicVoiceNameTemplate || "🔊 Salon de {user}")
+          .replace("{user}", event.username)
+          .slice(0, 90);
+
+        const createdId = await this.#discord.createVoiceChannel({
+          guildId: event.guildId,
+          name: channelName,
+          parentCategoryId: cfg.dynamicVoiceCategoryId,
+        });
+
+        await this.#bus.registerDynamicVoiceChannel(createdId, event.guildId, event.userId);
+        await this.#bus.trackDynamicVoiceJoin(createdId, event.userId);
+        await this.#discord.moveMemberVoiceChannel(event.guildId, event.userId, createdId);
+      }
+    }
   }
 
   // ===========================================================================
@@ -459,154 +603,157 @@ export class SentinelBotEngine {
 
     // 1. Création effective d'un Ticket en Fil Privé (Private Thread)
     if (event.customId.startsWith("ticket:open_modal:")) {
-      const category = event.customId.slice("ticket:open_modal:".length) || "support";
-      const cfg = await this.#store.getGuildConfig(event.guildId);
-      const openCount = await this.#store.countOpenTicketsByAuthor(event.guildId, event.userId);
-
-      if (openCount >= cfg.maxOpenTicketsPerUser) {
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content:
-            `Vous avez déjà atteint la limite de **${cfg.maxOpenTicketsPerUser}** ticket(s) ouvert(s).`,
-        });
-        return;
-      }
-
-      const subject = (event.fields.subject ?? "Demande").trim().slice(0, 80);
-      const description = (event.fields.description ?? "").trim();
-      const safeThreadName = `ticket-${category}-${event.username}`
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, "-")
-        .slice(0, 90);
-
-      const threadId = await this.#discord.createPrivateTicketThread({
-        parentChannelId: event.channelId,
-        name: safeThreadName,
-        invitable: false,
-      });
-
-      await this.#discord.addThreadMember(threadId, event.userId);
-
-      const ticket = await this.#store.createTicket({
-        guildId: event.guildId,
-        threadId,
-        parentChannelId: event.channelId,
-        authorId: event.userId,
-        category,
-        subject,
-      });
-
-      const staffPing = cfg.staffRoleId ? `<@&${cfg.staffRoleId}>` : "";
-      await this.#discord.sendMessage(threadId, {
-        content: `<@${event.userId}> ${staffPing}`.trim(),
-        allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
-        embeds: [
-          {
-            title: `Ticket #${ticket.id} — ${subject}`,
-            description:
-              `**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>\n\n${description}`,
-            color: 0x5865f2,
-            timestampIso: ticket.createdAtIso,
-          },
-        ],
-        buttons: [
-          {
-            customId: "ticket:claim",
-            label: "Prendre en charge",
-            style: "primary",
-            emojiName: "🙋",
-          },
-          {
-            customId: "ticket:close_prompt",
-            label: "Fermer le ticket",
-            style: "danger",
-            emojiName: "🔒",
-          },
-        ],
-      });
-
-      await this.#discord.replyInteraction({
+      await this.#discord.deferInteraction({
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         ephemeral: true,
-        content: `✅ Votre ticket a été ouvert dans <#${threadId}>.`,
       });
+
+      try {
+        const category = event.customId.slice("ticket:open_modal:".length) || "support";
+        const cfg = await this.#store.getGuildConfig(event.guildId);
+        const openCount = await this.#store.countOpenTicketsByAuthor(event.guildId, event.userId);
+
+        if (openCount >= cfg.maxOpenTicketsPerUser) {
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content:
+              `Vous avez déjà atteint la limite de **${cfg.maxOpenTicketsPerUser}** ticket(s) ouvert(s).`,
+          });
+          return;
+        }
+
+        const subject = (event.fields.subject ?? "Demande").trim().slice(0, 80);
+        const description = (event.fields.description ?? "").trim();
+        const safeThreadName = `ticket-${category}-${event.username}`
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, "-")
+          .slice(0, 90);
+
+        const threadId = await this.#discord.createPrivateTicketThread({
+          parentChannelId: event.channelId,
+          name: safeThreadName,
+          invitable: false,
+        });
+
+        await this.#discord.addThreadMember(threadId, event.userId);
+
+        const ticket = await this.#store.createTicket({
+          guildId: event.guildId,
+          threadId,
+          parentChannelId: event.channelId,
+          authorId: event.userId,
+          category,
+          subject,
+        });
+
+        const staffPing = cfg.staffRoleId ? `<@&${cfg.staffRoleId}>` : "";
+        await this.#discord.sendMessage(threadId, {
+          content: `<@${event.userId}> ${staffPing}`.trim(),
+          allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
+          embeds: [
+            {
+              title: `Ticket #${ticket.id} — ${subject}`,
+              description:
+                `**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>\n\n${description}`,
+              color: 0x5865f2,
+              timestampIso: ticket.createdAtIso,
+            },
+          ],
+          buttons: [
+            {
+              customId: "ticket:claim",
+              label: "Prendre en charge",
+              style: "primary",
+              emojiName: "🙋",
+            },
+            {
+              customId: "ticket:close_prompt",
+              label: "Fermer le ticket",
+              style: "danger",
+              emojiName: "🔒",
+            },
+          ],
+        });
+
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: `✅ Votre ticket a été ouvert dans <#${threadId}>.`,
+        });
+      } catch (err) {
+        this.#logger.error("Failed to create ticket from modal", {
+          guildId: event.guildId,
+          userId: event.userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content:
+            "❌ Une erreur est survenue lors de la création du ticket. Vérifiez les permissions du bot et réessayez.",
+        });
+      }
       return;
     }
 
     // 2. Clôture d'un Ticket + Génération & Envoi des Transcripts Markdown & HTML
     if (event.customId === "ticket:close_modal") {
-      const reason = (event.fields.reason ?? "").trim() || "Résolu";
-      const closed = await this.#store.closeTicket(event.channelId, event.userId, reason);
-      if (!closed) {
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: "Ticket introuvable.",
-        });
-        return;
-      }
-
-      const cfg = await this.#store.getGuildConfig(event.guildId);
-      const messages = await this.#discord.fetchThreadTranscriptMessages(event.channelId);
-
-      const meta = {
-        ticketId: closed.id,
-        guildName: event.guildId,
-        category: closed.category,
-        subject: closed.subject,
-        openedByTag: closed.authorId,
-        claimedByTag: closed.claimedBy,
-        closedByTag: `${event.username} (${event.userId})`,
-        closeReason: reason,
-        openedAtIso: closed.createdAtIso,
-        closedAtIso: closed.closedAtIso ?? new Date().toISOString(),
-      };
-
-      const mdTranscript = generateTicketTranscriptMarkdown(meta, messages);
-      const htmlTranscript = generateTicketTranscriptHtml(meta, messages);
-
-      if (cfg.ticketLogChannelId) {
-        await this.#discord.sendMessage(cfg.ticketLogChannelId, {
-          embeds: [
-            {
-              title: `Ticket #${closed.id} clôturé — ${closed.subject}`,
-              description: `Auteur : <@${closed.authorId}>\n` +
-                `Pris en charge par : ${
-                  closed.claimedBy ? `<@${closed.claimedBy}>` : "Non assigné"
-                }\n` +
-                `Fermé par : <@${event.userId}>\n` +
-                `Motif : ${reason}`,
-              color: 0x64748b,
-              timestampIso: meta.closedAtIso,
-            },
-          ],
-          files: [
-            {
-              name: `ticket-${closed.id}.md`,
-              content: mdTranscript,
-              contentType: "text/markdown; charset=utf-8",
-            },
-            {
-              name: `ticket-${closed.id}.html`,
-              content: htmlTranscript,
-              contentType: "text/html; charset=utf-8",
-            },
-          ],
-        });
-      }
-
-      await this.#discord.replyInteraction({
+      await this.#discord.deferInteraction({
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         ephemeral: false,
-        content: `🔒 Ticket clôturé par <@${event.userId}> (${reason}). Archivage du fil...`,
       });
 
-      await this.#discord.archiveAndLockThread(event.channelId);
+      try {
+        const reason = (event.fields.reason ?? "").trim() || "Résolu";
+        const closed = await this.#store.closeTicket(event.channelId, event.userId, reason);
+        if (!closed) {
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content: "Ticket introuvable.",
+          });
+          return;
+        }
+
+        const cfg = await this.#store.getGuildConfig(event.guildId);
+        const closedAtIso = closed.closedAtIso ?? new Date().toISOString();
+
+        if (cfg.ticketLogChannelId) {
+          await this.#discord.sendMessage(cfg.ticketLogChannelId, {
+            embeds: [
+              {
+                title: `Ticket #${closed.id} archivé — ${closed.subject}`,
+                description: `Fil archivé : <#${event.channelId}>\n` +
+                  `Catégorie : \`${closed.category}\`\n` +
+                  `Auteur : <@${closed.authorId}>\n` +
+                  `Pris en charge par : ${
+                    closed.claimedBy ? `<@${closed.claimedBy}>` : "Non assigné"
+                  }\n` +
+                  `Fermé par : <@${event.userId}>\n` +
+                  `Motif : ${reason}`,
+                color: 0x64748b,
+                timestampIso: closedAtIso,
+              },
+            ],
+          });
+        }
+
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: `🔒 Ticket clôturé par <@${event.userId}> (${reason}). Archivage du fil...`,
+        });
+
+        await this.#discord.archiveAndLockThread(event.channelId);
+      } catch (err) {
+        this.#logger.error("Failed to close ticket from modal", {
+          guildId: event.guildId,
+          threadId: event.channelId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: "❌ Une erreur est survenue lors de la clôture du ticket.",
+        });
+      }
     }
   }
 
@@ -739,6 +886,39 @@ export class SentinelBotEngine {
   async handleSlashCommand(event: SlashCommandInteractionEvent): Promise<void> {
     if (!event.guildId) return;
 
+    // 0. /social <link> [langue] — accessible à tous les membres du serveur
+    if (event.commandName === "social") {
+      const link = typeof event.options.link === "string" ? event.options.link.trim() : "";
+      const langue = typeof event.options.langue === "string"
+        ? event.options.langue.trim().toLowerCase()
+        : undefined;
+
+      const result = rewriteSocialLinks(link, { translateLang: langue });
+      if (!result.modified) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content:
+            "❌ Lien non reconnu ou non supporté. Plateformes acceptées : `x.com`, `twitter.com`, `instagram.com`, `threads.net`/`threads.com`, `tiktok.com`, `reddit.com`, `bsky.app`.",
+        });
+        return;
+      }
+
+      const translatedAny = result.replacements.some((r) => r.translated);
+      const notice = langue && !translatedAny
+        ? "\n-# Traduction automatique actuellement disponible uniquement pour X/Twitter."
+        : "";
+
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: false,
+        content: `${result.content}${notice}`,
+      });
+      return;
+    }
+
     if (!event.isAdminOrStaff) {
       await this.#discord.replyInteraction({
         interactionId: event.interactionId,
@@ -833,7 +1013,10 @@ export class SentinelBotEngine {
           patch.ticketLogChannelId = event.options.log_channel;
         }
         if (typeof event.options.max_open === "number") {
-          patch.maxOpenTicketsPerUser = event.options.max_open;
+          patch.maxOpenTicketsPerUser = Math.min(
+            50,
+            Math.max(1, Math.trunc(event.options.max_open)),
+          );
         }
         await this.#store.upsertGuildConfig(event.guildId, patch);
 
@@ -1055,6 +1238,48 @@ export class SentinelBotEngine {
         content: `✅ Link Fixer : **${enabled ? "activé" : "désactivé"}**` +
           (disabledRules.length > 0 ? ` (exclus : \`${disabledRules.join(", ")}\`)` : ""),
       });
+      return;
+    }
+
+    // 5. /clear [amount] [channel] [include_pinned]
+    if (event.commandName === "clear") {
+      await this.#discord.deferInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: true,
+      });
+
+      try {
+        const targetChannel = typeof event.options.channel === "string"
+          ? event.options.channel
+          : event.channelId;
+        const limit = typeof event.options.amount === "number"
+          ? Math.min(100, Math.max(1, Math.trunc(event.options.amount)))
+          : undefined;
+        const includePinned = Boolean(event.options.include_pinned);
+
+        const deletedCount = await this.#discord.purgeChannelMessages({
+          channelId: targetChannel,
+          limit,
+          includePinned,
+        });
+
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content: `🧹 **${deletedCount}** message(s) supprimé(s) dans <#${targetChannel}>.`,
+        });
+      } catch (err) {
+        this.#logger.error("Failed to clear channel messages", {
+          guildId: event.guildId,
+          channelId: event.channelId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await this.#discord.editDeferredInteraction({
+          interactionToken: event.interactionToken,
+          content:
+            "❌ Impossible de supprimer les messages (vérifiez la permission `Gérer les messages` du bot).",
+        });
+      }
     }
   }
 }

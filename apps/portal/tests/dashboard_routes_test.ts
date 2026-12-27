@@ -1,0 +1,181 @@
+import { assert, assertEquals } from "@std/assert";
+import { InMemoryCoordBus, InMemoryStore, Logger, OAuthProviderRegistry } from "@sentinel/shared";
+import { createPortalHandler } from "../src/app.tsx";
+import type { PortalDiscordApi } from "../src/discord_api.ts";
+
+function setupDashboardPortal() {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+
+  const mockDiscordApi: PortalDiscordApi = {
+    exchangeOAuthCode: () => Promise.resolve("discord_user_access_tok"),
+    fetchCurrentUser: () =>
+      Promise.resolve({
+        id: "user_admin_1",
+        username: "Nox",
+        globalName: "Nox",
+      }),
+    fetchUserGuilds: () =>
+      Promise.resolve([
+        { id: "111111", name: "Nox Corporation", permissions: "8", owner: true }, // Admin + bot present
+        { id: "222222", name: "Autre Serveur", permissions: "32", owner: false }, // Manage Guild + bot absent
+        { id: "333333", name: "Serveur Membre", permissions: "0", owner: false }, // Not manageable -> filtered out
+      ]),
+    checkBotInGuild: (guildId) => Promise.resolve(guildId === "111111"),
+    fetchGuildChannels: () =>
+      Promise.resolve([
+        { id: "ch_log", name: "mod-logs", type: 0 },
+        { id: "vc_lobby", name: "Créer un salon", type: 2 },
+        { id: "cat_voice", name: "Vocaux", type: 4 },
+      ]),
+    fetchGuildRoles: () =>
+      Promise.resolve([
+        { id: "role_staff", name: "Staff", managed: false },
+        { id: "role_quarantine", name: "Quarantaine", managed: false },
+      ]),
+  };
+
+  const handler = createPortalHandler({
+    store,
+    bus,
+    registry: new OAuthProviderRegistry(),
+    oauthSybilPepper: "0123456789abcdef0123456789abcdef0123456789abcdef",
+    newsWebhookSecret: "webhook_secret_0123456789abcdef0123456789",
+    logger: new Logger("test:dashboard", "error"),
+    portalBaseUrl: "https://discord.nox-corp.net",
+    discordClientId: "1586747260895756491",
+    discordClientSecret: "secret_123",
+    discordInviteUrl:
+      "https://discord.com/oauth2/authorize?client_id=1586747260895756491&permissions=564413195217926&integration_type=0&scope=bot+applications.commands",
+    discordApi: mockDiscordApi,
+  });
+
+  return { store, bus, handler };
+}
+
+Deno.test("dashboard - GET / renders public landing page with 1-click bot invite and dashboard login", async () => {
+  const { handler } = setupDashboardPortal();
+  const res = await handler(new Request("https://discord.nox-corp.net/"));
+  assertEquals(res.status, 200);
+  const html = await res.text();
+  assert(html.includes("Inviter le bot sur mon serveur"));
+  assert(html.includes("1586747260895756491"));
+  assert(html.includes("/auth/discord/login"));
+});
+
+Deno.test("dashboard - Discord OAuth2 flow, guild list filtering, CSRF check, and real-time config update", async () => {
+  const { store, handler } = setupDashboardPortal();
+
+  // 1. Start Discord OAuth2 login
+  const loginRes = await handler(new Request("https://discord.nox-corp.net/auth/discord/login"));
+  assertEquals(loginRes.status, 302);
+  const authLocation = new URL(loginRes.headers.get("location")!);
+  assertEquals(authLocation.origin, "https://discord.com");
+  const state = authLocation.searchParams.get("state")!;
+
+  // 2. Callback sets HttpOnly Secure session cookie and redirects to /dashboard
+  const cbRes = await handler(
+    new Request(`https://discord.nox-corp.net/auth/discord/callback?code=code_ok&state=${state}`),
+  );
+  assertEquals(cbRes.status, 302);
+  assertEquals(cbRes.headers.get("location"), "/dashboard");
+  const setCookie = cbRes.headers.get("set-cookie") ?? "";
+  assert(setCookie.includes("sentinel_sid="));
+  assert(setCookie.includes("HttpOnly"));
+  assert(setCookie.includes("Secure"));
+  const cookieHeader = setCookie.split(";")[0];
+
+  // 3. GET /dashboard lists manageable guilds (bot present -> Configurer, absent -> Inviter en 1 clic)
+  const dashRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard", {
+      headers: { Cookie: cookieHeader },
+    }),
+  );
+  assertEquals(dashRes.status, 200);
+  const dashHtml = await dashRes.text();
+  assert(dashHtml.includes("Nox Corporation"));
+  assert(dashHtml.includes("/dashboard/111111"));
+  assert(dashHtml.includes("Autre Serveur"));
+  assert(dashHtml.includes("guild_id=222222"));
+  assertEquals(dashHtml.includes("Serveur Membre"), false); // non-manageable excluded
+
+  // 4. Unauthorized guild 333333 returns 403
+  const forbiddenRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/333333", {
+      headers: { Cookie: cookieHeader },
+    }),
+  );
+  assertEquals(forbiddenRes.status, 403);
+
+  // 5. GET /dashboard/111111 renders settings form with CSRF token
+  const settingsPage = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { Cookie: cookieHeader },
+    }),
+  );
+  assertEquals(settingsPage.status, 200);
+  const settingsHtml = await settingsPage.text();
+  const csrfMatch = settingsHtml.match(/name="csrf_token"[^>]*value="([^"]+)"/);
+  assert(csrfMatch !== null);
+  const csrfToken = csrfMatch[1];
+
+  // 6. POST without valid CSRF is rejected with 403
+  const badCsrf = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111/settings", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ csrf_token: "wrong", locale: "en" }).toString(),
+    }),
+  );
+  assertEquals(badCsrf.status, 403);
+
+  // 7. Valid POST saves all settings into store
+  const form = new URLSearchParams({
+    csrf_token: csrfToken,
+    locale: "en",
+    staff_role_id: "role_staff",
+    mod_log_channel_id: "ch_log",
+    min_account_age_days: "14",
+    raid_threshold_count: "12",
+    raid_window_seconds: "20",
+    require_avatar: "1",
+    raid_mode_active: "1",
+    anti_spam_enabled: "1",
+    anti_spam_max_messages: "5",
+    anti_spam_window_seconds: "4",
+    anti_spam_action: "timeout_5m",
+    dynamic_voice_lobby_channel_id: "vc_lobby",
+    dynamic_voice_category_id: "cat_voice",
+    dynamic_voice_name_template: "🎧 {user}",
+    link_fixer_enabled: "1",
+    max_open_tickets_per_user: "50",
+  });
+  form.append("disabled_link_rules", "reddit");
+  form.append("disabled_link_rules", "bluesky");
+
+  const saveRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111/settings", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+    }),
+  );
+  assertEquals(saveRes.status, 303);
+  assertEquals(saveRes.headers.get("location"), "/dashboard/111111?saved=1");
+
+  const savedCfg = await store.getGuildConfig("111111");
+  assertEquals(savedCfg.locale, "en");
+  assertEquals(savedCfg.raidModeActive, true);
+  assertEquals(savedCfg.antiSpamEnabled, true);
+  assertEquals(savedCfg.antiSpamAction, "timeout_5m");
+  assertEquals(savedCfg.dynamicVoiceLobbyChannelId, "vc_lobby");
+  assertEquals(savedCfg.dynamicVoiceNameTemplate, "🎧 {user}");
+  assertEquals(savedCfg.maxOpenTicketsPerUser, 50);
+  assertEquals(savedCfg.disabledLinkRules, ["reddit", "bluesky"]);
+});
