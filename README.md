@@ -68,20 +68,24 @@ Read-Heavy automatique au plus proche par latence RTT** :
    chmod 600 .env
    ```
    - Renseignez `DATABASE_URL` avec l'URI **Session Pooler (`aws-0-region.pooler.supabase.com`,
-     port `5432`, IPv4)** de votre projet Supabase (`example-project`). TLS (`ssl=require`) et
-     `prepare=false` sont activés automatiquement, et `ROW LEVEL SECURITY` verrouille l'API publique
-     PostgREST.
+     port `5432`, IPv4)** de votre projet Supabase (`example-project`). TLS (`ssl=require`) est
+     activé automatiquement, et `ROW LEVEL SECURITY` verrouille l'API publique PostgREST.
    - Définissez des mots de passe forts (`openssl rand -hex 32`) pour `REPLICA_PG_PASSWORD`,
      `REDIS_PASSWORD`, `OAUTH_SYBIL_PEPPER` et `NEWS_WEBHOOK_SECRET`.
-   - Choisissez le mode de synchronisation `DATABASE_FANOUT_MODE` :
-     - `app_async_fanout` _(par défaut, fonctionne immédiatement en IPv4 via le Session Pooler
-       `:5432`)_ : propage chaque écriture de façon asynchrone vers le réplica Réplica et diffuse
-       l'invalidation de cache sur Redis Pub/Sub.
-     - `logical_wal` _(réplication logique native PostgreSQL 17 `pgoutput`)_ : exécutez une fois
-       [01_primary_publication.sql](packages/shared/src/db/replication/01_primary_publication.sql)
-       sur Supabase Primary puis
-       [02_replica_subscription.sql](packages/shared/src/db/replication/02_replica_subscription.sql)
-       sur `postgres_replica`.
+   - `DATABASE_FANOUT_MODE=logical_wal` _(défaut)_ : réplication logique native PostgreSQL 17
+     (`pgoutput`) de l'Primary vers Réplica. Les identifiants sont copiés tels quels. La
+     souscription exige la **connexion directe** `db.example-project.supabase.co:5432` (IPv6,
+     ou add-on IPv4 Supabase), pas le pooler. Ordre d'activation :
+     1. Démarrez la pile : le bot crée le schéma sur `postgres_replica` au premier lancement.
+     2. Exécutez
+        [01_primary_publication.sql](packages/shared/src/db/replication/01_primary_publication.sql)
+        sur Supabase (SQL Editor).
+     3. Remplacez `<SUPABASE_DB_PASSWORD>` puis exécutez
+        [02_replica_subscription.sql](packages/shared/src/db/replication/02_replica_subscription.sql)
+        sur `postgres_replica` (`docker compose exec postgres_replica psql ...`). Remplacez
+        aussi le mot de passe `sentinel_readonly` dans ce script.
+   - `app_async_fanout` reste disponible si l'IPv6 est impossible, mais les identifiants
+     auto-incrémentés peuvent diverger entre les deux bases.
    - Définissez `PORTAL_BASE_URL=https://auth.votre-domaine.tld` et déclarez
      `https://auth.votre-domaine.tld/oauth/x/callback` dans le portail développeur X.
 
