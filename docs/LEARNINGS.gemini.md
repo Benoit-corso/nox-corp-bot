@@ -52,3 +52,29 @@ consigné conformément au protocole d'apprentissage.
   des blocs de code, `<liens>` et fichiers joints), l'échappement XSS des transcripts HTML, le
   parsing RSS 2.0/Atom, le flux complet du portail OAuth X, les webhooks entrants signés HMAC et
   tous les gestionnaires du bot Discord.
+
+---
+
+## [2026-12-27T10:56:00+01:00] Cycle PRAR #2 — Durcissement Production VPS & Intégration Supabase Privée
+
+### 1. Perceive & Reason
+
+- **Topologie cible** : Portail OAuth/Webhooks public (derrière reverse-proxy HTTPS sur VPS durci)
+  et bases de données strictement privées (PostgreSQL hébergé sur Supabase `example-project` +
+  Redis interne au VPS).
+- **Pièges spécifiques à Supabase anticipés** :
+  1. **PostgREST public par défaut** : Toute table créée dans `public` sur Supabase sans
+     `ENABLE ROW LEVEL SECURITY` est exposée sur l'endpoint REST public
+     `https://<ref>.supabase.co/rest/v1/` via la clé `anon`. Activer `RLS` sans politique publique
+     et exécuter `REVOKE ALL` sur `PUBLIC`, `anon` et `authenticated` verrouille hermétiquement la
+     base tout en laissant un accès complet au pool serveur `postgres`.
+  2. **Compatibilité IPv4 & PgBouncer (Supavisor `:6543`)** : L'hôte direct Supabase
+     (`db.<ref>.supabase.co:5432`) étant IPv6-only par défaut, les conteneurs Docker VPS passent
+     généralement par le Transaction Pooler (`*.pooler.supabase.com:6543`), qui impose
+     `ssl: "require"` et `prepare: false` dans `postgres.js`.
+
+### 2. Act & Refine
+
+- Implémentation et test TDD de `resolvePostgresConnectionOptions`, ajout du verrouillage RLS dans
+  `001_initial_schema.sql`, et création de `docker-compose.prod.yml` (`127.0.0.1:8000`,
+  `internal: true` pour Redis authentifié, `read_only`, `cap_drop: ALL`, `no-new-privileges:true`).

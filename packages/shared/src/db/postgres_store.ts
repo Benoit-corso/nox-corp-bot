@@ -11,16 +11,53 @@ import {
   type TicketRecord,
 } from "./types.ts";
 
+export interface ResolvedPostgresOptions {
+  ssl: "require" | false;
+  prepare: boolean;
+}
+
 /**
- * Implémentation PostgreSQL de production de `SentinelStore`.
+ * Détecte automatiquement les paramètres TLS et PgBouncer/Supavisor (ex: Supabase Pooler `:6543`).
+ */
+export function resolvePostgresConnectionOptions(databaseUrl: string): ResolvedPostgresOptions {
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    // URL non standard : repli sécurisé par défaut
+  }
+
+  const host = parsed?.hostname.toLowerCase() ?? "";
+  const port = parsed?.port ?? "";
+  const sslMode = parsed?.searchParams.get("sslmode")?.toLowerCase();
+  const pgbouncer = parsed?.searchParams.get("pgbouncer")?.toLowerCase();
+
+  const isSupabase = host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
+  const requireSsl = isSupabase || sslMode === "require" || sslMode === "verify-full";
+
+  const isTransactionPooler = port === "6543" || host.endsWith(".pooler.supabase.com") ||
+    pgbouncer === "true";
+
+  return {
+    ssl: requireSsl ? "require" : false,
+    prepare: !isTransactionPooler,
+  };
+}
+
+/**
+ * Implémentation PostgreSQL de production de `SentinelStore` (compatible PostgreSQL dédié et Supabase privé).
  */
 export class PostgresStore implements SentinelStore {
   readonly sql: postgres.Sql;
 
   constructor(databaseUrl: string) {
+    const connOpts = resolvePostgresConnectionOptions(databaseUrl);
     this.sql = postgres(databaseUrl, {
       max: 10,
       idle_timeout: 20,
+      connect_timeout: 15,
+      ssl: connOpts.ssl,
+      prepare: connOpts.prepare,
     });
   }
 

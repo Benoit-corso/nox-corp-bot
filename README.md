@@ -49,27 +49,43 @@ serveur Discord, prête à être auto-hébergée via **Docker Compose**.
 
 ---
 
-## Démarrage Rapide (Self-Host avec Docker Compose)
+## Démarrage en Production (VPS Durci + Supabase Privé)
 
-1. **Configurer l'environnement** :
+Cette topologie expose **uniquement le portail OAuth/Webhooks en HTTPS public** via votre
+reverse-proxy, tout en gardant **PostgreSQL (Supabase) et Redis 100 % privés** :
+
+1. **Configurer `.env`** :
    ```bash
    cp .env.example .env
+   chmod 600 .env
    ```
-   Renseignez dans `.env` :
-   - `DISCORD_BOT_TOKEN` et `DISCORD_APPLICATION_ID` (Portail Développeur Discord, avec les
-     Privileged Intents **Server Members Intent** et **Message Content Intent** activés).
-   - `PORTAL_BASE_URL` (ex. `https://auth.exemple.fr`) et enregistrez
-     `${PORTAL_BASE_URL}/oauth/x/callback` dans votre application **X Developer Portal** (OAuth 2.0
-     Web App).
-   - `X_CLIENT_ID`, `X_CLIENT_SECRET`, ainsi que des secrets aléatoires forts
-     (`openssl rand -hex 32`) pour `OAUTH_SYBIL_PEPPER` et `NEWS_WEBHOOK_SECRET`.
+   - Renseignez `DATABASE_URL` avec l'URI **Transaction Pooler (port `6543`, compatible IPv4)** de
+     votre projet Supabase (`example-project`). Le driver active automatiquement **TLS
+     (`ssl=require`)** et désactive les requêtes préparées incompatibles avec PgBouncer
+     (`prepare=false`).
+   - Les migrations SQL activent automatiquement **Row Level Security (`RLS`)** et révoquent les
+     droits des rôles `anon` et `authenticated` : aucune table du bot n'est accessible via l'API
+     publique REST de Supabase.
+   - Générez des secrets forts (`openssl rand -hex 32`) pour `OAUTH_SYBIL_PEPPER`,
+     `NEWS_WEBHOOK_SECRET` et `REDIS_PASSWORD`.
+   - Définissez `PORTAL_BASE_URL=https://auth.votre-domaine.tld` et déclarez
+     `https://auth.votre-domaine.tld/oauth/x/callback` dans le portail développeur X.
 
-2. **Lancer la pile complète** :
+2. **Démarrer la pile durcie** (`read_only`, `cap_drop: ALL`, `no-new-privileges`, Redis sur réseau
+   `internal: true` sans port hôte, portail lié uniquement sur `127.0.0.1:8000`) :
    ```bash
-   docker compose up -d --build
+   docker compose -f docker-compose.prod.yml up -d --build
    ```
 
-3. **Configurer le serveur Discord** (commandes administrateur) :
+3. **Exposer publiquement le portail via votre Reverse-Proxy HTTPS** (exemple Caddy ou Nginx sur le
+   VPS) :
+   ```caddyfile
+   auth.votre-domaine.tld {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+
+4. **Configurer le serveur Discord** (commandes administrateur) :
    - `/gatekeeper config` : définir l'âge minimal (ex. `7` jours), l'exigence d'avatar, le rôle de
      quarantaine, le rôle vérifié et le salon de logs.
    - `/gatekeeper panel` : publier le bouton de vérification OAuth dans votre salon `#vérification`.

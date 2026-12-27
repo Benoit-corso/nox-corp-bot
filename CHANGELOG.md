@@ -25,5 +25,8 @@ sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhèr
   sécurisés contre les XSS.
 - **Module News** : publication immédiate et planifiée par le staff, crosspost automatique dans les
   salons d'annonces, poller RSS 2.0 / Atom avec déduplication et webhook HTTP entrant signé HMAC.
-- **Déploiement & Qualité** : `Dockerfile`, `docker-compose.yml` (PostgreSQL 17 + Redis 7 + Bot +
-  Portal), workflow GitHub Actions CI et suite complète de tests TDD.
+- **Déploiement & Qualité** : `Dockerfile`, `docker-compose.yml` (dev local),
+  `docker-compose.prod.yml` (VPS durci avec `cap_drop: ALL`, `read_only`, `no-new-privileges`, Redis
+  isolé sur réseau interne avec mot de passe, portail sur `127.0.0.1:8000` derrière reverse-proxy
+  public et support natif Supabase TLS/Pooler + verrouillage privé RLS), workflow GitHub Actions CI
+  et suite complète de tests TDD.

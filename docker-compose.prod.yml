@@ -1,0 +1,129 @@
+# ==============================================================================
+# Production Docker Compose — Hardened VPS + Private External PostgreSQL (Supabase)
+# Usage: docker compose -f docker-compose.prod.yml up -d --build
+#
+# Architecture Réseau & Sécurité :
+# - Portail Web PUBLIC : écoute uniquement sur 127.0.0.1:8000 sur l'hôte VPS pour
+#   être exposé publiquement en HTTPS (443) par votre reverse-proxy (Caddy/Nginx).
+# - BDD PRIVÉES :
+#   1. PostgreSQL externe (Supabase) joint uniquement en TLS sortant (ssl=require)
+#      avec tables verrouillées par RLS (inaccessibles via l'API publique Supabase).
+#   2. Redis confiné sur un réseau Docker interne (`internal: true`), sans aucun
+#      port exposé sur le VPS et protégé par mot de passe (`REDIS_PASSWORD`).
+# ==============================================================================
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:?REDIS_PASSWORD must be defined in .env}",
+        "--rename-command",
+        "FLUSHALL",
+        "",
+        "--rename-command",
+        "FLUSHDB",
+        "",
+        "--rename-command",
+        "CONFIG",
+        "",
+      ]
+    volumes:
+      - redis_data:/data
+    networks:
+      - sentinel_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  portal:
+    build:
+      context: .
+      target: portal
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORTAL_HOST: 0.0.0.0
+      PORTAL_PORT: 8000
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    ports:
+      - "127.0.0.1:${PORTAL_BIND_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - sentinel_internal
+      - sentinel_egress
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "deno",
+          "eval",
+          "const r = await fetch('http://127.0.0.1:8000/health'); if (!r.ok) Deno.exit(1);",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build:
+      context: .
+      target: bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+      portal:
+        condition: service_healthy
+    networks:
+      - sentinel_internal
+      - sentinel_egress
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 384m
+
+networks:
+  # Réseau strictement isolé sans accès Internet ni exposition hôte (Redis <-> Bot/Portal)
+  sentinel_internal:
+    driver: bridge
+    internal: true
+  # Réseau sortant (Discord Gateway, X OAuth2 API, Supabase TLS, RSS)
+  sentinel_egress:
+    driver: bridge
+
+volumes:
+  redis_data:

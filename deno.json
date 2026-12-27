@@ -35,7 +35,7 @@
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
     "check": "deno check packages/shared/mod.ts apps/portal/src/main.ts apps/bot/src/main.ts",
-    "test": "deno test --allow-env --allow-net",
+    "test": "deno test --allow-env --allow-net --allow-read",
     "doc": "deno doc --html --name=Sentinel --output=docs/api packages/shared/mod.ts",
     "db:migrate": "deno run --allow-env --allow-net --allow-read packages/shared/src/db/migrate_cli.ts",
     "dev:portal": "deno run --watch --env-file --allow-env --allow-net --allow-read apps/portal/src/main.ts",

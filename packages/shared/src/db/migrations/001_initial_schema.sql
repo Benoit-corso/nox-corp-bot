@@ -90,3 +90,51 @@ CREATE TABLE IF NOT EXISTS scheduled_news (
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_news_due
   ON scheduled_news (status, publish_at);
+
+-- ============================================================================
+-- Verrouillage BDD Privée (Protection PostgREST / Supabase API publique)
+-- Active Row Level Security (RLS) sans politique publique et révoque tout accès
+-- des rôles API `anon` et `authenticated` afin que seul le backend Sentinel
+-- (connecté via DATABASE_URL serveur) puisse lire ou écrire ces tables.
+-- ============================================================================
+ALTER TABLE guild_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_identities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE news_feeds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE news_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE scheduled_news ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE
+  guild_configs,
+  oauth_identities,
+  tickets,
+  news_feeds,
+  news_items,
+  scheduled_news
+FROM PUBLIC;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON TABLE
+      guild_configs,
+      oauth_identities,
+      tickets,
+      news_feeds,
+      news_items,
+      scheduled_news
+    FROM anon;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON TABLE
+      guild_configs,
+      oauth_identities,
+      tickets,
+      news_feeds,
+      news_items,
+      scheduled_news
+    FROM authenticated;
+  END IF;
+END
+$$;
