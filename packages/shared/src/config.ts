@@ -22,6 +22,7 @@ export interface SentinelConfig {
   newsWebhookSecret: string;
   xClientId?: string;
   xClientSecret?: string;
+  xBearerToken?: string;
   databaseUrl: string;
   databasePrimaryRegion: string;
   databaseReadReplicas: ReadReplicaEndpointConfig[];
@@ -118,6 +119,7 @@ export function loadConfig(
     newsWebhookSecret: env.NEWS_WEBHOOK_SECRET ?? oauthSybilPepper,
     xClientId: env.X_CLIENT_ID || undefined,
     xClientSecret: env.X_CLIENT_SECRET || undefined,
+    xBearerToken: env.X_BEARER_TOKEN || undefined,
     databaseUrl: primaryUrl,
     databasePrimaryRegion: env.DATABASE_PRIMARY_REGION ?? "region-primary",
     databaseReadReplicas: parseReadReplicaConfigs(env.DATABASE_READ_REPLICAS),

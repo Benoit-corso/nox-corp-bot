@@ -1,4 +1,5 @@
 import { generateOpaqueToken } from "../crypto.ts";
+import type { Logger } from "../logger.ts";
 import type { RuntimeCoordBus } from "../redis/bus.ts";
 import { extractBlueskyPost } from "./extractors/bluesky.ts";
 import { extractMetaOpenGraphPost } from "./extractors/meta_og.ts";
@@ -126,6 +127,8 @@ export interface StandaloneSocialEmbedServiceOptions {
   bus: RuntimeCoordBus;
   portalBaseUrl: string;
   maxUploadBytes?: number;
+  xBearerToken?: string;
+  logger?: Logger;
   translator?: TextTranslator;
   fetchFn?: typeof fetch;
 }
@@ -146,6 +149,8 @@ export class StandaloneSocialEmbedService {
   readonly #bus: RuntimeCoordBus;
   readonly #portalBaseUrl: string;
   readonly #maxUploadBytes: number;
+  readonly #xBearerToken?: string;
+  readonly #logger?: Logger;
   readonly #translator?: TextTranslator;
   readonly #fetchFn: typeof fetch;
 
@@ -153,6 +158,8 @@ export class StandaloneSocialEmbedService {
     this.#bus = options.bus;
     this.#portalBaseUrl = options.portalBaseUrl.replace(/\/+$/, "");
     this.#maxUploadBytes = options.maxUploadBytes ?? 10 * 1024 * 1024;
+    this.#xBearerToken = options.xBearerToken;
+    this.#logger = options.logger;
     this.#translator = options.translator;
     this.#fetchFn = options.fetchFn ?? fetch;
   }
@@ -168,7 +175,10 @@ export class StandaloneSocialEmbedService {
     let post: ExtractedSocialPost | undefined;
 
     if (first.platform === "x" && first.ids.tweetId) {
-      post = await extractXPost(first.ids.tweetId, first.cleanUrl, this.#fetchFn);
+      post = await extractXPost(first.ids.tweetId, first.cleanUrl, this.#fetchFn, {
+        bearerToken: this.#xBearerToken,
+        logger: this.#logger,
+      });
     } else if (first.platform === "bluesky" && first.ids.handleOrDid && first.ids.rkey) {
       post = await extractBlueskyPost(
         first.ids.handleOrDid,
@@ -184,7 +194,13 @@ export class StandaloneSocialEmbedService {
       post = await extractMetaOpenGraphPost(first.platform, first.cleanUrl, this.#fetchFn);
     }
 
-    if (!post) return undefined;
+    if (!post) {
+      this.#logger?.warn("Social post extraction returned empty", {
+        platform: first.platform,
+        url: first.cleanUrl,
+      });
+      return undefined;
+    }
 
     if (options.translateLang && post.text && this.#translator) {
       const translated = await this.#translator.translate(post.text, options.translateLang);

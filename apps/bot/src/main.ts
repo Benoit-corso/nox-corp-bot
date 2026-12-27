@@ -25,6 +25,8 @@ if (import.meta.main) {
     bus,
     portalBaseUrl: config.portalBaseUrl,
     maxUploadBytes: config.mediaMaxUploadBytes,
+    xBearerToken: config.xBearerToken,
+    logger,
     translator: createTextTranslator({
       deeplApiKey: config.deeplApiKey,
       libreTranslateUrl: config.libreTranslateUrl,

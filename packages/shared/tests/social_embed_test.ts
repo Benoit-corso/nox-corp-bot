@@ -6,6 +6,7 @@ import {
   isSafePublicHttpsUrl,
   StandaloneSocialEmbedService,
 } from "../mod.ts";
+import { extractXPost } from "../src/social_embed/extractors/x.ts";
 
 Deno.test("social_embed - url_matcher detects all 6 platforms and ignores code blocks and <links>", () => {
   const input = [
@@ -244,4 +245,287 @@ Deno.test("social_embed - extracts Bluesky, Reddit, TikTok, Instagram OG, and Th
 
   const threads = await service.resolveFromContent("https://www.threads.net/@zuck/post/C8xyz123");
   assertEquals(threads?.post.platform, "threads");
+});
+
+Deno.test("social_embed - X syndication sends Origin header and parses mediaDetails video_info", async () => {
+  let capturedOrigin: string | null = null;
+  const mockFetch: typeof fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("cdn.syndication.twimg.com")) {
+      const headers = new Headers(init?.headers);
+      capturedOrigin = headers.get("Origin");
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id_str: "2137185438213493084",
+            text: "Test mediaDetails video https://t.co/xyz",
+            user: {
+              name: "M",
+              screen_name: "usrmeys",
+            },
+            mediaDetails: [
+              {
+                type: "video",
+                media_url_https: "https://pbs.twimg.com/thumb.jpg",
+                original_info: { width: 1280, height: 720 },
+                video_info: {
+                  variants: [
+                    {
+                      content_type: "application/x-mpegURL",
+                      url: "https://video.twimg.com/a.m3u8",
+                    },
+                    {
+                      content_type: "video/mp4",
+                      url: "https://video.twimg.com/low.mp4",
+                      bitrate: 256000,
+                    },
+                    {
+                      content_type: "video/mp4",
+                      url: "https://video.twimg.com/high.mp4",
+                      bitrate: 2176000,
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+
+  const post = await extractXPost(
+    "2137185438213493084",
+    "https://x.com/usrmeys/status/2137185438213493084",
+    mockFetch,
+  );
+
+  assertEquals(capturedOrigin, "https://platform.twitter.com");
+  assertEquals(post?.authorHandle, "usrmeys");
+  assertEquals(post?.text, "Test mediaDetails video");
+  assertEquals(post?.media.length, 1);
+  assertEquals(post?.media[0].kind, "video");
+  assertEquals(post?.media[0].url, "https://video.twimg.com/high.mp4");
+  assertEquals(post?.media[0].thumbnailUrl, "https://pbs.twimg.com/thumb.jpg");
+});
+
+Deno.test("social_embed - X falls back to publish.twitter.com/oembed when syndication returns 403", async () => {
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("cdn.syndication.twimg.com")) {
+      return Promise.resolve(new Response("Forbidden", { status: 403 }));
+    }
+    if (url.includes("publish.twitter.com/oembed")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            author_name: "M",
+            author_url: "https://twitter.com/usrmeys",
+            html:
+              '<blockquote class="twitter-tweet"><p lang="fr" dir="ltr">Contenu du tweet &amp; test<br>ligne 2 <a href="https://t.co/abc">pic.twitter.com/abc</a></p>&mdash; M (@usrmeys)</blockquote>',
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+
+  const post = await extractXPost(
+    "2137185438213493084",
+    "https://x.com/usrmeys/status/2137185438213493084",
+    mockFetch,
+  );
+
+  assertEquals(post?.platform, "x");
+  assertEquals(post?.authorName, "M");
+  assertEquals(post?.authorHandle, "usrmeys");
+  assertEquals(post?.canonicalUrl, "https://x.com/usrmeys/status/2137185438213493084");
+  assertEquals(post?.text, "Contenu du tweet & test\nligne 2 pic.twitter.com/abc");
+});
+
+Deno.test("social_embed - X Tier 1 API v2 parses tweet, media and impression_count when xBearerToken is configured", async () => {
+  const bus = new InMemoryCoordBus();
+  let capturedAuth: string | null = null;
+  const mockFetch: typeof fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://api.x.com/2/tweets/")) {
+      const headers = new Headers(init?.headers);
+      capturedAuth = headers.get("Authorization");
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              id: "2137185438213493084",
+              text: "API v2 tweet https://t.co/123",
+              author_id: "u1",
+              created_at: "2026-12-27T20:00:00.000Z",
+              attachments: { media_keys: ["m1"] },
+              public_metrics: {
+                reply_count: 1,
+                retweet_count: 5,
+                like_count: 26,
+                impression_count: 1300,
+              },
+            },
+            includes: {
+              users: [
+                {
+                  id: "u1",
+                  name: "M",
+                  username: "usrmeys",
+                  profile_image_url: "https://pbs.twimg.com/avatar.jpg",
+                },
+              ],
+              media: [
+                {
+                  media_key: "m1",
+                  type: "photo",
+                  url: "https://pbs.twimg.com/photo.jpg",
+                  width: 800,
+                  height: 600,
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    xBearerToken: "test-bearer-token",
+    fetchFn: mockFetch,
+  });
+
+  const resolved = await service.resolveFromContent(
+    "https://x.com/usrmeys/status/2137185438213493084?s=20",
+  );
+
+  assertEquals(capturedAuth, "Bearer test-bearer-token");
+  assertEquals(resolved?.post.text, "API v2 tweet");
+  assertEquals(resolved?.post.stats?.views, 1300);
+  assertEquals(resolved?.post.stats?.reposts, 5);
+  assertEquals(resolved?.uploadedFiles.length, 1);
+  assert(resolved?.embed.description.includes("👁️ 1.3K"));
+});
+
+Deno.test("social_embed - X Tier 2 Guest GraphQL parses tweet, quoted post, views and inherits quoted video media", async () => {
+  let guestTokenHeader: string | null = null;
+  const mockFetch: typeof fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/1.1/guest/activate.json")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ guest_token: "guest-tok-999" }), { status: 200 }),
+      );
+    }
+    if (url.includes("/graphql/") && url.includes("TweetResultByRestId")) {
+      const headers = new Headers(init?.headers);
+      guestTokenHeader = headers.get("x-guest-token");
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              tweetResult: {
+                result: {
+                  __typename: "Tweet",
+                  rest_id: "2137185438213493084",
+                  core: {
+                    user_results: {
+                      result: {
+                        legacy: {
+                          name: "M🖤🔻",
+                          screen_name: "usrmeys",
+                          profile_image_url_https: "https://pbs.twimg.com/avatar.jpg",
+                        },
+                      },
+                    },
+                  },
+                  legacy: {
+                    full_text: "mais wsh ???????? c’est une dinguerie ce qui ce passe",
+                    created_at: "Sun Dec 27 13:54:50 +0000 2026",
+                    reply_count: 1,
+                    retweet_count: 6,
+                    favorite_count: 28,
+                  },
+                  views: { count: "1297" },
+                  quoted_status_result: {
+                    result: {
+                      __typename: "Tweet",
+                      rest_id: "2136873884968264054",
+                      core: {
+                        user_results: {
+                          result: {
+                            legacy: {
+                              name: "Mx_nc3",
+                              screen_name: "cK111ceo",
+                            },
+                          },
+                        },
+                      },
+                      legacy: {
+                        full_text: "Citation texte https://t.co/6NzaDsfOQL",
+                        extended_entities: {
+                          media: [
+                            {
+                              type: "video",
+                              media_url_https: "https://pbs.twimg.com/thumb.jpg",
+                              original_info: { width: 720, height: 1280 },
+                              video_info: {
+                                variants: [
+                                  {
+                                    content_type: "video/mp4",
+                                    url: "https://video.twimg.com/quoted_low.mp4",
+                                    bitrate: 632000,
+                                  },
+                                  {
+                                    content_type: "video/mp4",
+                                    url: "https://video.twimg.com/quoted_high.mp4",
+                                    bitrate: 2176000,
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+
+  const post = await extractXPost(
+    "2137185438213493084",
+    "https://x.com/usrmeys/status/2137185438213493084",
+    mockFetch,
+  );
+
+  assertEquals(guestTokenHeader, "guest-tok-999");
+  assertEquals(post?.authorName, "M🖤🔻");
+  assertEquals(post?.authorHandle, "usrmeys");
+  assertEquals(post?.stats?.views, 1297);
+  assertEquals(post?.quotedPost?.authorHandle, "cK111ceo");
+  assertEquals(post?.quotedPost?.text, "Citation texte");
+  assertEquals(post?.media.length, 1);
+  assertEquals(post?.media[0].kind, "video");
+  assertEquals(post?.media[0].url, "https://video.twimg.com/quoted_high.mp4");
 });
