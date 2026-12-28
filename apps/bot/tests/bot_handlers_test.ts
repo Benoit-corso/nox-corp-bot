@@ -771,3 +771,129 @@ Deno.test("bot/clear - enforces staff permissions, defers ephemerally, and purge
     includePinned: true,
   });
 });
+
+Deno.test("bot/automation - chains L1 -> L2 Trigger->Action&Value rules and renders template variables", async () => {
+  const { store, discord, engine } = await setupEngine();
+
+  await store.upsertGuildConfig("guild_1", {
+    antiSpamEnabled: true,
+    automationRules: [
+      {
+        id: "spam_l1",
+        name: "Rafale L1",
+        enabled: true,
+        trigger: { type: "spam_messages", threshold: 2, windowSeconds: 10 },
+        action: {
+          type: "delete_warn",
+          value: 0,
+          messageTemplate: "Stop {{user}} dans {{channel}} ({{rule}})",
+        },
+      },
+      {
+        id: "spam_l2",
+        name: "Escalade L2",
+        enabled: true,
+        trigger: {
+          type: "spam_repeat_strikes",
+          threshold: 2,
+          windowSeconds: 600,
+          parentRuleId: "spam_l1",
+        },
+        action: {
+          type: "timeout",
+          value: 120,
+          messageTemplate: "Mute {{user}} ({{duration}}) après {{count}} alertes",
+        },
+      },
+    ],
+  });
+
+  // Trigger L1 twice (threshold 2 -> triggers on 3rd message, then 4th message)
+  for (let i = 1; i <= 4; i++) {
+    await engine.handleMessageCreate({
+      guildId: "guild_1",
+      channelId: "chan_chat",
+      isThread: false,
+      messageId: `msg_sp_${i}`,
+      authorId: "spammer_1",
+      authorDisplayName: "Spammer",
+      isBot: false,
+      isWebhook: false,
+      content: `spam ${i}`,
+      hasAttachments: false,
+    });
+  }
+
+  assertEquals(discord.timedOutMembers.length, 1);
+  assertEquals(discord.timedOutMembers[0].durationMs, 120_000);
+  const sentContents = discord.sentMessages.map((m) => m.content ?? "");
+  assert(sentContents.some((c) => c.includes("Stop <@spammer_1> dans <#chan_chat> (Rafale L1)")));
+  assert(sentContents.some((c) => c.includes("Mute <@spammer_1> (2m) après 2 alertes")));
+});
+
+Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and updates on vote", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:polls", "error");
+
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    logger,
+    botOwnerDiscordId: "dev_owner_1",
+  });
+
+  await store.upsertGuildConfig("guild_a", {
+    distributedPollsEnabled: true,
+    distributedPollsChannelId: "chan_polls_a",
+  });
+  await store.upsertGuildConfig("guild_b", {
+    distributedPollsEnabled: true,
+    distributedPollsChannelId: "chan_polls_b",
+  });
+
+  await engine.handleSlashCommand({
+    interactionId: "poll_1",
+    interactionToken: "tok_poll_1",
+    guildId: "guild_a",
+    channelId: "chan_polls_a",
+    userId: "dev_owner_1",
+    username: "NoxDev",
+    isAdminOrStaff: true,
+    commandName: "poll",
+    subcommand: "create",
+    options: {
+      title: "Vote global ?",
+      options: "Pour | Contre",
+      is_public: true,
+    },
+  });
+
+  const pollMsgs = discord.sentMessages.filter((m) =>
+    m.channelId === "chan_polls_a" || m.channelId === "chan_polls_b"
+  );
+  assertEquals(pollMsgs.length, 2);
+
+  const polls = await store.listPolls();
+  assertEquals(polls.length, 1);
+  assertEquals(polls[0].status, "active");
+  assertEquals(polls[0].guildCount, 2);
+
+  // Vote from guild_b -> updates both guild_a and guild_b messages
+  await engine.handleButtonInteraction({
+    interactionId: "vote_1",
+    interactionToken: "tok_vote_1",
+    guildId: "guild_b",
+    channelId: "chan_polls_b",
+    userId: "voter_99",
+    username: "Voter",
+    isStaff: false,
+    customId: `poll:vote:${polls[0].id}:0`,
+  });
+
+  assertEquals(discord.editedMessages.length, 2);
+  assert(discord.editedMessages[0].embeds?.[0].description.includes("100%"));
+});

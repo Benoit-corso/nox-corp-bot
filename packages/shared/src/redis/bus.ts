@@ -25,6 +25,12 @@ export interface RepostAuthorRecord {
   channelId: string;
 }
 
+export interface XApiTokenState {
+  accessToken: string;
+  refreshToken: string;
+  expiresAtMs: number;
+}
+
 export interface DashboardGuildSummary {
   id: string;
   name: string;
@@ -72,6 +78,18 @@ export type SentinelEvent =
     scopeKey: string;
     fenceUntilMs: number;
     originInstanceId: string;
+  }
+  | {
+    type: "poll.deploy";
+    pollId: string;
+  }
+  | {
+    type: "poll.updated";
+    pollId: string;
+  }
+  | {
+    type: "poll.closed";
+    pollId: string;
   };
 
 /**
@@ -125,6 +143,14 @@ export interface RuntimeCoordBus {
     nowMs?: number,
   ): Promise<number>;
 
+  recordRuleTriggerAndCount(
+    guildId: string,
+    userId: string,
+    ruleKey: string,
+    windowSeconds: number,
+    nowMs?: number,
+  ): Promise<number>;
+
   registerDynamicVoiceChannel(channelId: string, guildId: string, ownerId: string): Promise<void>;
   isDynamicVoiceChannel(channelId: string): Promise<boolean>;
   trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number>;
@@ -138,6 +164,9 @@ export interface RuntimeCoordBus {
     ttlSeconds?: number,
   ): Promise<void>;
   getSocialMediaCard(id: string): Promise<SocialCardPayload | undefined>;
+
+  getXApiTokenState(): Promise<XApiTokenState | undefined>;
+  saveXApiTokenState(state: XApiTokenState): Promise<void>;
 
   publishEvent(event: SentinelEvent): Promise<void>;
   subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void>;
@@ -158,6 +187,7 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   readonly #spamBuckets = new Map<string, number[]>();
   readonly #dynamicVoiceChannels = new Map<string, { guildId: string; members: Set<string> }>();
   readonly #mediaCards = new Map<string, { data: SocialCardPayload; exp: number }>();
+  #xApiTokenState?: XApiTokenState;
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
 
   ping(): Promise<boolean> {
@@ -303,6 +333,21 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
     return Promise.resolve(list.length);
   }
 
+  recordRuleTriggerAndCount(
+    guildId: string,
+    userId: string,
+    ruleKey: string,
+    windowSeconds: number,
+    nowMs = Date.now(),
+  ): Promise<number> {
+    const key = `${guildId}:${userId}:rule:${ruleKey}`;
+    const cutoff = nowMs - windowSeconds * 1000;
+    const list = (this.#spamBuckets.get(key) ?? []).filter((ts) => ts >= cutoff);
+    list.push(nowMs);
+    this.#spamBuckets.set(key, list);
+    return Promise.resolve(list.length);
+  }
+
   registerDynamicVoiceChannel(
     channelId: string,
     guildId: string,
@@ -380,6 +425,15 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
       return Promise.resolve(undefined);
     }
     return Promise.resolve(entry.data);
+  }
+
+  getXApiTokenState(): Promise<XApiTokenState | undefined> {
+    return Promise.resolve(this.#xApiTokenState ? { ...this.#xApiTokenState } : undefined);
+  }
+
+  saveXApiTokenState(state: XApiTokenState): Promise<void> {
+    this.#xApiTokenState = { ...state };
+    return Promise.resolve();
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {
@@ -554,6 +608,25 @@ export class RedisCoordBus implements RuntimeCoordBus {
     return Number(res?.[2]?.[1] ?? 1);
   }
 
+  async recordRuleTriggerAndCount(
+    guildId: string,
+    userId: string,
+    ruleKey: string,
+    windowSeconds: number,
+    nowMs = Date.now(),
+  ): Promise<number> {
+    const key = `sentinel:rule:${guildId}:${userId}:${ruleKey}`;
+    const cutoff = nowMs - windowSeconds * 1000;
+    const member = `${nowMs}:${Math.random().toString(36).slice(2, 8)}`;
+    const tx = this.#cmd.multi();
+    tx.zremrangebyscore(key, "-inf", cutoff);
+    tx.zadd(key, String(nowMs), member);
+    tx.zcard(key);
+    tx.expire(key, windowSeconds + 30);
+    const res = await tx.exec();
+    return Number(res?.[2]?.[1] ?? 1);
+  }
+
   async registerDynamicVoiceChannel(
     channelId: string,
     guildId: string,
@@ -655,6 +728,15 @@ export class RedisCoordBus implements RuntimeCoordBus {
   async getSocialMediaCard(id: string): Promise<SocialCardPayload | undefined> {
     const raw = await this.#cmd.get(`sentinel:media_card:${id}`);
     return raw ? (JSON.parse(raw) as SocialCardPayload) : undefined;
+  }
+
+  async getXApiTokenState(): Promise<XApiTokenState | undefined> {
+    const raw = await this.#cmd.get("sentinel:x_api_token");
+    return raw ? (JSON.parse(raw) as XApiTokenState) : undefined;
+  }
+
+  async saveXApiTokenState(state: XApiTokenState): Promise<void> {
+    await this.#cmd.set("sentinel:x_api_token", JSON.stringify(state));
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {

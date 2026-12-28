@@ -212,7 +212,7 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
       {
         type: ApplicationCommandOptionTypes.String,
         name: "link",
-        description: "Lien X/Twitter, Instagram, Threads, TikTok, Reddit ou Bluesky",
+        description: "Lien X/Twitter, Instagram, Threads, Facebook, TikTok, Reddit ou Bluesky",
         required: true,
       },
       {
@@ -246,7 +246,7 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
         description: "Nombre de messages à supprimer (laisser vide pour vider le salon, max 1000)",
         required: false,
         minValue: 1,
-        maxValue: 100,
+        maxValue: 1000,
       },
       {
         type: ApplicationCommandOptionTypes.Channel,
@@ -259,6 +259,61 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
         name: "include_pinned",
         description: "Supprimer aussi les messages épinglés (défaut : non)",
         required: false,
+      },
+    ],
+  },
+  {
+    name: "poll",
+    description: "Créer, lister ou clôturer des sondages distribués multi-serveurs",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.SubCommand,
+        name: "create",
+        description: "Créer ou proposer un sondage distribué (diffusé après validation Dev)",
+        options: [
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "title",
+            description: "Question du sondage",
+            required: true,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "options",
+            description: "Choix séparés par | (ex: Oui | Non | Neutre)",
+            required: true,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "description",
+            description: "Contexte ou explication optionnelle",
+            required: false,
+          },
+          {
+            type: ApplicationCommandOptionTypes.Boolean,
+            name: "is_public",
+            description: "Afficher sur la page publique du bot (défaut : oui)",
+            required: false,
+          },
+        ],
+      },
+      {
+        type: ApplicationCommandOptionTypes.SubCommand,
+        name: "list",
+        description: "Lister les sondages distribués actifs",
+      },
+      {
+        type: ApplicationCommandOptionTypes.SubCommand,
+        name: "close",
+        description: "Clôturer un sondage distribué (réservé au développeur du bot)",
+        options: [
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "poll_id",
+            description: "Identifiant ou slug du sondage",
+            required: true,
+          },
+        ],
       },
     ],
   },

@@ -14,6 +14,16 @@
       transcripts Markdown & HTML.
 - [x] **News Hybrides** : publication/planification staff, crosspost annonces, agrégateur RSS 2.0 /
       Atom et webhook entrant signé HMAC.
+- [x] **Embeds Sociaux Autonomes** : extraction directe X (4 niveaux), Instagram, Threads, Facebook,
+      TikTok, Reddit et Bluesky, fallback multi-bitrate et carte `/m/:cardId`.
+- [x] **Console Web SPA Nox Corp 2027 & Sondages Distribués** : dashboard modulaire sans
+      rechargement, règles chaînables `Trigger → Action & Value`, variables de templates et sondages
+      multi-communautés validés par le développeur (`/polls`).
+- [x] **Embeds Sociaux Autonomes** : extraction directe X (4 niveaux), Instagram, Threads, Facebook,
+      TikTok, Reddit et Bluesky, fallback multi-bitrate et carte `/m/:cardId`.
+- [x] **Console Web SPA Nox Corp 2027 & Sondages Distribués** : dashboard modulaire sans
+      rechargement, règles chaînables `Trigger → Action & Value`, variables de templates et sondages
+      multi-communautés validés par le développeur (`/polls`).
 - [x] Conteneurisation `Dockerfile` + `docker-compose.yml` & pipeline CI GitHub Actions.
 
 ## Jalon 2 — Extension des Fournisseurs OAuth (Voir `OAuth/PROVIDERS.md`)

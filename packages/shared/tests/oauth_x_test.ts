@@ -1,7 +1,10 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { createDefaultOAuthRegistry } from "../src/oauth/registry.ts";
 import { XOAuthProvider } from "../src/oauth/providers/x.ts";
+import { XTokenManager } from "../src/oauth/providers/x_token_manager.ts";
 import { InMemoryStore } from "../src/db/memory_store.ts";
+import { InMemoryCoordBus } from "../src/redis/bus.ts";
+import { StandaloneSocialEmbedService } from "../src/social_embed/service.ts";
 
 Deno.test("oauth/x - builds valid OAuth 2.0 PKCE S256 authorization URL", async () => {
   const provider = new XOAuthProvider({
@@ -137,4 +140,76 @@ Deno.test("oauth/sybil - enforces 1 X account = 1 Discord account per guild", as
   if (!sybilAttempt.ok) {
     assertEquals(sybilAttempt.existingDiscordUserId, "discord_alice");
   }
+});
+
+Deno.test("oauth/x - XTokenManager rotates refresh_token and retries on 401 in StandaloneSocialEmbedService", async () => {
+  const bus = new InMemoryCoordBus();
+  let refreshCalls = 0;
+  let tweetCalls = 0;
+
+  const mockFetch: typeof fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://api.x.com/2/oauth2/token") {
+      refreshCalls++;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            access_token: `access_tok_${refreshCalls}`,
+            refresh_token: `refresh_tok_${refreshCalls}`,
+            expires_in: 7200,
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.startsWith("https://api.x.com/2/tweets/")) {
+      tweetCalls++;
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (tweetCalls === 1 && auth === "Bearer access_tok_1") {
+        return Promise.resolve(new Response("Unauthorized", { status: 401 }));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              id: "2137185438213493084",
+              text: "Refreshed tweet!",
+              author_id: "u1",
+            },
+            includes: {
+              users: [{ id: "u1", name: "M", username: "usrmeys" }],
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+
+  const manager = new XTokenManager({
+    clientId: "x_cid",
+    clientSecret: "x_csec",
+    initialRefreshToken: "refresh_tok_0",
+    bus,
+    fetchFn: mockFetch,
+  });
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    xTokenManager: manager,
+    fetchFn: mockFetch,
+  });
+
+  const resolved = await service.resolveFromContent(
+    "https://x.com/usrmeys/status/2137185438213493084",
+  );
+  assertEquals(resolved?.post.text, "Refreshed tweet!");
+  assertEquals(refreshCalls, 2); // initial refresh + 401 forced refresh
+  assertEquals(tweetCalls, 2);
+
+  const persisted = await bus.getXApiTokenState();
+  assertEquals(persisted?.accessToken, "access_tok_2");
+  assertEquals(persisted?.refreshToken, "refresh_tok_2");
 });

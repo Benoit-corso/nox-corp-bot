@@ -36,6 +36,15 @@ export class MockDiscordAdapter implements DiscordAdapter {
   > = [];
   readonly archivedLockedThreads: string[] = [];
   readonly timedOutMembers: Array<{ guildId: string; userId: string; durationMs: number }> = [];
+  readonly kickedMembers: Array<{ guildId: string; userId: string; reason?: string }> = [];
+  readonly bannedMembers: Array<{ guildId: string; userId: string; reason?: string }> = [];
+  readonly editedMessages: Array<
+    & { channelId: string; messageId: string }
+    & Pick<
+      SendChannelMessageOptions,
+      "content" | "embeds" | "buttons"
+    >
+  > = [];
   readonly createdVoiceChannels: Array<{
     guildId: string;
     channelId: string;
@@ -233,6 +242,25 @@ export class MockDiscordAdapter implements DiscordAdapter {
 
   findWelcomeChannelId(_guildId: string, systemChannelId?: string): Promise<string | undefined> {
     return Promise.resolve(systemChannelId ?? "mock_general_channel");
+  }
+
+  kickMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    this.kickedMembers.push({ guildId, userId, reason });
+    return Promise.resolve();
+  }
+
+  banMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    this.bannedMembers.push({ guildId, userId, reason });
+    return Promise.resolve();
+  }
+
+  editMessage(
+    channelId: string,
+    messageId: string,
+    options: Pick<SendChannelMessageOptions, "content" | "embeds" | "buttons">,
+  ): Promise<void> {
+    this.editedMessages.push({ channelId, messageId, ...options });
+    return Promise.resolve();
   }
 
   purgeChannelMessages(params: {

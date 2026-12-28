@@ -1,175 +1,125 @@
-import type { ComponentChildren } from "preact";
-import { renderToString } from "preact-render-to-string";
-import type {
-  DashboardGuildSummary,
-  DashboardSession,
-  GuildConfig,
-  LinkFixRuleId,
+import {
+  AVAILABLE_TEMPLATE_VARIABLES,
+  type DashboardGuildSummary,
+  type DashboardSession,
+  type DistributedPollWithResults,
+  type GuildConfig,
+  type LinkFixRuleId,
 } from "@sentinel/shared";
 import type { DiscordGuildChannelSummary, DiscordGuildRoleSummary } from "../discord_api.ts";
-
-function DashboardShell(props: {
-  title: string;
-  session?: DashboardSession;
-  children: ComponentChildren;
-}) {
-  return (
-    <html lang="fr" class="dark">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{props.title} — Sentinel | Nox Corp</title>
-        <script src="https://cdn.tailwindcss.com"></script>
-      </head>
-      <body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
-        <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
-          <div class="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
-            <a href="/" class="flex items-center gap-3 font-bold text-lg text-white">
-              <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-600/30">
-                🛡️
-              </span>
-              <span>Sentinel · Nox Corp</span>
-            </a>
-            <nav class="flex items-center gap-3 text-sm">
-              {props.session
-                ? (
-                  <>
-                    <a
-                      href="/dashboard"
-                      class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition"
-                    >
-                      Mes serveurs
-                    </a>
-                    <span class="text-slate-400 hidden sm:inline">
-                      Connecté : <strong class="text-white">{props.session.username}</strong>
-                    </span>
-                    <form method="POST" action="/auth/logout">
-                      <button
-                        type="submit"
-                        class="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 transition"
-                      >
-                        Déconnexion
-                      </button>
-                    </form>
-                  </>
-                )
-                : (
-                  <a
-                    href="/auth/discord/login"
-                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition"
-                  >
-                    Connexion Discord
-                  </a>
-                )}
-            </nav>
-          </div>
-        </header>
-        <main class="max-w-5xl mx-auto px-6 py-10">{props.children}</main>
-      </body>
-    </html>
-  );
-}
-
-function htmlResponse(node: preact.VNode, status = 200): Response {
-  return new Response("<!DOCTYPE html>" + renderToString(node), {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Frame-Options": "DENY",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
+import { NoxShell, renderNoxPage } from "./shell.tsx";
 
 export function renderLandingPage(params: {
   inviteUrl: string;
   session?: DashboardSession;
+  activePolls?: DistributedPollWithResults[];
 }): Response {
-  return htmlResponse(
-    <DashboardShell title="Accueil" session={params.session}>
-      <section class="text-center max-w-3xl mx-auto py-8 space-y-6">
-        <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-          Bot Discord Self-Hosted · Nox Corporation
-        </span>
-        <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight text-white">
-          Sécurisez et automatisez votre serveur Discord en 1 clic
-        </h1>
-        <p class="text-base sm:text-lg text-slate-300 leading-relaxed">
-          Filtrage anti-raid &amp; vérification OAuth anti-multicompte, anti-spam temps réel, salons
-          vocaux dynamiques, tickets en fils privés, embeds sociaux avec traduction et diffusion de
-          news.
-        </p>
-        <div class="flex flex-wrap items-center justify-center gap-4 pt-2">
-          {params.inviteUrl && (
-            <a
-              href={params.inviteUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-lg shadow-emerald-600/25 transition"
-            >
-              ➕ Inviter le bot sur mon serveur
-            </a>
-          )}
-          <a
-            href={params.session ? "/dashboard" : "/auth/discord/login"}
-            class="px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/25 transition"
-          >
-            ⚙️ {params.session ? "Accéder à ma Dashboard" : "Configurer via Discord"}
-          </a>
-        </div>
-      </section>
+  const polls = params.activePolls ?? [];
 
-      <section class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 pt-8">
-        {[
-          {
-            icon: "🛡️",
-            title: "Gatekeeper & Anti-Raid",
-            desc:
-              "Quarantaine automatique selon l'âge du compte, avatar et détection de raid, déblocage OAuth X anti-multicompte.",
-          },
-          {
-            icon: "⚡",
-            title: "Anti-Spam Temps Réel",
-            desc:
-              "Limitation par fenêtre glissante avec suppression automatique, timeout 5 min ou mise en quarantaine.",
-          },
-          {
-            icon: "🔊",
-            title: "Salons Vocaux Dynamiques",
-            desc:
-              "Salon Join-to-Create : crée un vocal privé au passage d'un membre et le supprime dès qu'il est vide.",
-          },
-          {
-            icon: "🔗",
-            title: "Embeds Sociaux Standalone",
-            desc:
-              "Extrait et uploade directement les médias (X, Instagram, Threads, TikTok, Reddit, Bluesky) avec traduction /social sans proxy tiers.",
-          },
-          {
-            icon: "🎫",
-            title: "Tickets en Fils Privés",
-            desc:
-              "Ouverture par modale, prise en charge staff (Claim) et archivage automatique par embed.",
-          },
-          {
-            icon: "📰",
-            title: "News & RSS Hybrides",
-            desc:
-              "Publication planifiée, crosspost automatique, flux RSS/Atom et webhooks entrants signés HMAC.",
-          },
-        ].map((card) => (
-          <div
-            key={card.title}
-            class="rounded-2xl bg-slate-900/90 border border-slate-800 p-6 space-y-2"
+  return renderNoxPage(
+    <NoxShell title="Accueil" activeNav="home" session={params.session}>
+      <div style="display:flex;flex-direction:column;gap:2.5rem;">
+        <section class="nox-card" style="padding:2.5rem 2rem;text-align:center;">
+          <span class="nox-badge nox-badge-sage" style="margin-bottom:1rem;">
+            SENTINEL · COLLECTIF NOX CORP
+          </span>
+          <h1 style="margin:0 auto;max-width:740px;font-size:clamp(1.9rem, 3vw, 2.75rem);font-weight:700;line-height:1.18;">
+            Sécurisez, modérez et animez vos communautés Discord en un clic
+          </h1>
+          <p
+            class="nox-serif"
+            style="margin:1rem auto 0;max-width:640px;font-size:1.05rem;color:var(--nox-text-secondary);line-height:1.65;"
           >
-            <div class="text-2xl">{card.icon}</div>
-            <h2 class="font-bold text-white text-base">{card.title}</h2>
-            <p class="text-sm text-slate-400 leading-relaxed">{card.desc}</p>
+            Filtrage anti-raid &amp; vérification OAuth anti-multicompte, moteur d'automatisation
+            chaînable, embeds sociaux autonomes (X, Instagram, Threads, Facebook, TikTok, Reddit,
+            Bluesky) et sondages distribués multi-serveurs.
+          </p>
+          <div style="display:flex;align-items:center;justify-content:center;gap:0.85rem;flex-wrap:wrap;margin-top:1.75rem;">
+            {params.inviteUrl && (
+              <a
+                href={params.inviteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="nox-btn nox-btn-primary"
+              >
+                ➕ Inviter le bot sur mon serveur
+              </a>
+            )}
+            <a
+              href={params.session ? "/dashboard" : "/auth/discord/login"}
+              class="nox-btn"
+            >
+              {params.session ? "Gérer mes serveurs →" : "Ouvrir la Console Discord"}
+            </a>
+            <a href="/polls" class="nox-btn nox-btn-sage">
+              📊 Sondages publics
+            </a>
           </div>
-        ))}
-      </section>
-    </DashboardShell>,
+        </section>
+
+        <section class="nox-grid-3">
+          <div class="nox-card">
+            <span class="nox-badge nox-badge-amber" style="margin-bottom:0.75rem;">
+              0x01 // GARDE
+            </span>
+            <h2 style="margin:0 0 0.4rem;font-size:1.05rem;">Anti-Raid &amp; Règles Chaînables</h2>
+            <p style="margin:0;font-size:0.875rem;color:var(--nox-text-secondary);line-height:1.55;">
+              Quarantaine OAuth anti-multicompte et moteur Trigger → Action &amp; Value avec
+              escalade multi-niveaux et variables dynamiques.
+            </p>
+          </div>
+          <div class="nox-card">
+            <span class="nox-badge nox-badge-sage" style="margin-bottom:0.75rem;">
+              0x02 // MÉDIAS
+            </span>
+            <h2 style="margin:0 0 0.4rem;font-size:1.05rem;">Embeds Sociaux Autonomes</h2>
+            <p style="margin:0;font-size:0.875rem;color:var(--nox-text-secondary);line-height:1.55;">
+              Extraction directe sans domaine tiers, upload vidéo adaptatif, traduction intégrée et
+              mise en page uniforme sur 7 plateformes.
+            </p>
+          </div>
+          <div class="nox-card">
+            <span class="nox-badge nox-badge-red" style="margin-bottom:0.75rem;">
+              0x03 // COLLECTIF
+            </span>
+            <h2 style="margin:0 0 0.4rem;font-size:1.05rem;">Sondages Distribués</h2>
+            <p style="margin:0;font-size:0.875rem;color:var(--nox-text-secondary);line-height:1.55;">
+              Consultations multi-serveurs synchronisées en temps réel avec vote unique par compte
+              et résultats publics.
+            </p>
+          </div>
+        </section>
+
+        {polls.length > 0 && (
+          <section class="nox-card" style="display:flex;flex-direction:column;gap:1rem;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+              <div style="display:flex;align-items:center;gap:0.65rem;">
+                <span class="nox-badge nox-badge-sage">● LIVE</span>
+                <h2 style="margin:0;font-size:1.15rem;">Sondages en cours</h2>
+              </div>
+              <a href="/polls" class="nox-btn" style="padding:0.35rem 0.8rem;font-size:0.8rem;">
+                Voir l'onglet Sondages →
+              </a>
+            </div>
+            <div class="nox-grid-2">
+              {polls.slice(0, 2).map((p) => (
+                <a
+                  key={p.id}
+                  href={`/polls/${p.slug}`}
+                  class="nox-card-elevated"
+                  style="display:flex;flex-direction:column;gap:0.45rem;"
+                >
+                  <strong style="font-size:0.98rem;">{p.title}</strong>
+                  <span class="nox-mono" style="font-size:0.75rem;color:var(--nox-text-secondary);">
+                    {p.totalVotes} vote(s) · {p.guildCount} communauté(s)
+                  </span>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </NoxShell>,
   );
 }
 
@@ -178,59 +128,73 @@ export function renderDashboardGuildListPage(params: {
   guilds: Array<DashboardGuildSummary & { botPresent: boolean }>;
   inviteBaseUrl: string;
 }): Response {
-  return htmlResponse(
-    <DashboardShell title="Mes Serveurs" session={params.session}>
-      <div class="space-y-6">
+  return renderNoxPage(
+    <NoxShell title="Mes serveurs" activeNav="dashboard" session={params.session}>
+      <div style="display:flex;flex-direction:column;gap:1.5rem;">
         <div>
-          <h1 class="text-2xl font-bold text-white">Sélectionnez un serveur Discord</h1>
-          <p class="text-sm text-slate-400 mt-1">
-            Seuls les serveurs où vous disposez des droits Administrateur ou Gérer le serveur sont
-            affichés.
+          <h1 style="margin:0;font-size:1.75rem;font-weight:700;">Serveurs administrables</h1>
+          <p style="margin:0.35rem 0 0;color:var(--nox-text-secondary);font-size:0.9rem;">
+            Sélectionnez un serveur pour ouvrir sa console de gestion modulaire.
           </p>
         </div>
 
         {params.guilds.length === 0
           ? (
-            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-8 text-center text-slate-400">
-              Aucun serveur administrable trouvé sur votre compte Discord.
+            <div
+              class="nox-card"
+              style="text-align:center;padding:3rem;color:var(--nox-text-secondary);"
+            >
+              Aucun serveur trouvé où vous disposez de la permission{" "}
+              <strong>Gérer le serveur</strong> ou <strong>Administrateur</strong>.
             </div>
           )
           : (
-            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div class="nox-grid-3">
               {params.guilds.map((g) => {
-                const inviteForGuild = params.inviteBaseUrl
-                  ? `${params.inviteBaseUrl}&guild_id=${
-                    encodeURIComponent(g.id)
-                  }&disable_guild_select=true`
-                  : "#";
+                const iconUrl = g.icon
+                  ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=128`
+                  : undefined;
+                const inviteForGuild = `${params.inviteBaseUrl}&guild_id=${
+                  encodeURIComponent(g.id)
+                }`;
                 return (
                   <div
                     key={g.id}
-                    class="rounded-2xl bg-slate-900 border border-slate-800 p-5 flex flex-col justify-between gap-4"
+                    class="nox-card"
+                    style="display:flex;flex-direction:column;justify-content:space-between;gap:1.25rem;"
                   >
-                    <div class="flex items-center justify-between gap-3">
-                      <div>
-                        <h2 class="font-bold text-white truncate max-w-[190px]">{g.name}</h2>
-                        <p class="text-xs text-slate-500 font-mono">{g.id}</p>
+                    <div style="display:flex;align-items:center;gap:0.85rem;">
+                      {iconUrl
+                        ? (
+                          <img
+                            src={iconUrl}
+                            alt={g.name}
+                            width="44"
+                            height="44"
+                            style="border-radius:8px;border:1px solid var(--nox-border-strong);"
+                          />
+                        )
+                        : (
+                          <div style="width:44px;height:44px;border-radius:8px;background:var(--nox-bg-elevated);border:1px solid var(--nox-border-strong);display:flex;align-items:center;justify-content:center;font-weight:700;">
+                            {g.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                      <div style="min-width:0;">
+                        <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                          {g.name}
+                        </div>
+                        <div style="margin-top:0.25rem;">
+                          {g.botPresent
+                            ? <span class="nox-badge nox-badge-sage">● actif</span>
+                            : <span class="nox-badge">Non invité</span>}
+                        </div>
                       </div>
-                      <span
-                        class={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                          g.botPresent
-                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                            : "bg-slate-800 text-slate-400 border border-slate-700"
-                        }`}
-                      >
-                        {g.botPresent ? "Actif" : "Non installé"}
-                      </span>
                     </div>
 
                     {g.botPresent
                       ? (
-                        <a
-                          href={`/dashboard/${g.id}`}
-                          class="w-full text-center py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition"
-                        >
-                          ⚙️ Configurer
+                        <a href={`/dashboard/${g.id}`} class="nox-btn nox-btn-primary">
+                          Ouvrir la console →
                         </a>
                       )
                       : (
@@ -238,7 +202,7 @@ export function renderDashboardGuildListPage(params: {
                           href={inviteForGuild}
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="w-full text-center py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition"
+                          class="nox-btn nox-btn-sage"
                         >
                           ➕ Inviter en 1 clic
                         </a>
@@ -249,7 +213,7 @@ export function renderDashboardGuildListPage(params: {
             </div>
           )}
       </div>
-    </DashboardShell>,
+    </NoxShell>,
   );
 }
 
@@ -261,23 +225,21 @@ function ChannelSelect(props: {
   allowedTypes: number[];
 }) {
   const filtered = props.channels.filter((c) => props.allowedTypes.includes(c.type));
+  const missingSaved = Boolean(props.value && !filtered.some((c) => c.id === props.value));
   return (
-    <label class="block space-y-1.5">
-      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-        {props.label}
-      </span>
-      <select
-        name={props.name}
-        class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-      >
-        <option value="">— Aucun —</option>
+    <label style="display:block;">
+      <span class="nox-label">{props.label}</span>
+      <select name={props.name} class="nox-select">
+        <option value="">— Aucun salon sélectionné —</option>
         {filtered.map((ch) => (
           <option key={ch.id} value={ch.id} selected={props.value === ch.id}>
             {ch.type === 4 ? `📁 ${ch.name}` : ch.type === 2 ? `🔊 ${ch.name}` : `#${ch.name}`}
           </option>
         ))}
-        {props.value && !filtered.some((c) => c.id === props.value) && (
-          <option value={props.value} selected>ID actuel : {props.value}</option>
+        {missingSaved && (
+          <option value={props.value} selected>
+            Salon introuvable (veuillez en choisir un)
+          </option>
         )}
       </select>
     </label>
@@ -290,37 +252,50 @@ function RoleSelect(props: {
   value?: string;
   roles: DiscordGuildRoleSummary[];
 }) {
+  const missingSaved = Boolean(props.value && !props.roles.some((r) => r.id === props.value));
   return (
-    <label class="block space-y-1.5">
-      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-        {props.label}
-      </span>
-      <select
-        name={props.name}
-        class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-      >
-        <option value="">— Aucun —</option>
+    <label style="display:block;">
+      <span class="nox-label">{props.label}</span>
+      <select name={props.name} class="nox-select">
+        <option value="">— Aucun rôle sélectionné —</option>
         {props.roles.map((r) => (
           <option key={r.id} value={r.id} selected={props.value === r.id}>
             @{r.name}
           </option>
         ))}
-        {props.value && !props.roles.some((r) => r.id === props.value) && (
-          <option value={props.value} selected>ID actuel : {props.value}</option>
+        {missingSaved && (
+          <option value={props.value} selected>
+            Rôle introuvable (veuillez en choisir un)
+          </option>
         )}
       </select>
     </label>
   );
 }
 
-const LINK_PLATFORMS: Array<{ id: LinkFixRuleId; label: string }> = [
-  { id: "x", label: "X / Twitter" },
-  { id: "instagram", label: "Instagram" },
-  { id: "threads", label: "Threads" },
-  { id: "tiktok", label: "TikTok" },
-  { id: "reddit", label: "Reddit" },
-  { id: "bluesky", label: "Bluesky" },
-];
+function VariableChips(props: { targetSelector: string; tokens?: string[] }) {
+  const list = props.tokens
+    ? AVAILABLE_TEMPLATE_VARIABLES.filter((v) => props.tokens!.includes(v.token))
+    : AVAILABLE_TEMPLATE_VARIABLES;
+
+  return (
+    <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-top:0.45rem;">
+      <span style="font-size:0.72rem;color:var(--nox-text-muted);">Variables :</span>
+      {list.map((v) => (
+        <button
+          key={v.token}
+          type="button"
+          class="nox-chip nox-var-chip"
+          title={v.description}
+          data-target={props.targetSelector}
+          data-token={v.token}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function renderGuildSettingsPage(params: {
   session: DashboardSession;
@@ -330,276 +305,610 @@ export function renderGuildSettingsPage(params: {
   roles: DiscordGuildRoleSummary[];
   saved?: boolean;
 }): Response {
-  const { session, guild, config, channels, roles, saved } = params;
-  return htmlResponse(
-    <DashboardShell title={`Configuration · ${guild.name}`} session={session}>
-      <div class="space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <a href="/dashboard" class="text-xs text-indigo-400 hover:underline">
-              ← Retour à mes serveurs
-            </a>
-            <h1 class="text-2xl font-bold text-white mt-1">{guild.name}</h1>
-            <p class="text-xs text-slate-500 font-mono">Guild ID : {guild.id}</p>
+  const { session, guild, config, channels, roles } = params;
+  const textChannels = [0, 5, 15];
+  const voiceChannels = [2, 13];
+  const categoryChannels = [4];
+
+  const socialPlatforms: Array<{ id: LinkFixRuleId; label: string }> = [
+    { id: "x", label: "X / Twitter" },
+    { id: "instagram", label: "Instagram" },
+    { id: "threads", label: "Threads" },
+    { id: "facebook", label: "Facebook" },
+    { id: "tiktok", label: "TikTok" },
+    { id: "reddit", label: "Reddit" },
+    { id: "bluesky", label: "Bluesky" },
+  ];
+
+  const iconUrl = guild.icon
+    ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=128`
+    : undefined;
+
+  return renderNoxPage(
+    <NoxShell title={guild.name} activeNav="dashboard" session={session}>
+      <div style="display:flex;flex-direction:column;gap:1.5rem;">
+        {/* Breadcrumb & Header inspirés de la Capture 3 */}
+        <div style="display:flex;flex-direction:column;gap:0.9rem;">
+          <div style="font-size:0.82rem;color:var(--nox-text-secondary);">
+            <a href="/dashboard" style="hover:underline;">Serveurs</a>
+            <span style="margin:0 0.45rem;color:var(--nox-text-muted);">/</span>
+            <span style="color:var(--nox-text-primary);">{guild.name}</span>
           </div>
-          {saved && (
-            <div class="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-sm font-medium">
-              ✅ Paramètres enregistrés et synchronisés en temps réel avec le bot !
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:0.9rem;">
+              {iconUrl
+                ? (
+                  <img
+                    src={iconUrl}
+                    alt={guild.name}
+                    width="44"
+                    height="44"
+                    style="border-radius:8px;border:1px solid var(--nox-border-strong);"
+                  />
+                )
+                : (
+                  <div style="width:44px;height:44px;border-radius:8px;background:var(--nox-bg-elevated);border:1px solid var(--nox-border-strong);display:flex;align-items:center;justify-content:center;font-weight:700;">
+                    {guild.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+              <div>
+                <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+                  <h1 style="margin:0;font-size:1.5rem;font-weight:700;">{guild.name}</h1>
+                  <span class="nox-badge nox-badge-sage">● active</span>
+                </div>
+                <div style="font-size:0.82rem;color:var(--nox-text-secondary);margin-top:0.2rem;">
+                  Console de gestion modulaire · Sentinel
+                </div>
+              </div>
             </div>
-          )}
+
+            <div style="display:flex;align-items:center;gap:0.65rem;">
+              <button
+                type="button"
+                id="nox-save-top-btn"
+                class="nox-btn nox-btn-primary"
+              >
+                Enregistrer les paramètres
+              </button>
+            </div>
+          </div>
         </div>
 
-        <form method="POST" action={`/dashboard/${guild.id}/settings`} class="space-y-6">
+        {/* Barre d'onglets SPA horizontaux */}
+        <div class="nox-tabs" role="tablist">
+          <button type="button" class="nox-tab is-active" data-tab="general">Général</button>
+          <button type="button" class="nox-tab" data-tab="rules">Règles &amp; Anti-Spam</button>
+          <button type="button" class="nox-tab" data-tab="raid">Anti-Raid &amp; OAuth</button>
+          <button type="button" class="nox-tab" data-tab="tickets">Tickets</button>
+          <button type="button" class="nox-tab" data-tab="social">Réseaux Sociaux</button>
+          <button type="button" class="nox-tab" data-tab="voice">Salons Vocaux</button>
+          <button type="button" class="nox-tab" data-tab="polls">Sondages</button>
+        </div>
+
+        <form id="nox-guild-form" data-guild-id={guild.id}>
           <input type="hidden" name="csrf_token" value={session.csrfToken} />
 
-          {/* Section 1 : Général & Langue */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h2 class="text-lg font-bold text-white">🌐 Général &amp; Langue</h2>
-            <div class="grid sm:grid-cols-3 gap-4">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Langue du serveur
-                </span>
-                <select
-                  name="locale"
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                >
-                  <option value="fr" selected={config.locale === "fr"}>Français (fr)</option>
-                  <option value="en" selected={config.locale === "en"}>English (en)</option>
-                  <option value="es" selected={config.locale === "es"}>Español (es)</option>
-                  <option value="de" selected={config.locale === "de"}>Deutsch (de)</option>
-                </select>
-              </label>
-              <RoleSelect
-                name="staff_role_id"
-                label="Rôle Staff / Modération"
-                value={config.staffRoleId}
-                roles={roles}
-              />
-              <ChannelSelect
-                name="mod_log_channel_id"
-                label="Salon Logs Modération"
-                value={config.modLogChannelId}
-                channels={channels}
-                allowedTypes={[0, 5]}
-              />
+          {/* ONGLET 1 : GÉNÉRAL */}
+          <section class="nox-tab-panel is-active" data-panel="general">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <h2 style="margin:0;font-size:1.1rem;">Paramètres généraux du serveur</h2>
+              <div class="nox-grid-2">
+                <label style="display:block;">
+                  <span class="nox-label">Langue du bot</span>
+                  <select name="locale" class="nox-select">
+                    <option value="fr" selected={config.locale === "fr"}>Français</option>
+                    <option value="en" selected={config.locale === "en"}>English</option>
+                    <option value="es" selected={config.locale === "es"}>Español</option>
+                    <option value="de" selected={config.locale === "de"}>Deutsch</option>
+                  </select>
+                </label>
+                <RoleSelect
+                  name="staff_role_id"
+                  label="Rôle Staff / Modération"
+                  value={config.staffRoleId}
+                  roles={roles}
+                />
+                <ChannelSelect
+                  name="mod_log_channel_id"
+                  label="Salon Logs Modération"
+                  value={config.modLogChannelId}
+                  channels={channels}
+                  allowedTypes={textChannels}
+                />
+                <ChannelSelect
+                  name="verification_channel_id"
+                  label="Salon de Vérification"
+                  value={config.verificationChannelId}
+                  channels={channels}
+                  allowedTypes={textChannels}
+                />
+              </div>
             </div>
           </section>
 
-          {/* Section 2 : Sécurité (Anti-Raid & Anti-Spam) */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
-            <h2 class="text-lg font-bold text-white">🛡️ Sécurité (Anti-Raid &amp; Anti-Spam)</h2>
-            <div class="grid sm:grid-cols-2 gap-4">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Âge min. du compte (jours)
-                </span>
-                <input
-                  type="number"
-                  name="min_account_age_days"
-                  min={0}
-                  max={365}
-                  value={config.minAccountAgeDays}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Seuil Raid (arrivées / 30s)
-                </span>
-                <input
-                  type="number"
-                  name="raid_threshold_count"
-                  min={2}
-                  max={100}
-                  value={config.raidThresholdCount}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                />
-              </label>
-            </div>
-
-            <div class="grid sm:grid-cols-2 gap-4">
-              <RoleSelect
-                name="quarantine_role_id"
-                label="Rôle Quarantaine"
-                value={config.quarantineRoleId}
-                roles={roles}
-              />
-              <RoleSelect
-                name="verified_role_id"
-                label="Rôle Vérifié"
-                value={config.verifiedRoleId}
-                roles={roles}
-              />
-            </div>
-
-            <div class="flex flex-wrap gap-6 pt-1 text-sm">
-              <label class="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="require_avatar"
-                  value="1"
-                  checked={config.requireAvatar}
-                  class="rounded border-slate-600 bg-slate-950 text-indigo-600"
-                />
-                <span>Exiger un avatar personnalisé</span>
-              </label>
-              <label class="inline-flex items-center gap-2 cursor-pointer text-amber-300">
-                <input
-                  type="checkbox"
-                  name="raid_mode_active"
-                  value="1"
-                  checked={config.raidModeActive}
-                  class="rounded border-slate-600 bg-slate-950 text-amber-500"
-                />
-                <span>🚨 Mode Raid actif (OAuth forcé)</span>
-              </label>
-            </div>
-
-            <div class="border-t border-slate-800 pt-4 space-y-3">
-              <div class="flex items-center justify-between gap-4">
-                <span class="text-sm font-semibold text-slate-200">⚡ Anti-Spam</span>
-                <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+          {/* ONGLET 2 : RÈGLES CHAÎNABLES & ANTI-SPAM */}
+          <section class="nox-tab-panel" data-panel="rules">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+                <div>
+                  <h2 style="margin:0;font-size:1.1rem;">Moteur Trigger → Action &amp; Value</h2>
+                  <p style="margin:0.25rem 0 0;font-size:0.85rem;color:var(--nox-text-secondary);">
+                    Chaînez vos règles de modération automatique (Niveau 1 → Escalade Niveau 2...).
+                  </p>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;">
                   <input
                     type="checkbox"
                     name="anti_spam_enabled"
                     value="1"
                     checked={config.antiSpamEnabled}
-                    class="rounded border-slate-600 bg-slate-950 text-indigo-600"
                   />
-                  <span>Activer l'anti-spam</span>
+                  Activer l'Anti-Spam
                 </label>
               </div>
-              <div class="grid sm:grid-cols-2 gap-4">
-                <label class="block space-y-1.5">
-                  <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Max messages / 5s
-                  </span>
+
+              <div id="nox-rules-list" style="display:flex;flex-direction:column;gap:1rem;"></div>
+
+              <div>
+                <button type="button" id="nox-add-rule-btn" class="nox-btn nox-btn-sage">
+                  + Ajouter une règle chaînée
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* ONGLET 3 : ANTI-RAID & OAUTH */}
+          <section class="nox-tab-panel" data-panel="raid">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <h2 style="margin:0;font-size:1.1rem;">Gatekeeper, Anti-Raid &amp; OAuth</h2>
+              <div class="nox-grid-2">
+                <label style="display:block;">
+                  <span class="nox-label">Âge minimum du compte (jours)</span>
                   <input
                     type="number"
-                    name="anti_spam_max_messages"
-                    min={2}
-                    max={50}
-                    value={config.antiSpamMaxMessages}
-                    class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
+                    name="min_account_age_days"
+                    min="0"
+                    max="365"
+                    value={config.minAccountAgeDays}
+                    class="nox-input"
                   />
                 </label>
-                <label class="block space-y-1.5">
-                  <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Sanction
-                  </span>
-                  <select
-                    name="anti_spam_action"
-                    class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
-                  >
-                    <option value="delete_warn" selected={config.antiSpamAction === "delete_warn"}>
-                      Supprimer + Avertir
-                    </option>
-                    <option value="timeout_5m" selected={config.antiSpamAction === "timeout_5m"}>
-                      Supprimer + Timeout 5 min
-                    </option>
-                    <option value="quarantine" selected={config.antiSpamAction === "quarantine"}>
-                      Supprimer + Quarantaine
-                    </option>
-                  </select>
+                <label style="display:block;">
+                  <span class="nox-label">Seuil d'alerte Raid (arrivées / 30s)</span>
+                  <input
+                    type="number"
+                    name="raid_threshold_count"
+                    min="2"
+                    max="100"
+                    value={config.raidThresholdCount}
+                    class="nox-input"
+                  />
                 </label>
+                <RoleSelect
+                  name="quarantine_role_id"
+                  label="Rôle Quarantaine"
+                  value={config.quarantineRoleId}
+                  roles={roles}
+                />
+                <RoleSelect
+                  name="verified_role_id"
+                  label="Rôle Membre Vérifié"
+                  value={config.verifiedRoleId}
+                  roles={roles}
+                />
+              </div>
+
+              <div style="display:flex;gap:1.5rem;flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;">
+                  <input
+                    type="checkbox"
+                    name="require_avatar"
+                    value="1"
+                    checked={config.requireAvatar}
+                  />
+                  Exiger un avatar personnalisé
+                </label>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;">
+                  <input
+                    type="checkbox"
+                    name="raid_mode_active"
+                    value="1"
+                    checked={config.raidModeActive}
+                  />
+                  Mode Raid actif (OAuth forcé)
+                </label>
+              </div>
+
+              <div>
+                <label class="nox-label">Message d'accueil / quarantaine</label>
+                <textarea
+                  id="nox-welcome-template"
+                  name="welcome_message_template"
+                  rows={2}
+                  class="nox-textarea"
+                >
+                  {config.welcomeMessageTemplate}
+                </textarea>
+                <VariableChips
+                  targetSelector="#nox-welcome-template"
+                  tokens={["{{user}}", "{{username}}", "{{server}}", "{{verify_url}}"]}
+                />
               </div>
             </div>
           </section>
 
-          {/* Section 3 : Salons Vocaux Dynamiques */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <h2 class="text-lg font-bold text-white">
-              🔊 Salons Vocaux Dynamiques (Join-to-Create)
-            </h2>
-            <div class="grid sm:grid-cols-2 gap-4">
-              <ChannelSelect
-                name="dynamic_voice_lobby_channel_id"
-                label="Salon Vocal Déclencheur"
-                value={config.dynamicVoiceLobbyChannelId}
-                channels={channels}
-                allowedTypes={[2]}
-              />
-              <ChannelSelect
-                name="dynamic_voice_category_id"
-                label="Catégorie Cible"
-                value={config.dynamicVoiceCategoryId}
-                channels={channels}
-                allowedTypes={[4]}
-              />
+          {/* ONGLET 4 : TICKETS */}
+          <section class="nox-tab-panel" data-panel="tickets">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <h2 style="margin:0;font-size:1.1rem;">Tickets en Fils Privés</h2>
+              <div class="nox-grid-2">
+                <ChannelSelect
+                  name="ticket_log_channel_id"
+                  label="Salon d'archivage des Tickets"
+                  value={config.ticketLogChannelId}
+                  channels={channels}
+                  allowedTypes={textChannels}
+                />
+                <label style="display:block;">
+                  <span class="nox-label">Tickets max simultanés par membre (1–50)</span>
+                  <input
+                    type="number"
+                    name="max_open_tickets_per_user"
+                    min="1"
+                    max="50"
+                    value={config.maxOpenTicketsPerUser}
+                    class="nox-input"
+                  />
+                </label>
+              </div>
+              <div>
+                <label class="nox-label">Message d'ouverture de ticket</label>
+                <textarea
+                  id="nox-ticket-template"
+                  name="ticket_welcome_template"
+                  rows={2}
+                  class="nox-textarea"
+                >
+                  {config.ticketWelcomeTemplate}
+                </textarea>
+                <VariableChips
+                  targetSelector="#nox-ticket-template"
+                  tokens={[
+                    "{{user}}",
+                    "{{username}}",
+                    "{{channel}}",
+                    "{{category}}",
+                    "{{subject}}",
+                  ]}
+                />
+              </div>
             </div>
           </section>
 
-          {/* Section 4 : Médias Sociaux Standalone & Tickets */}
-          <section class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
-            <div class="flex items-center justify-between gap-4">
-              <h2 class="text-lg font-bold text-white">🔗 Médias Sociaux &amp; Tickets</h2>
-              <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="link_fixer_enabled"
-                  value="1"
-                  checked={config.linkFixerEnabled}
-                  class="rounded border-slate-600 bg-slate-950 text-indigo-600"
-                />
-                <span>Embeds &amp; upload auto</span>
-              </label>
-            </div>
-
-            <div class="space-y-2">
-              <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Plateformes exclues de l'extraction automatique
-              </span>
-              <div class="grid sm:grid-cols-3 gap-2 text-sm">
-                {LINK_PLATFORMS.map((p) => (
-                  <label key={p.id} class="inline-flex items-center gap-2 cursor-pointer">
+          {/* ONGLET 5 : RÉSEAUX SOCIAUX */}
+          <section class="nox-tab-panel" data-panel="social">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+                <h2 style="margin:0;font-size:1.1rem;">Link Fixer &amp; Embeds Autonomes</h2>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;">
+                  <input
+                    type="checkbox"
+                    name="link_fixer_enabled"
+                    value="1"
+                    checked={config.linkFixerEnabled}
+                  />
+                  Activer la réécriture automatique
+                </label>
+              </div>
+              <p style="margin:0;font-size:0.85rem;color:var(--nox-text-secondary);">
+                Cochez les plateformes à <strong>désactiver</strong> sur ce serveur :
+              </p>
+              <div class="nox-grid-3">
+                {socialPlatforms.map((p) => (
+                  <label
+                    key={p.id}
+                    class="nox-card-elevated"
+                    style="display:flex;align-items:center;gap:0.6rem;padding:0.75rem 1rem;cursor:pointer;"
+                  >
                     <input
                       type="checkbox"
                       name="disabled_link_rules"
                       value={p.id}
                       checked={config.disabledLinkRules.includes(p.id)}
-                      class="rounded border-slate-600 bg-slate-950 text-indigo-600"
                     />
-                    <span>{p.label}</span>
+                    <span style="font-size:0.875rem;">Désactiver {p.label}</span>
                   </label>
                 ))}
               </div>
             </div>
+          </section>
 
-            <div class="grid sm:grid-cols-2 gap-4 pt-2">
-              <ChannelSelect
-                name="ticket_log_channel_id"
-                label="Salon Archivage Tickets (Embeds)"
-                value={config.ticketLogChannelId}
-                channels={channels}
-                allowedTypes={[0, 5]}
-              />
-              <label class="block space-y-1.5">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Max tickets ouverts par membre (1–50)
-                </span>
-                <input
-                  type="number"
-                  name="max_open_tickets_per_user"
-                  min={1}
-                  max={50}
-                  value={config.maxOpenTicketsPerUser}
-                  class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100"
+          {/* ONGLET 6 : SALONS VOCAUX DYNAMIQUES */}
+          <section class="nox-tab-panel" data-panel="voice">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <h2 style="margin:0;font-size:1.1rem;">Salons Vocaux Dynamiques</h2>
+              <div class="nox-grid-2">
+                <ChannelSelect
+                  name="dynamic_voice_lobby_channel_id"
+                  label="Salon Vocal Déclencheur (Lobby)"
+                  value={config.dynamicVoiceLobbyChannelId}
+                  channels={channels}
+                  allowedTypes={voiceChannels}
                 />
-              </label>
+                <ChannelSelect
+                  name="dynamic_voice_category_id"
+                  label="Catégorie de création"
+                  value={config.dynamicVoiceCategoryId}
+                  channels={channels}
+                  allowedTypes={categoryChannels}
+                />
+              </div>
+              <div>
+                <label class="nox-label">Modèle de nom du salon vocal créé</label>
+                <input
+                  id="nox-voice-template"
+                  type="text"
+                  name="dynamic_voice_name_template"
+                  value={config.dynamicVoiceNameTemplate}
+                  class="nox-input"
+                />
+                <VariableChips
+                  targetSelector="#nox-voice-template"
+                  tokens={["{{username}}", "{{user}}", "{{server}}"]}
+                />
+              </div>
             </div>
           </section>
 
-          <div class="flex justify-end">
-            <button
-              type="submit"
-              class="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/25 transition"
-            >
-              💾 Enregistrer la configuration
-            </button>
-          </div>
+          {/* ONGLET 7 : SONDAGES DISTRIBUÉS */}
+          <section class="nox-tab-panel" data-panel="polls">
+            <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+                <div>
+                  <h2 style="margin:0;font-size:1.1rem;">Sondages Distribués Multi-Communautés</h2>
+                  <p style="margin:0.25rem 0 0;font-size:0.85rem;color:var(--nox-text-secondary);">
+                    Autorisez le bot à diffuser dans votre salon les sondages globaux validés par le
+                    développeur.
+                  </p>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;">
+                  <input
+                    type="checkbox"
+                    name="distributed_polls_enabled"
+                    value="1"
+                    checked={config.distributedPollsEnabled}
+                  />
+                  Recevoir les sondages distribués
+                </label>
+              </div>
+
+              <div class="nox-grid-2">
+                <ChannelSelect
+                  name="distributed_polls_channel_id"
+                  label="Salon de réception des sondages"
+                  value={config.distributedPollsChannelId}
+                  channels={channels}
+                  allowedTypes={textChannels}
+                />
+                <div style="display:flex;align-items:flex-end;">
+                  <a href="/polls" class="nox-btn nox-btn-sage">
+                    Voir les sondages publics →
+                  </a>
+                </div>
+              </div>
+            </div>
+          </section>
         </form>
       </div>
-    </DashboardShell>,
+
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `
+(function() {
+  var initialRules = ${JSON.stringify(config.automationRules)};
+  var rules = Array.isArray(initialRules) ? initialRules.slice() : [];
+  var guildId = ${JSON.stringify(guild.id)};
+
+  // 1. Navigation SPA par onglets sans rechargement
+  document.querySelectorAll('.nox-tab').forEach(function(tab) {
+    tab.addEventListener('click', function() {
+      var target = tab.getAttribute('data-tab');
+      document.querySelectorAll('.nox-tab').forEach(function(t) { t.classList.remove('is-active'); });
+      document.querySelectorAll('.nox-tab-panel').forEach(function(p) { p.classList.remove('is-active'); });
+      tab.classList.add('is-active');
+      var panel = document.querySelector('.nox-tab-panel[data-panel="' + target + '"]');
+      if (panel) panel.classList.add('is-active');
+    });
+  });
+
+  // 2. Insertion de variables {{...}} via chips
+  document.querySelectorAll('.nox-var-chip').forEach(function(chip) {
+    chip.addEventListener('click', function() {
+      var selector = chip.getAttribute('data-target');
+      var token = chip.getAttribute('data-token');
+      var el = document.querySelector(selector);
+      if (!el) return;
+      var start = el.selectionStart || el.value.length;
+      var end = el.selectionEnd || el.value.length;
+      el.value = el.value.slice(0, start) + token + el.value.slice(end);
+      el.focus();
+    });
+  });
+
+  // 3. Constructeur interactif de règles Trigger -> Action & Value
+  function renderRules() {
+    var container = document.getElementById('nox-rules-list');
+    if (!container) return;
+    container.innerHTML = '';
+
+    rules.forEach(function(rule, idx) {
+      var card = document.createElement('div');
+      card.className = 'nox-card-elevated';
+      card.style.display = 'flex';
+      card.style.flexDirection = 'column';
+      card.style.gap = '0.85rem';
+
+      var parentOptions = '<option value="">Déclencheur direct (racine)</option>';
+      rules.forEach(function(other) {
+        if (other.id !== rule.id) {
+          var sel = rule.trigger.parentRuleId === other.id ? 'selected' : '';
+          parentOptions += '<option value="' + other.id + '" ' + sel + '>Chaîné après : ' + other.name + '</option>';
+        }
+      });
+
+      card.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
+          '<div style="display:flex;align-items:center;gap:0.65rem;flex:1;min-width:220px;">' +
+            '<input type="checkbox" class="rule-enabled" ' + (rule.enabled ? 'checked' : '') + ' />' +
+            '<input type="text" class="nox-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="max-width:260px;font-weight:600;" />' +
+          '</div>' +
+          (idx > 0 ? '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.25rem 0.65rem;font-size:0.75rem;">Supprimer</button>' : '') +
+        '</div>' +
+        '<div class="nox-grid-3">' +
+          '<label style="display:block;"><span class="nox-label">Déclencheur (Trigger)</span>' +
+            '<select class="nox-select rule-trigger-type">' +
+              '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Rafale de messages</option>' +
+              '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Récidives d\\'une règle parente</option>' +
+              '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Flood de mentions</option>' +
+              '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Flood de liens</option>' +
+            '</select>' +
+          '</label>' +
+          '<label style="display:block;"><span class="nox-label">Seuil (nombre)</span>' +
+            '<input type="number" min="1" max="100" class="nox-input rule-threshold" value="' + rule.trigger.threshold + '" />' +
+          '</label>' +
+          '<label style="display:block;"><span class="nox-label">Fenêtre (secondes)</span>' +
+            '<input type="number" min="1" max="86400" class="nox-input rule-window" value="' + rule.trigger.windowSeconds + '" />' +
+          '</label>' +
+        '</div>' +
+        '<div class="nox-grid-3">' +
+          '<label style="display:block;"><span class="nox-label">Chaînage (optionnel)</span>' +
+            '<select class="nox-select rule-parent">' + parentOptions + '</select>' +
+          '</label>' +
+          '<label style="display:block;"><span class="nox-label">Sanction (Action)</span>' +
+            '<select class="nox-select rule-action-type">' +
+              '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer & Avertir</option>' +
+              '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
+              '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
+              '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
+              '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
+            '</select>' +
+          '</label>' +
+          '<label style="display:block;"><span class="nox-label">Valeur / Durée (secondes)</span>' +
+            '<input type="number" min="0" max="2419200" class="nox-input rule-action-value" value="' + (rule.action.value || 0) + '" />' +
+          '</label>' +
+        '</div>' +
+        '<div>' +
+          '<span class="nox-label">Message personnalisé ({{user}}, {{channel}}, {{duration}}, {{count}}, {{rule}})</span>' +
+          '<input type="text" class="nox-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
+        '</div>';
+
+      card.querySelector('.rule-enabled').addEventListener('change', function(e) { rule.enabled = e.target.checked; });
+      card.querySelector('.rule-name').addEventListener('input', function(e) { rule.name = e.target.value; });
+      card.querySelector('.rule-trigger-type').addEventListener('change', function(e) { rule.trigger.type = e.target.value; });
+      card.querySelector('.rule-threshold').addEventListener('input', function(e) { rule.trigger.threshold = Number(e.target.value) || 1; });
+      card.querySelector('.rule-window').addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
+      card.querySelector('.rule-parent').addEventListener('change', function(e) {
+        rule.trigger.parentRuleId = e.target.value || undefined;
+        if (rule.trigger.parentRuleId) rule.trigger.type = 'spam_repeat_strikes';
+      });
+      card.querySelector('.rule-action-type').addEventListener('change', function(e) { rule.action.type = e.target.value; });
+      card.querySelector('.rule-action-value').addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
+      card.querySelector('.rule-message').addEventListener('input', function(e) { rule.action.messageTemplate = e.target.value; });
+
+      var rm = card.querySelector('.rule-remove');
+      if (rm) {
+        rm.addEventListener('click', function() {
+          rules.splice(idx, 1);
+          renderRules();
+        });
+      }
+      container.appendChild(card);
+    });
+  }
+
+  renderRules();
+
+  var addRuleBtn = document.getElementById('nox-add-rule-btn');
+  if (addRuleBtn) {
+    addRuleBtn.addEventListener('click', function() {
+      var prevId = rules.length > 0 ? rules[rules.length - 1].id : undefined;
+      rules.push({
+        id: 'rule_' + (rules.length + 1) + '_' + Date.now().toString(36).slice(-4),
+        name: 'Escalade Niveau ' + (rules.length + 1),
+        enabled: true,
+        trigger: {
+          type: prevId ? 'spam_repeat_strikes' : 'spam_messages',
+          threshold: 2,
+          windowSeconds: 600,
+          parentRuleId: prevId
+        },
+        action: {
+          type: 'timeout',
+          value: 600,
+          messageTemplate: '🔇 {{user}} sanctionné ({{duration}}) dans {{channel}} ({{rule}}).'
+        }
+      });
+      renderRules();
+    });
+  }
+
+  // 4. Sauvegarde AJAX JSON + Toast éphémère
+  async function saveDashboard() {
+    var form = document.getElementById('nox-guild-form');
+    if (!form) return;
+    var fd = new FormData(form);
+    var disabledRules = [];
+    form.querySelectorAll('input[name="disabled_link_rules"]:checked').forEach(function(cb) {
+      disabledRules.push(cb.value);
+    });
+
+    var payload = {
+      csrfToken: String(fd.get('csrf_token') || ''),
+      locale: String(fd.get('locale') || 'fr'),
+      staffRoleId: String(fd.get('staff_role_id') || ''),
+      modLogChannelId: String(fd.get('mod_log_channel_id') || ''),
+      verificationChannelId: String(fd.get('verification_channel_id') || ''),
+      minAccountAgeDays: Number(fd.get('min_account_age_days') || 7),
+      raidThresholdCount: Number(fd.get('raid_threshold_count') || 10),
+      quarantineRoleId: String(fd.get('quarantine_role_id') || ''),
+      verifiedRoleId: String(fd.get('verified_role_id') || ''),
+      requireAvatar: fd.get('require_avatar') === '1',
+      raidModeActive: fd.get('raid_mode_active') === '1',
+      welcomeMessageTemplate: String(fd.get('welcome_message_template') || ''),
+      antiSpamEnabled: fd.get('anti_spam_enabled') === '1',
+      automationRules: rules,
+      ticketLogChannelId: String(fd.get('ticket_log_channel_id') || ''),
+      maxOpenTicketsPerUser: Number(fd.get('max_open_tickets_per_user') || 2),
+      ticketWelcomeTemplate: String(fd.get('ticket_welcome_template') || ''),
+      linkFixerEnabled: fd.get('link_fixer_enabled') === '1',
+      disabledLinkRules: disabledRules,
+      dynamicVoiceLobbyChannelId: String(fd.get('dynamic_voice_lobby_channel_id') || ''),
+      dynamicVoiceCategoryId: String(fd.get('dynamic_voice_category_id') || ''),
+      dynamicVoiceNameTemplate: String(fd.get('dynamic_voice_name_template') || ''),
+      distributedPollsEnabled: fd.get('distributed_polls_enabled') === '1',
+      distributedPollsChannelId: String(fd.get('distributed_polls_channel_id') || '')
+    };
+
+    var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      window.noxToast('Paramètres enregistrés et synchronisés avec le bot.');
+    } else {
+      window.noxToast('Erreur lors de l\\'enregistrement.', 'error');
+    }
+  }
+
+  var saveBtn = document.getElementById('nox-save-top-btn');
+  if (saveBtn) saveBtn.addEventListener('click', saveDashboard);
+  ${params.saved ? "window.noxToast('Paramètres enregistrés avec succès.');" : ""}
+})();
+`,
+        }}
+      />
+    </NoxShell>,
   );
 }

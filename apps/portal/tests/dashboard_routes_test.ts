@@ -197,3 +197,111 @@ Deno.test("dashboard - GET /m/:cardId serves self-hosted OpenGraph video card an
   );
   assert(html.includes('content="0;url=https://x.com/usrmeys/status/2137185438213493084"'));
 });
+
+Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-readable selects & distributed polls", async () => {
+  const { store, bus, handler } = setupDashboardPortal();
+
+  const cssRes = await handler(new Request("https://discord.nox-corp.net/static/nox-portal.css"));
+  assertEquals(cssRes.status, 200);
+  const cssText = await cssRes.text();
+  assert(cssText.includes("--nox-bg-void: #0B0B0C"));
+
+  const svgRes = await handler(
+    new Request("https://discord.nox-corp.net/static/brand/nox-logo-mark.svg"),
+  );
+  assertEquals(svgRes.status, 200);
+
+  await bus.saveDashboardSession("sid_dev", {
+    userId: "user_1",
+    username: "NoxDev",
+    csrfToken: "csrf_dev",
+    guilds: [{ id: "111111", name: "Nox Corporation", permissions: "8", owner: true }],
+  });
+
+  // Guild settings page renders textual channel/role labels and never raw "ID actuel :"
+  const dashRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_dev" },
+    }),
+  );
+  assertEquals(dashRes.status, 200);
+  const dashHtml = await dashRes.text();
+  assert(!dashHtml.includes("ID actuel :"));
+  assert(dashHtml.includes("#mod-logs"));
+  assert(dashHtml.includes("@Staff"));
+
+  // JSON SPA config save
+  const apiSave = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/config", {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_dev",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        csrfToken: "csrf_dev",
+        locale: "fr",
+        antiSpamEnabled: true,
+        automationRules: [
+          {
+            id: "r1",
+            name: "Rafale",
+            enabled: true,
+            trigger: { type: "spam_messages", threshold: 4, windowSeconds: 5 },
+            action: {
+              type: "timeout",
+              value: 180,
+              messageTemplate: "Stop {{user}} ({{duration}})",
+            },
+          },
+        ],
+        distributedPollsEnabled: true,
+        distributedPollsChannelId: "ch_log",
+      }),
+    }),
+  );
+  assertEquals(apiSave.status, 200);
+  const updatedCfg = await store.getGuildConfig("111111");
+  assertEquals(updatedCfg.distributedPollsEnabled, true);
+  assertEquals(updatedCfg.distributedPollsChannelId, "ch_log");
+  assertEquals(updatedCfg.automationRules[0].action.value, 180);
+
+  // Create distributed poll -> public tab /polls -> vote
+  const createPollRes = await handler(
+    new Request("https://discord.nox-corp.net/api/polls", {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_dev",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        csrfToken: "csrf_dev",
+        title: "Choix du thème ?",
+        options: ["Obsidienne", "Ambre"],
+        isPublic: true,
+      }),
+    }),
+  );
+  assertEquals(createPollRes.status, 201);
+  const createdJson = await createPollRes.json();
+
+  const voteRes = await handler(
+    new Request(`https://discord.nox-corp.net/api/polls/${createdJson.poll.id}/vote`, {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_dev",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ csrfToken: "csrf_dev", optionIndex: 0 }),
+    }),
+  );
+  assertEquals(voteRes.status, 200);
+  const voteJson = await voteRes.json();
+  assertEquals(voteJson.totalVotes, 1);
+  assertEquals(voteJson.counts[0], 1);
+
+  const pollsPage = await handler(new Request("https://discord.nox-corp.net/polls"));
+  assertEquals(pollsPage.status, 200);
+  const pollsHtml = await pollsPage.text();
+  assert(pollsHtml.includes("Choix du thème ?"));
+});

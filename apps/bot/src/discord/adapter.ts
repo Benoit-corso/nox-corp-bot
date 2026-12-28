@@ -126,6 +126,13 @@ export interface DiscordAdapter {
     durationMs: number,
     reason?: string,
   ): Promise<void>;
+  kickMember(guildId: string, userId: string, reason?: string): Promise<void>;
+  banMember(guildId: string, userId: string, reason?: string): Promise<void>;
+  editMessage(
+    channelId: string,
+    messageId: string,
+    options: Pick<SendChannelMessageOptions, "content" | "embeds" | "buttons">,
+  ): Promise<void>;
   createVoiceChannel(params: {
     guildId: string;
     name: string;

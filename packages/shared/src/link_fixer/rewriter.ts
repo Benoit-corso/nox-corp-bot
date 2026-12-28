@@ -1,4 +1,11 @@
-export type LinkFixRuleId = "x" | "instagram" | "threads" | "tiktok" | "reddit" | "bluesky";
+export type LinkFixRuleId =
+  | "x"
+  | "instagram"
+  | "threads"
+  | "facebook"
+  | "tiktok"
+  | "reddit"
+  | "bluesky";
 
 export interface LinkRewriteOptions {
   disabledRules?: LinkFixRuleId[];
@@ -53,6 +60,19 @@ const DOMAIN_RULES: DomainRule[] = [
     hosts: new Set(["threads.net", "www.threads.net", "threads.com", "www.threads.com"]),
     targetHost: "threads.moe",
     pathPattern: /^\/@?[A-Za-z0-9_.]+\/post\/[A-Za-z0-9_-]+/i,
+  },
+  {
+    id: "facebook",
+    hosts: new Set([
+      "facebook.com",
+      "www.facebook.com",
+      "m.facebook.com",
+      "web.facebook.com",
+      "fb.watch",
+    ]),
+    targetHost: "facebookez.com",
+    pathPattern:
+      /^\/(?:share\/(?:p|r|v)\/[A-Za-z0-9_-]+|(?:reel|reels)\/[A-Za-z0-9_-]+|watch|photo|[^/]+\/(?:posts|videos)\/[^/?]+|[A-Za-z0-9_-]+)/i,
   },
   {
     id: "tiktok",

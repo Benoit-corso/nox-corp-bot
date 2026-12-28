@@ -15,6 +15,7 @@ export interface SentinelConfig {
   discordClientSecret: string;
   discordInviteUrl: string;
   discordDevGuildId?: string;
+  botOwnerDiscordId?: string;
   portalHost: string;
   portalPort: number;
   portalBaseUrl: string;
@@ -23,6 +24,7 @@ export interface SentinelConfig {
   xClientId?: string;
   xClientSecret?: string;
   xBearerToken?: string;
+  xRefreshToken?: string;
   databaseUrl: string;
   databasePrimaryRegion: string;
   databaseReadReplicas: ReadReplicaEndpointConfig[];
@@ -112,6 +114,7 @@ export function loadConfig(
     discordClientSecret,
     discordInviteUrl,
     discordDevGuildId: env.DISCORD_DEV_GUILD_ID || undefined,
+    botOwnerDiscordId: env.BOT_OWNER_DISCORD_ID || undefined,
     portalHost: env.PORTAL_HOST ?? "0.0.0.0",
     portalPort,
     portalBaseUrl,
@@ -120,6 +123,7 @@ export function loadConfig(
     xClientId: env.X_CLIENT_ID || undefined,
     xClientSecret: env.X_CLIENT_SECRET || undefined,
     xBearerToken: env.X_BEARER_TOKEN || undefined,
+    xRefreshToken: env.X_REFRESH_TOKEN || undefined,
     databaseUrl: primaryUrl,
     databasePrimaryRegion: env.DATABASE_PRIMARY_REGION ?? "region-primary",
     databaseReadReplicas: parseReadReplicaConfigs(env.DATABASE_READ_REPLICAS),

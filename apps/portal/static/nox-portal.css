@@ -1,0 +1,422 @@
+/* ==========================================================================
+   NOX CORP — Sentinel Portal & Modular Dashboard (DA 2027)
+   Palette stricte : Obsidienne, Ambre Solaire, Carmin, Sauge Émeraude (Zéro bleu)
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/static/fonts/SpaceGrotesk-Variable.ttf') format('truetype');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Serif 4';
+  src: url('/static/fonts/SourceSerif4-Variable.ttf') format('truetype');
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/static/fonts/JetBrainsMono-Variable.ttf') format('truetype');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --nox-bg-void: #0B0B0C;
+  --nox-bg-surface: #141416;
+  --nox-bg-elevated: #1D1D20;
+  --nox-bg-overlay: rgba(11, 11, 12, 0.90);
+
+  --nox-border: #2A2A2E;
+  --nox-border-strong: #3C3C42;
+  --nox-mesh-line: rgba(47, 184, 154, 0.06);
+
+  --nox-text-primary: #ECEAE4;
+  --nox-text-secondary: #A6A39C;
+  --nox-text-muted: #6E6C66;
+
+  --nox-accent-amber: #EAB308;
+  --nox-accent-amber-soft: rgba(234, 179, 8, 0.13);
+  --nox-accent-amber-border: rgba(234, 179, 8, 0.40);
+
+  --nox-accent-red: #DC3535;
+  --nox-accent-red-soft: rgba(220, 53, 53, 0.13);
+  --nox-accent-red-border: rgba(220, 53, 53, 0.42);
+
+  --nox-accent-sage: #2FB89A;
+  --nox-accent-sage-soft: rgba(47, 184, 154, 0.13);
+  --nox-accent-sage-border: rgba(47, 184, 154, 0.36);
+
+  --nox-font-serif: 'Source Serif 4', Georgia, serif;
+  --nox-font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --nox-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--nox-bg-void);
+  color: var(--nox-text-primary);
+  font-family: var(--nox-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
+}
+
+body {
+  background-image:
+    linear-gradient(to right, var(--nox-mesh-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--nox-mesh-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.nox-mono {
+  font-family: var(--nox-font-mono);
+}
+
+.nox-serif {
+  font-family: var(--nox-font-serif);
+}
+
+/* Topbar */
+.nox-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--nox-bg-overlay);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--nox-border);
+}
+
+.nox-topbar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0.75rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.nox-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-size: 0.95rem;
+}
+
+.nox-brand-sub {
+  font-family: var(--nox-font-mono);
+  font-size: 0.7rem;
+  color: var(--nox-accent-sage);
+  letter-spacing: 0.08em;
+}
+
+.nox-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.nox-nav-link {
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--nox-text-secondary);
+  transition: background 0.15s, color 0.15s;
+}
+
+.nox-nav-link:hover,
+.nox-nav-link.active {
+  color: var(--nox-text-primary);
+  background: var(--nox-bg-elevated);
+}
+
+.nox-nav-link.active {
+  border-bottom: 2px solid var(--nox-accent-amber);
+  border-radius: 6px 6px 0 0;
+}
+
+/* Container & Cards */
+.nox-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.nox-card {
+  background: var(--nox-bg-surface);
+  border: 1px solid var(--nox-border);
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+.nox-card-elevated {
+  background: var(--nox-bg-elevated);
+  border: 1px solid var(--nox-border-strong);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+/* Badges */
+.nox-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-family: var(--nox-font-mono);
+  border: 1px solid var(--nox-border-strong);
+  color: var(--nox-text-secondary);
+  background: var(--nox-bg-elevated);
+}
+
+.nox-badge-sage {
+  color: var(--nox-accent-sage);
+  background: var(--nox-accent-sage-soft);
+  border-color: var(--nox-accent-sage-border);
+}
+
+.nox-badge-amber {
+  color: var(--nox-accent-amber);
+  background: var(--nox-accent-amber-soft);
+  border-color: var(--nox-accent-amber-border);
+}
+
+.nox-badge-red {
+  color: #f28b8b;
+  background: var(--nox-accent-red-soft);
+  border-color: var(--nox-accent-red-border);
+}
+
+/* Buttons */
+.nox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1rem;
+  border-radius: 6px;
+  font-family: var(--nox-font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  border: 1px solid var(--nox-border-strong);
+  background: var(--nox-bg-elevated);
+  color: var(--nox-text-primary);
+  cursor: pointer;
+  transition: filter 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.nox-btn:hover {
+  border-color: var(--nox-text-muted);
+  background: #252529;
+}
+
+.nox-btn-primary {
+  background: var(--nox-accent-amber);
+  color: #0B0B0C;
+  border-color: var(--nox-accent-amber);
+}
+
+.nox-btn-primary:hover {
+  background: #f5c324;
+  border-color: #f5c324;
+}
+
+.nox-btn-sage {
+  background: var(--nox-accent-sage-soft);
+  color: var(--nox-accent-sage);
+  border-color: var(--nox-accent-sage-border);
+}
+
+.nox-btn-danger {
+  background: var(--nox-accent-red-soft);
+  color: #f28b8b;
+  border-color: var(--nox-accent-red-border);
+}
+
+/* Inputs & Selects */
+.nox-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nox-text-secondary);
+  margin-bottom: 0.4rem;
+}
+
+.nox-input,
+.nox-select,
+.nox-textarea {
+  width: 100%;
+  background: var(--nox-bg-void);
+  border: 1px solid var(--nox-border-strong);
+  border-radius: 6px;
+  padding: 0.55rem 0.75rem;
+  font-family: var(--nox-font-sans);
+  font-size: 0.875rem;
+  color: var(--nox-text-primary);
+  transition: border-color 0.15s;
+}
+
+.nox-input:focus,
+.nox-select:focus,
+.nox-textarea:focus {
+  outline: none;
+  border-color: var(--nox-accent-amber);
+}
+
+/* SPA Horizontal Tabs (Capture 3 inspired) */
+.nox-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--nox-border);
+  overflow-x: auto;
+  margin-bottom: 1.5rem;
+}
+
+.nox-tab {
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--nox-text-secondary);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.nox-tab:hover {
+  color: var(--nox-text-primary);
+}
+
+.nox-tab.is-active {
+  color: var(--nox-text-primary);
+  border-bottom-color: var(--nox-text-primary);
+}
+
+.nox-tab-panel {
+  display: none;
+}
+
+.nox-tab-panel.is-active {
+  display: block;
+}
+
+/* Variable Chips */
+.nox-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.5rem;
+  border-radius: 4px;
+  font-family: var(--nox-font-mono);
+  font-size: 0.72rem;
+  background: var(--nox-accent-sage-soft);
+  color: var(--nox-accent-sage);
+  border: 1px solid var(--nox-accent-sage-border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.nox-chip:hover {
+  background: rgba(47, 184, 154, 0.24);
+}
+
+/* Poll Progress Bars */
+.nox-poll-bar-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--nox-bg-void);
+  border: 1px solid var(--nox-border);
+  overflow: hidden;
+}
+
+.nox-poll-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--nox-accent-sage), var(--nox-accent-amber));
+  transition: width 0.35s ease;
+}
+
+/* Ephemeral Toast Container */
+#nox-toast-container {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  max-width: 360px;
+}
+
+.nox-toast {
+  background: var(--nox-bg-elevated);
+  border: 1px solid var(--nox-border-strong);
+  border-left: 3px solid var(--nox-accent-sage);
+  border-radius: 6px;
+  padding: 0.85rem 1rem;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  font-size: 0.875rem;
+  color: var(--nox-text-primary);
+  animation: noxToastIn 0.2s ease-out;
+}
+
+.nox-toast.is-error {
+  border-left-color: var(--nox-accent-red);
+}
+
+.nox-toast.is-warning {
+  border-left-color: var(--nox-accent-amber);
+}
+
+@keyframes noxToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nox-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.nox-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}

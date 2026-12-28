@@ -1,9 +1,14 @@
 import postgres from "postgres";
+import { createDefaultAutomationRules, sanitizeAutomationRules } from "../automation/rules.ts";
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 import {
   type AntiSpamAction,
   createDefaultGuildConfig,
+  type DistributedPollDeploymentRecord,
+  type DistributedPollRecord,
+  type DistributedPollStatus,
+  type DistributedPollWithResults,
   type GuildConfig,
   type GuildLocale,
   type NewsFeedRecord,
@@ -65,7 +70,13 @@ export class PostgresStore implements SentinelStore {
   }
 
   async migrate(): Promise<void> {
-    for (const file of ["001_initial_schema.sql", "002_dashboard_settings.sql"]) {
+    for (
+      const file of [
+        "001_initial_schema.sql",
+        "002_dashboard_settings.sql",
+        "003_automation_rules_and_polls.sql",
+      ]
+    ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
       const sqlText = await Deno.readTextFile(schemaUrl);
       await this.sql.unsafe(sqlText);
@@ -122,6 +133,8 @@ export class PostgresStore implements SentinelStore {
         link_fixer_enabled, disabled_link_rules, required_oauth_providers,
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
         dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        automation_rules, welcome_message_template, ticket_welcome_template,
+        distributed_polls_enabled, distributed_polls_channel_id,
         updated_at
       ) VALUES (
         ${merged.guildId},
@@ -148,6 +161,11 @@ export class PostgresStore implements SentinelStore {
         ${merged.dynamicVoiceLobbyChannelId ?? null},
         ${merged.dynamicVoiceCategoryId ?? null},
         ${merged.dynamicVoiceNameTemplate},
+        ${JSON.stringify(merged.automationRules)}::jsonb,
+        ${merged.welcomeMessageTemplate},
+        ${merged.ticketWelcomeTemplate},
+        ${merged.distributedPollsEnabled},
+        ${merged.distributedPollsChannelId ?? null},
         NOW()
       )
       ON CONFLICT (guild_id) DO UPDATE SET
@@ -174,6 +192,11 @@ export class PostgresStore implements SentinelStore {
         dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
         dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
         dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
+        automation_rules = EXCLUDED.automation_rules,
+        welcome_message_template = EXCLUDED.welcome_message_template,
+        ticket_welcome_template = EXCLUDED.ticket_welcome_template,
+        distributed_polls_enabled = EXCLUDED.distributed_polls_enabled,
+        distributed_polls_channel_id = EXCLUDED.distributed_polls_channel_id,
         updated_at = NOW()
       RETURNING *
     `;
@@ -396,7 +419,208 @@ export class PostgresStore implements SentinelStore {
     await this.sql`UPDATE scheduled_news SET status = ${status} WHERE id = ${id}`;
   }
 
+  async createPoll(params: {
+    id: string;
+    slug: string;
+    title: string;
+    description: string;
+    options: string[];
+    createdByUserId: string;
+    createdByUsername: string;
+    isPublic: boolean;
+    status: DistributedPollStatus;
+    endsAtIso?: string;
+  }): Promise<DistributedPollRecord> {
+    const rows = await this.sql`
+      INSERT INTO distributed_polls (
+        id, slug, title, description, options_json,
+        created_by_user_id, created_by_username, is_public, status, ends_at
+      ) VALUES (
+        ${params.id},
+        ${params.slug},
+        ${params.title},
+        ${params.description},
+        ${JSON.stringify(params.options)}::jsonb,
+        ${params.createdByUserId},
+        ${params.createdByUsername},
+        ${params.isPublic},
+        ${params.status},
+        ${params.endsAtIso ?? null}
+      )
+      RETURNING *
+    `;
+    return this.#mapPoll(rows[0]);
+  }
+
+  async getPollById(pollId: string): Promise<DistributedPollRecord | undefined> {
+    const rows = await this.sql`SELECT * FROM distributed_polls WHERE id = ${pollId} LIMIT 1`;
+    return rows[0] ? this.#mapPoll(rows[0]) : undefined;
+  }
+
+  async getPollBySlug(slug: string): Promise<DistributedPollRecord | undefined> {
+    const rows = await this.sql`SELECT * FROM distributed_polls WHERE slug = ${slug} LIMIT 1`;
+    return rows[0] ? this.#mapPoll(rows[0]) : undefined;
+  }
+
+  async listPolls(options?: {
+    publicOnly?: boolean;
+    status?: DistributedPollStatus;
+  }): Promise<DistributedPollWithResults[]> {
+    const rows = await this.sql`
+      SELECT * FROM distributed_polls
+      WHERE (${options?.publicOnly ?? false} = FALSE OR is_public = TRUE)
+        AND (${options?.status ?? null}::text IS NULL OR status = ${options?.status ?? null})
+      ORDER BY created_at DESC
+      LIMIT 50
+    `;
+    const result: DistributedPollWithResults[] = [];
+    for (const row of rows) {
+      const poll = this.#mapPoll(row);
+      const { counts, totalVotes } = await this.getPollVoteCounts(poll.id);
+      const deployments = await this.listPollDeployments(poll.id);
+      result.push({
+        ...poll,
+        counts,
+        totalVotes,
+        guildCount: deployments.length,
+      });
+    }
+    return result;
+  }
+
+  async updatePollStatus(
+    pollId: string,
+    status: DistributedPollStatus,
+  ): Promise<DistributedPollRecord | undefined> {
+    const rows = await this.sql`
+      UPDATE distributed_polls SET status = ${status} WHERE id = ${pollId} RETURNING *
+    `;
+    return rows[0] ? this.#mapPoll(rows[0]) : undefined;
+  }
+
+  async recordPollDeployment(params: {
+    pollId: string;
+    guildId: string;
+    channelId: string;
+    messageId: string;
+  }): Promise<DistributedPollDeploymentRecord> {
+    const rows = await this.sql`
+      INSERT INTO distributed_poll_deployments (poll_id, guild_id, channel_id, message_id)
+      VALUES (${params.pollId}, ${params.guildId}, ${params.channelId}, ${params.messageId})
+      ON CONFLICT (poll_id, guild_id) DO UPDATE SET
+        channel_id = EXCLUDED.channel_id,
+        message_id = EXCLUDED.message_id,
+        deployed_at = NOW()
+      RETURNING *
+    `;
+    return {
+      id: Number(rows[0].id),
+      pollId: String(rows[0].poll_id),
+      guildId: String(rows[0].guild_id),
+      channelId: String(rows[0].channel_id),
+      messageId: String(rows[0].message_id),
+      deployedAtIso: new Date(rows[0].deployed_at).toISOString(),
+    };
+  }
+
+  async listPollDeployments(pollId: string): Promise<DistributedPollDeploymentRecord[]> {
+    const rows = await this.sql`
+      SELECT * FROM distributed_poll_deployments WHERE poll_id = ${pollId}
+    `;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      pollId: String(r.poll_id),
+      guildId: String(r.guild_id),
+      channelId: String(r.channel_id),
+      messageId: String(r.message_id),
+      deployedAtIso: new Date(r.deployed_at).toISOString(),
+    }));
+  }
+
+  async castPollVote(params: {
+    pollId: string;
+    discordUserId: string;
+    optionIndex: number;
+    sourceGuildId?: string;
+  }): Promise<{ counts: number[]; totalVotes: number }> {
+    await this.sql`
+      INSERT INTO distributed_poll_votes (poll_id, discord_user_id, option_index, source_guild_id)
+      VALUES (${params.pollId}, ${params.discordUserId}, ${params.optionIndex}, ${
+      params.sourceGuildId ?? null
+    })
+      ON CONFLICT (poll_id, discord_user_id) DO UPDATE SET
+        option_index = EXCLUDED.option_index,
+        source_guild_id = EXCLUDED.source_guild_id,
+        voted_at = NOW()
+    `;
+    return await this.getPollVoteCounts(params.pollId);
+  }
+
+  async getPollVoteCounts(pollId: string): Promise<{ counts: number[]; totalVotes: number }> {
+    const poll = await this.getPollById(pollId);
+    const len = poll?.options.length ?? 0;
+    const counts = new Array<number>(len).fill(0);
+    if (len === 0) return { counts, totalVotes: 0 };
+    const rows = await this.sql`
+      SELECT option_index, COUNT(*)::int AS cnt
+      FROM distributed_poll_votes
+      WHERE poll_id = ${pollId}
+      GROUP BY option_index
+    `;
+    let totalVotes = 0;
+    for (const r of rows) {
+      const idx = Number(r.option_index);
+      const cnt = Number(r.cnt);
+      if (idx >= 0 && idx < len) {
+        counts[idx] = cnt;
+        totalVotes += cnt;
+      }
+    }
+    return { counts, totalVotes };
+  }
+
+  async listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
+    const rows = await this.sql`
+      SELECT guild_id, distributed_polls_channel_id
+      FROM guild_configs
+      WHERE distributed_polls_enabled = TRUE
+        AND distributed_polls_channel_id IS NOT NULL
+        AND distributed_polls_channel_id <> ''
+    `;
+    return rows.map((r) => ({
+      guildId: String(r.guild_id),
+      channelId: String(r.distributed_polls_channel_id),
+    }));
+  }
+
+  #mapPoll(row: postgres.Row): DistributedPollRecord {
+    const optsRaw = typeof row.options_json === "string"
+      ? JSON.parse(row.options_json)
+      : row.options_json;
+    return {
+      id: String(row.id),
+      slug: String(row.slug),
+      title: String(row.title),
+      description: String(row.description ?? ""),
+      options: Array.isArray(optsRaw) ? optsRaw.map(String) : [],
+      createdByUserId: String(row.created_by_user_id),
+      createdByUsername: String(row.created_by_username),
+      isPublic: Boolean(row.is_public),
+      status: String(row.status) as DistributedPollStatus,
+      endsAtIso: row.ends_at ? new Date(row.ends_at).toISOString() : undefined,
+      createdAtIso: new Date(row.created_at).toISOString(),
+    };
+  }
+
   #mapGuildConfig(row: postgres.Row): GuildConfig {
+    const defaults = createDefaultGuildConfig(String(row.guild_id));
+    const rawRules = typeof row.automation_rules === "string"
+      ? JSON.parse(row.automation_rules)
+      : row.automation_rules;
+    const parsedRules = Array.isArray(rawRules) && rawRules.length > 0
+      ? sanitizeAutomationRules(rawRules)
+      : createDefaultAutomationRules();
+
     return {
       guildId: String(row.guild_id),
       locale: (row.locale ? String(row.locale) : "fr") as GuildLocale,
@@ -430,7 +654,18 @@ export class PostgresStore implements SentinelStore {
         : undefined,
       dynamicVoiceNameTemplate: row.dynamic_voice_name_template
         ? String(row.dynamic_voice_name_template)
-        : "🔊 Salon de {user}",
+        : defaults.dynamicVoiceNameTemplate,
+      automationRules: parsedRules,
+      welcomeMessageTemplate: row.welcome_message_template
+        ? String(row.welcome_message_template)
+        : defaults.welcomeMessageTemplate,
+      ticketWelcomeTemplate: row.ticket_welcome_template
+        ? String(row.ticket_welcome_template)
+        : defaults.ticketWelcomeTemplate,
+      distributedPollsEnabled: Boolean(row.distributed_polls_enabled ?? false),
+      distributedPollsChannelId: row.distributed_polls_channel_id
+        ? String(row.distributed_polls_channel_id)
+        : undefined,
     };
   }
 

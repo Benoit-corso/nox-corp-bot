@@ -1,8 +1,10 @@
+import { type AutomationRule, createDefaultAutomationRules } from "../automation/rules.ts";
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 
 export type GuildLocale = "fr" | "en" | "es" | "de";
 export type AntiSpamAction = "delete_warn" | "timeout_5m" | "quarantine";
+export type DistributedPollStatus = "pending_approval" | "active" | "closed" | "rejected";
 
 export interface GuildConfig {
   guildId: string;
@@ -29,6 +31,11 @@ export interface GuildConfig {
   dynamicVoiceLobbyChannelId?: string;
   dynamicVoiceCategoryId?: string;
   dynamicVoiceNameTemplate: string;
+  automationRules: AutomationRule[];
+  welcomeMessageTemplate: string;
+  ticketWelcomeTemplate: string;
+  distributedPollsEnabled: boolean;
+  distributedPollsChannelId?: string;
 }
 
 export function createDefaultGuildConfig(guildId: string): GuildConfig {
@@ -48,7 +55,13 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     antiSpamMaxMessages: 6,
     antiSpamWindowSeconds: 5,
     antiSpamAction: "delete_warn",
-    dynamicVoiceNameTemplate: "🔊 Salon de {user}",
+    dynamicVoiceNameTemplate: "🔊 Salon de {{username}}",
+    automationRules: createDefaultAutomationRules(),
+    welcomeMessageTemplate:
+      "🛡️ {{user}}, bienvenue sur **{{server}}** ! Merci de vérifier ton compte ici : {{verify_url}}",
+    ticketWelcomeTemplate:
+      "Bonjour {{user}}, votre ticket ({{category}}) **{{subject}}** a été créé. Un membre du staff va vous répondre.",
+    distributedPollsEnabled: false,
   };
 }
 
@@ -98,6 +111,35 @@ export interface ScheduledNewsRecord {
   rolePingId?: string;
   publishAtIso: string;
   status: "pending" | "published" | "failed";
+}
+
+export interface DistributedPollRecord {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  options: string[];
+  createdByUserId: string;
+  createdByUsername: string;
+  isPublic: boolean;
+  status: DistributedPollStatus;
+  endsAtIso?: string;
+  createdAtIso: string;
+}
+
+export interface DistributedPollDeploymentRecord {
+  id: number;
+  pollId: string;
+  guildId: string;
+  channelId: string;
+  messageId: string;
+  deployedAtIso: string;
+}
+
+export interface DistributedPollWithResults extends DistributedPollRecord {
+  counts: number[];
+  totalVotes: number;
+  guildCount: number;
 }
 
 export interface SentinelStore {
@@ -165,4 +207,41 @@ export interface SentinelStore {
   }): Promise<ScheduledNewsRecord>;
   claimDueScheduledNews(nowIso: string): Promise<ScheduledNewsRecord[]>;
   markScheduledNewsStatus(id: number, status: "published" | "failed"): Promise<void>;
+
+  createPoll(params: {
+    id: string;
+    slug: string;
+    title: string;
+    description: string;
+    options: string[];
+    createdByUserId: string;
+    createdByUsername: string;
+    isPublic: boolean;
+    status: DistributedPollStatus;
+    endsAtIso?: string;
+  }): Promise<DistributedPollRecord>;
+  getPollById(pollId: string): Promise<DistributedPollRecord | undefined>;
+  getPollBySlug(slug: string): Promise<DistributedPollRecord | undefined>;
+  listPolls(options?: { publicOnly?: boolean; status?: DistributedPollStatus }): Promise<
+    DistributedPollWithResults[]
+  >;
+  updatePollStatus(
+    pollId: string,
+    status: DistributedPollStatus,
+  ): Promise<DistributedPollRecord | undefined>;
+  recordPollDeployment(params: {
+    pollId: string;
+    guildId: string;
+    channelId: string;
+    messageId: string;
+  }): Promise<DistributedPollDeploymentRecord>;
+  listPollDeployments(pollId: string): Promise<DistributedPollDeploymentRecord[]>;
+  castPollVote(params: {
+    pollId: string;
+    discordUserId: string;
+    optionIndex: number;
+    sourceGuildId?: string;
+  }): Promise<{ counts: number[]; totalVotes: number }>;
+  getPollVoteCounts(pollId: string): Promise<{ counts: number[]; totalVotes: number }>;
+  listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>>;
 }

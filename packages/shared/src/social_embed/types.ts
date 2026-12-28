@@ -1,4 +1,11 @@
-export type SocialPlatform = "x" | "instagram" | "threads" | "tiktok" | "reddit" | "bluesky";
+export type SocialPlatform =
+  | "x"
+  | "instagram"
+  | "threads"
+  | "facebook"
+  | "tiktok"
+  | "reddit"
+  | "bluesky";
 
 export interface ExtractedMedia {
   kind: "image" | "video";

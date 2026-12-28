@@ -139,8 +139,15 @@ export class HttpPortalDiscordApi implements PortalDiscordApi {
       headers: { Authorization: `Bot ${this.#botToken}` },
     }).catch(() => undefined);
     if (!res?.ok) return [];
-    const raw = (await res.json()) as Array<{ id: string; name: string; type: number }>;
-    return raw.map((c) => ({ id: c.id, name: c.name, type: c.type }));
+    const raw = (await res.json()) as Array<{
+      id: string;
+      name: string;
+      type: number;
+      position?: number;
+    }>;
+    return raw
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      .map((c) => ({ id: c.id, name: c.name, type: c.type }));
   }
 
   async fetchGuildRoles(guildId: string): Promise<DiscordGuildRoleSummary[]> {

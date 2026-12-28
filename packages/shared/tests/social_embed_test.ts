@@ -636,3 +636,102 @@ Deno.test("social_embed - multi-bitrate video fallback uploads smaller MP4 when 
   assertEquals(resolved?.largeVideoCardUrl, undefined);
   assert(resolved?.statsLine?.includes("👁️ 1.3K"));
 });
+
+Deno.test("social_embed - Instagram extracts stats into statsLine and cleans author & caption", async () => {
+  const bus = new InMemoryCoordBus();
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/embed/captioned/")) {
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }
+    if (url.includes("instagram.com/p/")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="La Provence on Instagram: &quot;Catastrophe naturelle&quot;" />
+            <meta property="og:description" content="3,454 likes, 25 comments - laprovence on December 26, 2026: &quot;La préfecture annonce la reconnaissance.&quot;" />
+            <meta property="og:image" content="https://scontent.cdninstagram.com/pic.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const ig = await service.resolveFromContent("https://www.instagram.com/p/C9abcDEF/");
+  assertEquals(ig?.post.authorName, "La Provence");
+  assertEquals(ig?.post.authorHandle, "laprovence");
+  assertEquals(ig?.post.text, "La préfecture annonce la reconnaissance.");
+  assertEquals(ig?.embed.author.name, "La Provence (@laprovence)");
+  assert(!ig?.embed.description.includes("3,454 likes"));
+  assert(ig?.statsLine?.includes("💬 25"));
+  assert(ig?.statsLine?.includes("❤️ 3.5K"));
+});
+
+Deno.test("social_embed - Threads /embed and Facebook OpenGraph extract clean posts and stats", async () => {
+  const bus = new InMemoryCoordBus();
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("threads.net/@zuck/post/C8xyz123/embed")) {
+      return Promise.resolve(
+        new Response(
+          `<html><body>
+            <div class="BodyTextContainer">Bonjour Threads!<br>Nouvelle mise à jour</div>
+            <img class="MediaImage" src="https://scontent.cdninstagram.com/th.jpg" />
+            <span>42 likes · 7 replies</span>
+          </body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("fb.watch") || url.includes("facebook.com")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Nox Corp | Facebook" />
+            <meta property="og:description" content="1.2K reactions · 45 comments · 12 shares | Publication Facebook publique" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/fb.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([4, 5, 6]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const threads = await service.resolveFromContent("https://www.threads.com/@zuck/post/C8xyz123");
+  assertEquals(threads?.post.platform, "threads");
+  assertEquals(threads?.post.text, "Bonjour Threads!\nNouvelle mise à jour");
+  assert(threads?.statsLine?.includes("❤️ 42"));
+
+  const fb = await service.resolveFromContent("https://fb.watch/abc123XYZ/");
+  assertEquals(fb?.post.platform, "facebook");
+  assertEquals(fb?.post.authorName, "Nox Corp");
+  assertEquals(fb?.post.text, "Publication Facebook publique");
+  assert(fb?.statsLine?.includes("❤️ 1.2K"));
+  assert(fb?.statsLine?.includes("💬 45"));
+  assert(fb?.statsLine?.includes("🔁 12"));
+});

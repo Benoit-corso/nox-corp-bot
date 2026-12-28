@@ -5,6 +5,10 @@ import type { OAuthProviderId } from "../oauth/types.ts";
 import type { RuntimeCoordBus } from "../redis/bus.ts";
 import { PostgresStore } from "./postgres_store.ts";
 import type {
+  DistributedPollDeploymentRecord,
+  DistributedPollRecord,
+  DistributedPollStatus,
+  DistributedPollWithResults,
   GuildConfig,
   NewsFeedRecord,
   ScheduledNewsRecord,
@@ -501,6 +505,83 @@ export class MultiRegionStore implements SentinelStore {
 
   async markScheduledNewsStatus(id: number, status: "published" | "failed"): Promise<void> {
     await this.#primaryState.node.store.markScheduledNewsStatus(id, status);
+  }
+
+  async createPoll(params: {
+    id: string;
+    slug: string;
+    title: string;
+    description: string;
+    options: string[];
+    createdByUserId: string;
+    createdByUsername: string;
+    isPublic: boolean;
+    status: DistributedPollStatus;
+    endsAtIso?: string;
+  }): Promise<DistributedPollRecord> {
+    const poll = await this.#primaryState.node.store.createPoll(params);
+    await this.#recordWriteAndFanOut("polls", (rep) => rep.createPoll(params));
+    return poll;
+  }
+
+  async getPollById(pollId: string): Promise<DistributedPollRecord | undefined> {
+    return await this.#executeRead(["polls"], (s) => s.getPollById(pollId));
+  }
+
+  async getPollBySlug(slug: string): Promise<DistributedPollRecord | undefined> {
+    return await this.#executeRead(["polls"], (s) => s.getPollBySlug(slug));
+  }
+
+  async listPolls(options?: {
+    publicOnly?: boolean;
+    status?: DistributedPollStatus;
+  }): Promise<DistributedPollWithResults[]> {
+    return await this.#executeRead(["polls"], (s) => s.listPolls(options));
+  }
+
+  async updatePollStatus(
+    pollId: string,
+    status: DistributedPollStatus,
+  ): Promise<DistributedPollRecord | undefined> {
+    const updated = await this.#primaryState.node.store.updatePollStatus(pollId, status);
+    if (updated) {
+      await this.#recordWriteAndFanOut("polls", (rep) => rep.updatePollStatus(pollId, status));
+    }
+    return updated;
+  }
+
+  async recordPollDeployment(params: {
+    pollId: string;
+    guildId: string;
+    channelId: string;
+    messageId: string;
+  }): Promise<DistributedPollDeploymentRecord> {
+    const dep = await this.#primaryState.node.store.recordPollDeployment(params);
+    await this.#recordWriteAndFanOut("polls", (rep) => rep.recordPollDeployment(params));
+    return dep;
+  }
+
+  async listPollDeployments(pollId: string): Promise<DistributedPollDeploymentRecord[]> {
+    return await this.#executeRead(["polls"], (s) => s.listPollDeployments(pollId));
+  }
+
+  async castPollVote(params: {
+    pollId: string;
+    discordUserId: string;
+    optionIndex: number;
+    sourceGuildId?: string;
+  }): Promise<{ counts: number[]; totalVotes: number }> {
+    const res = await this.#primaryState.node.store.castPollVote(params);
+    await this.#recordWriteAndFanOut("polls", (rep) => rep.castPollVote(params));
+    return res;
+  }
+
+  async getPollVoteCounts(pollId: string): Promise<{ counts: number[]; totalVotes: number }> {
+    return await this.#executeRead(["polls"], (s) => s.getPollVoteCounts(pollId));
+  }
+
+  async listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
+    return await this.#executeRead(["polls"], (s) => s.listOptedInPollGuilds());
   }
 }
 

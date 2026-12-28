@@ -1,0 +1,64 @@
+import { assertEquals } from "@std/assert";
+import {
+  createDefaultAutomationRules,
+  formatDurationHuman,
+  renderTemplate,
+  sanitizeAutomationRules,
+} from "../mod.ts";
+
+Deno.test("templates - renderTemplate replaces double-brace variables and legacy {user}", () => {
+  const out = renderTemplate(
+    "⚠️ {{user}} ({{username}}) dans {{channel}} sur {{server}} : {{count}} msgs -> {{duration}} [{{rule}}]",
+    {
+      user: "<@123>",
+      username: "Nox",
+      channel: "<#456>",
+      server: "Nox Corp",
+      count: 7,
+      duration: formatDurationHuman(300),
+      rule: "Anti-Spam Niveau 1",
+    },
+  );
+  assertEquals(
+    out,
+    "⚠️ <@123> (Nox) dans <#456> sur Nox Corp : 7 msgs -> 5m [Anti-Spam Niveau 1]",
+  );
+
+  const legacy = renderTemplate("🔊 Salon de {user}", { user: "Nox" });
+  assertEquals(legacy, "🔊 Salon de Nox");
+});
+
+Deno.test("automation - sanitizeAutomationRules validates chained rules and clamps values", () => {
+  const defaults = createDefaultAutomationRules();
+  assertEquals(defaults.length, 2);
+  assertEquals(defaults[1].trigger.parentRuleId, "spam_l1");
+
+  const sanitized = sanitizeAutomationRules([
+    {
+      id: "r1!",
+      name: "Niveau 1",
+      enabled: true,
+      trigger: { type: "spam_messages", threshold: 999, windowSeconds: 5 },
+      action: { type: "timeout", value: 120, messageTemplate: "Stop {{user}}" },
+    },
+    {
+      id: "r2",
+      name: "Niveau 2",
+      enabled: true,
+      trigger: {
+        type: "spam_repeat_strikes",
+        threshold: 2,
+        windowSeconds: 600,
+        parentRuleId: "r1!",
+      },
+      action: { type: "kick" },
+    },
+  ]);
+
+  assertEquals(sanitized.length, 2);
+  assertEquals(sanitized[0].id, "r1_");
+  assertEquals(sanitized[0].trigger.threshold, 100);
+  assertEquals(sanitized[0].action.type, "timeout");
+  assertEquals(sanitized[0].action.value, 120);
+  assertEquals(sanitized[1].trigger.parentRuleId, "r1_");
+});

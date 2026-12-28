@@ -49,6 +49,7 @@ if (import.meta.main) {
     discordClientSecret: config.discordClientSecret || undefined,
     discordInviteUrl: config.discordInviteUrl || undefined,
     discordApi,
+    botOwnerDiscordId: config.botOwnerDiscordId,
   });
 
   const server = Deno.serve(

@@ -5,6 +5,7 @@ import {
   Logger,
   RedisCoordBus,
   StandaloneSocialEmbedService,
+  XTokenManager,
 } from "@sentinel/shared";
 import { createSentinelDiscordenoBot, DiscordenoAdapter } from "./discord/discordeno_adapter.ts";
 import { SentinelBotEngine } from "./engine.ts";
@@ -21,11 +22,23 @@ if (import.meta.main) {
   });
   const adapter = new DiscordenoAdapter();
 
+  const xTokenManager = config.xRefreshToken || config.xBearerToken
+    ? new XTokenManager({
+      clientId: config.xClientId,
+      clientSecret: config.xClientSecret,
+      initialRefreshToken: config.xRefreshToken,
+      staticBearerToken: config.xBearerToken,
+      bus,
+      logger,
+    })
+    : undefined;
+
   const socialEmbedService = new StandaloneSocialEmbedService({
     bus,
     portalBaseUrl: config.portalBaseUrl,
     maxUploadBytes: config.mediaMaxUploadBytes,
     xBearerToken: config.xBearerToken,
+    xTokenManager,
     logger,
     translator: createTextTranslator({
       deeplApiKey: config.deeplApiKey,
@@ -40,6 +53,7 @@ if (import.meta.main) {
     portalBaseUrl: config.portalBaseUrl,
     logger,
     socialEmbedService,
+    botOwnerDiscordId: config.botOwnerDiscordId,
   });
 
   await engine.initSubscriptions();

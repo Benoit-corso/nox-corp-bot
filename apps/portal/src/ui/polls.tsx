@@ -1,0 +1,327 @@
+import type { DashboardSession, DistributedPollWithResults } from "@sentinel/shared";
+import { NoxShell, renderNoxPage } from "./shell.tsx";
+
+function PollCard(props: {
+  poll: DistributedPollWithResults;
+  session?: DashboardSession;
+  isOwner: boolean;
+  detailed?: boolean;
+}) {
+  const { poll, session, isOwner } = props;
+  const isActive = poll.status === "active";
+  const isPending = poll.status === "pending_approval";
+
+  const statusBadge = isActive
+    ? <span class="nox-badge nox-badge-sage">● LIVE</span>
+    : isPending
+    ? <span class="nox-badge nox-badge-amber">⏳ Validation Dev</span>
+    : <span class="nox-badge">🔒 Clôturé</span>;
+
+  return (
+    <article class="nox-card" style="display:flex;flex-direction:column;gap:1rem;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+        <div style="space-y:0.25rem;">
+          <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.4rem;">
+            {statusBadge}
+            <span class="nox-mono" style="font-size:0.75rem;color:var(--nox-text-muted);">
+              {poll.totalVotes} vote(s) · {poll.guildCount} communauté(s)
+            </span>
+          </div>
+          <h2 style="margin:0;font-size:1.25rem;font-weight:700;">
+            <a href={`/polls/${poll.slug}`} style="hover:underline;">{poll.title}</a>
+          </h2>
+          {poll.description && (
+            <p
+              class="nox-serif"
+              style="margin:0.4rem 0 0;color:var(--nox-text-secondary);font-size:0.95rem;"
+            >
+              {poll.description}
+            </p>
+          )}
+        </div>
+        <span class="nox-mono" style="font-size:0.75rem;color:var(--nox-text-muted);">
+          par {poll.createdByUsername}
+        </span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:0.75rem;">
+        {poll.options.map((opt, idx) => {
+          const cnt = poll.counts[idx] ?? 0;
+          const pct = poll.totalVotes > 0 ? Math.round((cnt / poll.totalVotes) * 100) : 0;
+          return (
+            <div key={idx} style="display:flex;flex-direction:column;gap:0.35rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;font-size:0.875rem;">
+                <span style="font-weight:600;">{opt}</span>
+                <div style="display:flex;align-items:center;gap:0.6rem;">
+                  <span class="nox-mono" style="font-size:0.78rem;color:var(--nox-text-secondary);">
+                    {pct}% ({cnt})
+                  </span>
+                  {isActive && session && (
+                    <button
+                      type="button"
+                      class="nox-btn nox-btn-sage poll-vote-btn"
+                      data-poll-id={poll.id}
+                      data-option-index={String(idx)}
+                      style="padding:0.25rem 0.65rem;font-size:0.75rem;"
+                    >
+                      Voter
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div class="nox-poll-bar-track">
+                <div class="nox-poll-bar-fill" style={`width:${pct}%;`}></div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding-top:0.5rem;border-top:1px solid var(--nox-border);">
+        <div style="font-size:0.78rem;color:var(--nox-text-muted);">
+          {isActive && !session && (
+            <a
+              href={`/auth/discord/login?next=${encodeURIComponent(`/polls/${poll.slug}`)}`}
+              style="color:var(--nox-accent-amber);"
+            >
+              Connectez-vous via Discord pour voter en ligne →
+            </a>
+          )}
+          {isActive && session && (
+            <span>1 compte Discord = 1 vote unique synchronisé sur tous les serveurs.</span>
+          )}
+        </div>
+
+        {isOwner && (
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            {isPending && (
+              <button
+                type="button"
+                class="nox-btn nox-btn-primary poll-approve-btn"
+                data-poll-id={poll.id}
+                style="padding:0.35rem 0.8rem;font-size:0.78rem;"
+              >
+                ✓ Valider &amp; Diffuser
+              </button>
+            )}
+            {isActive && (
+              <button
+                type="button"
+                class="nox-btn nox-btn-danger poll-close-btn"
+                data-poll-id={poll.id}
+                style="padding:0.35rem 0.8rem;font-size:0.78rem;"
+              >
+                Clôturer
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function renderPollsPage(params: {
+  polls: DistributedPollWithResults[];
+  pendingPolls: DistributedPollWithResults[];
+  session?: DashboardSession;
+  isOwner: boolean;
+  singlePoll?: DistributedPollWithResults;
+}): Response {
+  const { polls, pendingPolls, session, isOwner, singlePoll } = params;
+
+  return renderNoxPage(
+    <NoxShell
+      title={singlePoll ? singlePoll.title : "Sondages Distribués"}
+      activeNav="polls"
+      session={session}
+    >
+      <div style="display:flex;flex-direction:column;gap:2rem;">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+          <div>
+            <span class="nox-badge nox-badge-amber" style="margin-bottom:0.6rem;">
+              PANEL MULTI-COMMUNAUTÉS
+            </span>
+            <h1 style="margin:0;font-size:2rem;font-weight:700;">
+              {singlePoll ? singlePoll.title : "Sondages Distribués"}
+            </h1>
+            <p style="margin:0.4rem 0 0;color:var(--nox-text-secondary);font-size:0.95rem;">
+              Consultations synchronisées en temps réel sur l'ensemble des serveurs Discord
+              participants.
+            </p>
+          </div>
+          {singlePoll && <a href="/polls" class="nox-btn">← Tous les sondages</a>}
+        </div>
+
+        {isOwner && !singlePoll && (
+          <section class="nox-card-elevated" style="display:flex;flex-direction:column;gap:1rem;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <h2 style="margin:0;font-size:1.05rem;font-weight:700;">
+                Validation &amp; Diffusion Dev
+              </h2>
+              <span class="nox-badge nox-badge-sage">Compte Développeur</span>
+            </div>
+
+            {pendingPolls.length > 0 && (
+              <div style="display:flex;flex-direction:column;gap:0.75rem;">
+                {pendingPolls.map((p) => (
+                  <PollCard key={p.id} poll={p} session={session} isOwner />
+                ))}
+              </div>
+            )}
+
+            <form id="nox-create-poll-form" style="display:flex;flex-direction:column;gap:0.85rem;">
+              <div class="nox-grid-2">
+                <div>
+                  <label class="nox-label">Question du sondage</label>
+                  <input
+                    type="text"
+                    name="title"
+                    required
+                    placeholder="Ex: Quelle fonctionnalité prioriser pour Sentinel ?"
+                    class="nox-input"
+                  />
+                </div>
+                <div>
+                  <label class="nox-label">Options (séparées par |, max 5)</label>
+                  <input
+                    type="text"
+                    name="options"
+                    required
+                    placeholder="Option A | Option B | Option C"
+                    class="nox-input"
+                  />
+                </div>
+              </div>
+              <div>
+                <label class="nox-label">Description (optionnel)</label>
+                <input
+                  type="text"
+                  name="description"
+                  placeholder="Contexte affiché sur Discord et sur la page publique"
+                  class="nox-input"
+                />
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+                <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.85rem;color:var(--nox-text-secondary);">
+                  <input type="checkbox" name="is_public" value="1" checked />
+                  Afficher sur l'onglet public du site
+                </label>
+                <button type="submit" class="nox-btn nox-btn-primary">
+                  Diffuser immédiatement sur tous les serveurs
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {singlePoll
+          ? <PollCard poll={singlePoll} session={session} isOwner={isOwner} detailed />
+          : polls.length === 0
+          ? (
+            <div
+              class="nox-card"
+              style="text-align:center;padding:3rem;color:var(--nox-text-secondary);"
+            >
+              Aucun sondage distribué n'a encore été publié.
+            </div>
+          )
+          : (
+            <div style="display:flex;flex-direction:column;gap:1.25rem;">
+              {polls.map((p) => (
+                <PollCard key={p.id} poll={p} session={session} isOwner={isOwner} />
+              ))}
+            </div>
+          )}
+      </div>
+
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `
+(function() {
+  var csrf = ${JSON.stringify(session?.csrfToken ?? "")};
+  document.querySelectorAll('.poll-vote-btn').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var pollId = btn.getAttribute('data-poll-id');
+      var optionIndex = Number(btn.getAttribute('data-option-index'));
+      var res = await fetch('/api/polls/' + encodeURIComponent(pollId) + '/vote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ optionIndex: optionIndex, csrfToken: csrf })
+      });
+      if (res.ok) {
+        window.noxToast('Vote enregistré et synchronisé !');
+        setTimeout(function() { location.reload(); }, 600);
+      } else {
+        window.noxToast('Impossible d\\'enregistrer le vote.', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('.poll-approve-btn').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var pollId = btn.getAttribute('data-poll-id');
+      var res = await fetch('/api/polls/' + encodeURIComponent(pollId) + '/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csrfToken: csrf })
+      });
+      if (res.ok) {
+        window.noxToast('Sondage validé et diffusé aux serveurs !');
+        setTimeout(function() { location.reload(); }, 600);
+      } else {
+        window.noxToast('Erreur lors de la validation.', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('.poll-close-btn').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var pollId = btn.getAttribute('data-poll-id');
+      var res = await fetch('/api/polls/' + encodeURIComponent(pollId) + '/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csrfToken: csrf })
+      });
+      if (res.ok) {
+        window.noxToast('Sondage clôturé.', 'warning');
+        setTimeout(function() { location.reload(); }, 600);
+      } else {
+        window.noxToast('Erreur lors de la clôture.', 'error');
+      }
+    });
+  });
+
+  var createForm = document.getElementById('nox-create-poll-form');
+  if (createForm) {
+    createForm.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      var fd = new FormData(createForm);
+      var payload = {
+        title: String(fd.get('title') || ''),
+        options: String(fd.get('options') || '').split('|').map(function(s) { return s.trim(); }).filter(Boolean),
+        description: String(fd.get('description') || ''),
+        isPublic: fd.get('is_public') === '1',
+        csrfToken: csrf
+      };
+      var res = await fetch('/api/polls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        window.noxToast('Sondage créé et diffusé !');
+        setTimeout(function() { location.reload(); }, 600);
+      } else {
+        var err = await res.json().catch(function() { return {}; });
+        window.noxToast(err.error || 'Erreur lors de la création du sondage.', 'error');
+      }
+    });
+  }
+})();
+`,
+        }}
+      />
+    </NoxShell>,
+  );
+}

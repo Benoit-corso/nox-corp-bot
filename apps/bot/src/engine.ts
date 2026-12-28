@@ -1,15 +1,25 @@
 import {
+  type AutomationRule,
   computeFeedItemHash,
+  type DistributedPollRecord,
+  formatDurationHuman,
   generateOpaqueToken,
+  type GuildConfig,
   type Logger,
   parseSyndicationFeed,
+  renderTemplate,
   type ResolvedSocialEmbed,
   type RuntimeCoordBus,
   type SentinelEvent,
   type SentinelStore,
   StandaloneSocialEmbedService,
 } from "@sentinel/shared";
-import type { BotButtonSpec, BotFileAttachment, DiscordAdapter } from "./discord/adapter.ts";
+import type {
+  BotButtonSpec,
+  BotEmbed,
+  BotFileAttachment,
+  DiscordAdapter,
+} from "./discord/adapter.ts";
 import { evaluateIncomingMember } from "./modules/gatekeeper/evaluator.ts";
 
 export interface BotEngineDependencies {
@@ -19,6 +29,7 @@ export interface BotEngineDependencies {
   portalBaseUrl: string;
   logger: Logger;
   socialEmbedService?: StandaloneSocialEmbedService;
+  botOwnerDiscordId?: string;
 }
 
 export interface IncomingMemberEvent {
@@ -102,6 +113,8 @@ export class SentinelBotEngine {
   readonly #portalBaseUrl: string;
   readonly #logger: Logger;
   readonly #socialEmbedService: StandaloneSocialEmbedService;
+  readonly #botOwnerDiscordId?: string;
+  readonly #pollRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(deps: BotEngineDependencies) {
     this.#store = deps.store;
@@ -109,6 +122,7 @@ export class SentinelBotEngine {
     this.#discord = deps.discord;
     this.#portalBaseUrl = deps.portalBaseUrl.replace(/\/+$/, "");
     this.#logger = deps.logger;
+    this.#botOwnerDiscordId = deps.botOwnerDiscordId;
     this.#socialEmbedService = deps.socialEmbedService ??
       new StandaloneSocialEmbedService({
         bus: deps.bus,
@@ -191,6 +205,16 @@ export class SentinelBotEngine {
         rolePingId: event.rolePingId,
         sourceLabel: event.sourceName,
       });
+      return;
+    }
+
+    if (event.type === "poll.deploy") {
+      await this.deployDistributedPoll(event.pollId);
+      return;
+    }
+
+    if (event.type === "poll.updated" || event.type === "poll.closed") {
+      await this.refreshDistributedPoll(event.pollId);
     }
   }
 
@@ -312,55 +336,8 @@ export class SentinelBotEngine {
     const cfg = await this.#store.getGuildConfig(event.guildId);
 
     if (cfg.antiSpamEnabled && !event.isStaff) {
-      const msgCount = await this.#bus.recordSpamMessageAndCount(
-        event.guildId,
-        event.authorId,
-        cfg.antiSpamWindowSeconds,
-      );
-      if (msgCount > cfg.antiSpamMaxMessages) {
-        await this.#discord.deleteMessage(
-          event.channelId,
-          event.messageId,
-          "Sentinel Anti-Spam",
-        ).catch(() => {});
-
-        if (cfg.antiSpamAction === "timeout_5m") {
-          await this.#discord.timeoutMember(
-            event.guildId,
-            event.authorId,
-            5 * 60_000,
-            "Sentinel Anti-Spam (5m timeout)",
-          ).catch(() => {});
-        } else if (cfg.antiSpamAction === "quarantine" && cfg.quarantineRoleId) {
-          await this.#discord.addRole(
-            event.guildId,
-            event.authorId,
-            cfg.quarantineRoleId,
-            "Sentinel Anti-Spam quarantine",
-          ).catch(() => {});
-        } else {
-          await this.#discord.sendMessage(event.channelId, {
-            content:
-              `⚠️ <@${event.authorId}>, merci de ralentir vos envois (protection anti-spam).`,
-          }).catch(() => {});
-        }
-
-        if (cfg.modLogChannelId) {
-          await this.#discord.sendMessage(cfg.modLogChannelId, {
-            embeds: [
-              {
-                title: "Anti-Spam déclenché",
-                description: `Membre : <@${event.authorId}> (\`${event.authorId}\`)\n` +
-                  `Salon : <#${event.channelId}>\n` +
-                  `Action : \`${cfg.antiSpamAction}\` (${msgCount} msgs / ${cfg.antiSpamWindowSeconds}s)`,
-                color: 0xf97316,
-                timestampIso: new Date().toISOString(),
-              },
-            ],
-          }).catch(() => {});
-        }
-        return;
-      }
+      const triggered = await this.#evaluateAutomationRules(event, cfg);
+      if (triggered) return;
     }
 
     if (!event.content.trim() || !cfg.linkFixerEnabled) return;
@@ -455,9 +432,15 @@ export class SentinelBotEngine {
         cfg.dynamicVoiceLobbyChannelId &&
         event.newChannelId === cfg.dynamicVoiceLobbyChannelId
       ) {
-        const channelName = (cfg.dynamicVoiceNameTemplate || "🔊 Salon de {user}")
-          .replace("{user}", event.username)
-          .slice(0, 90);
+        const channelName = renderTemplate(
+          cfg.dynamicVoiceNameTemplate || "🔊 Salon de {{username}}",
+          {
+            user: event.username,
+            username: event.username,
+            channel: event.newChannelId,
+            server: event.guildId,
+          },
+        ).slice(0, 90);
 
         const createdId = await this.#discord.createVoiceChannel({
           guildId: event.guildId,
@@ -477,6 +460,45 @@ export class SentinelBotEngine {
   // ===========================================================================
   async handleButtonInteraction(event: ButtonOrSelectInteractionEvent): Promise<void> {
     if (!event.guildId) return;
+
+    // 0. Bouton Sondage Distribué : enregistrer le vote unique et actualiser les serveurs
+    if (event.customId.startsWith("poll:vote:")) {
+      const parts = event.customId.split(":");
+      const pollId = parts[2];
+      const optionIndex = Number(parts[3]);
+      if (!pollId || Number.isNaN(optionIndex)) return;
+
+      const poll = await this.#store.getPollById(pollId);
+      if (!poll || poll.status !== "active") {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Ce sondage est clôturé ou introuvable.",
+        });
+        return;
+      }
+
+      if (optionIndex < 0 || optionIndex >= poll.options.length) return;
+
+      await this.#store.castPollVote({
+        pollId,
+        discordUserId: event.userId,
+        optionIndex,
+        sourceGuildId: event.guildId,
+      });
+
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: true,
+        content: `✅ Vote enregistré pour **${poll.options[optionIndex]}** !`,
+      });
+
+      await this.#bus.publishEvent({ type: "poll.updated", pollId });
+      await this.refreshDistributedPoll(pollId);
+      return;
+    }
 
     // 1. Bouton Gatekeeper : générer un lien OAuth personnel à usage unique
     if (event.customId === "gatekeeper:verify") {
@@ -665,6 +687,17 @@ export class SentinelBotEngine {
         });
 
         const staffPing = cfg.staffRoleId ? `<@&${cfg.staffRoleId}>` : "";
+        const ticketIntro = renderTemplate(
+          cfg.ticketWelcomeTemplate ||
+            "Bonjour {{user}}, votre ticket ({{category}}) **{{subject}}** a été créé.",
+          {
+            user: `<@${event.userId}>`,
+            username: event.username,
+            channel: `<#${threadId}>`,
+            category,
+            subject,
+          },
+        );
         await this.#discord.sendMessage(threadId, {
           content: `<@${event.userId}> ${staffPing}`.trim(),
           allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
@@ -672,8 +705,10 @@ export class SentinelBotEngine {
             {
               title: `Ticket #${ticket.id} — ${subject}`,
               description:
-                `**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>\n\n${description}`,
-              color: 0x5865f2,
+                `${ticketIntro}\n\n**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>${
+                  description ? `\n\n${description}` : ""
+                }`,
+              color: 0xeab308,
               timestampIso: ticket.createdAtIso,
             },
           ],
@@ -1250,7 +1285,7 @@ export class SentinelBotEngine {
           ? event.options.channel
           : event.channelId;
         const limit = typeof event.options.amount === "number"
-          ? Math.min(100, Math.max(1, Math.trunc(event.options.amount)))
+          ? Math.min(1000, Math.max(1, Math.trunc(event.options.amount)))
           : undefined;
         const includePinned = Boolean(event.options.include_pinned);
 
@@ -1276,6 +1311,421 @@ export class SentinelBotEngine {
             "❌ Impossible de supprimer les messages (vérifiez la permission `Gérer les messages` du bot).",
         });
       }
+      return;
     }
+
+    // 6. /poll <create|list|close> — Sondages distribués multi-communautés
+    if (event.commandName === "poll") {
+      if (event.subcommand === "list") {
+        const polls = await this.#store.listPolls({ status: "active" });
+        const summary = polls.length === 0 ? "Aucun sondage distribué actif pour le moment." : polls
+          .map((p) =>
+            `- **${p.title}** (\`${p.slug}\`) — **${p.totalVotes}** vote(s) sur **${p.guildCount}** serveur(s) — ${this.#portalBaseUrl}/polls/${p.slug}`
+          )
+          .join("\n");
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: summary,
+        });
+        return;
+      }
+
+      if (event.subcommand === "close") {
+        if (this.#botOwnerDiscordId && event.userId !== this.#botOwnerDiscordId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "⛔ Seul le développeur du bot peut clôturer un sondage distribué.",
+          });
+          return;
+        }
+        const key = String(event.options.poll_id ?? "").trim();
+        const found = (await this.#store.getPollById(key)) ??
+          (await this.#store.getPollBySlug(key));
+        if (!found) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Sondage introuvable.",
+          });
+          return;
+        }
+        await this.#store.updatePollStatus(found.id, "closed");
+        await this.#bus.publishEvent({ type: "poll.closed", pollId: found.id });
+        await this.refreshDistributedPoll(found.id);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: `🔒 Sondage **${found.title}** clôturé sur tous les serveurs.`,
+        });
+        return;
+      }
+
+      if (event.subcommand === "create") {
+        const title = String(event.options.title ?? "").trim().slice(0, 140);
+        const rawOpts = String(event.options.options ?? "")
+          .split("|")
+          .map((o) => o.trim())
+          .filter(Boolean)
+          .slice(0, 5);
+        if (!title || rawOpts.length < 2) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Indiquez un titre et au moins 2 choix séparés par `|` (ex: `Oui | Non`).",
+          });
+          return;
+        }
+
+        const isOwner = Boolean(
+          this.#botOwnerDiscordId && event.userId === this.#botOwnerDiscordId,
+        );
+        const status = isOwner ? "active" : "pending_approval";
+        const id = generateOpaqueToken(10);
+        const slugBase = title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 36);
+        const slug = `${slugBase || "sondage"}-${id.slice(0, 6)}`;
+        const isPublic = event.options.is_public !== false;
+
+        const poll = await this.#store.createPoll({
+          id,
+          slug,
+          title,
+          description: typeof event.options.description === "string"
+            ? event.options.description.trim()
+            : "",
+          options: rawOpts,
+          createdByUserId: event.userId,
+          createdByUsername: event.username,
+          isPublic,
+          status,
+        });
+
+        if (isOwner) {
+          const deployed = await this.deployDistributedPoll(poll.id, {
+            guildId: event.guildId,
+            channelId: event.channelId,
+          });
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `✅ Sondage validé et diffusé sur **${deployed}** serveur(s) !\n🔗 Page publique : ${this.#portalBaseUrl}/polls/${poll.slug}`,
+          });
+        } else {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `🕒 Sondage soumis pour validation Dev (\`${poll.slug}\`). Une fois validé sur ${this.#portalBaseUrl}/polls, il sera diffusé sur les serveurs participants.`,
+          });
+        }
+      }
+    }
+  }
+
+  // ===========================================================================
+  // Moteur réutilisable Trigger -> Action & Value (chaînable)
+  // ===========================================================================
+  async #evaluateAutomationRules(
+    event: IncomingMessageEvent,
+    cfg: GuildConfig,
+  ): Promise<boolean> {
+    const enabledRootRules = (cfg.automationRules ?? []).filter(
+      (r) => r.enabled && !r.trigger.parentRuleId && r.trigger.type !== "spam_repeat_strikes",
+    );
+
+    // Rétrocompatibilité si aucune règle racine active n'est définie
+    if (enabledRootRules.length === 0) {
+      const msgCount = await this.#bus.recordSpamMessageAndCount(
+        event.guildId!,
+        event.authorId,
+        cfg.antiSpamWindowSeconds,
+      );
+      if (msgCount <= cfg.antiSpamMaxMessages) return false;
+
+      const legacyRule: AutomationRule = {
+        id: "spam_legacy",
+        name: "Anti-Spam",
+        enabled: true,
+        trigger: {
+          type: "spam_messages",
+          threshold: cfg.antiSpamMaxMessages,
+          windowSeconds: cfg.antiSpamWindowSeconds,
+        },
+        action: {
+          type: cfg.antiSpamAction === "timeout_5m" ? "timeout" : cfg.antiSpamAction,
+          value: cfg.antiSpamAction === "timeout_5m" ? 300 : 0,
+        },
+      };
+      await this.#executeRuleAction(event, cfg, legacyRule, msgCount);
+      return true;
+    }
+
+    let anyTriggered = false;
+    for (const rule of enabledRootRules) {
+      let count = 0;
+      if (rule.trigger.type === "spam_messages") {
+        count = await this.#bus.recordRuleTriggerAndCount(
+          event.guildId!,
+          event.authorId,
+          `msg:${rule.id}`,
+          rule.trigger.windowSeconds,
+        );
+      } else if (rule.trigger.type === "mention_flood") {
+        const mentions = (event.content.match(/<@!?\d+>/g) ?? []).length;
+        if (mentions === 0) continue;
+        count = mentions;
+        if (mentions <= rule.trigger.threshold) {
+          count = await this.#bus.recordRuleTriggerAndCount(
+            event.guildId!,
+            event.authorId,
+            `mentions:${rule.id}`,
+            rule.trigger.windowSeconds,
+          );
+        }
+      } else if (rule.trigger.type === "link_flood") {
+        if (!/https?:\/\//i.test(event.content)) continue;
+        count = await this.#bus.recordRuleTriggerAndCount(
+          event.guildId!,
+          event.authorId,
+          `links:${rule.id}`,
+          rule.trigger.windowSeconds,
+        );
+      }
+
+      if (count > rule.trigger.threshold) {
+        anyTriggered = true;
+        await this.#executeRuleAction(event, cfg, rule, count);
+        await this.#triggerChainedRules(event, cfg, rule.id);
+      }
+    }
+
+    return anyTriggered;
+  }
+
+  async #triggerChainedRules(
+    event: IncomingMessageEvent,
+    cfg: GuildConfig,
+    parentRuleId: string,
+  ): Promise<void> {
+    const children = (cfg.automationRules ?? []).filter(
+      (r) =>
+        r.enabled &&
+        r.trigger.type === "spam_repeat_strikes" &&
+        r.trigger.parentRuleId === parentRuleId,
+    );
+
+    for (const child of children) {
+      const strikes = await this.#bus.recordRuleTriggerAndCount(
+        event.guildId!,
+        event.authorId,
+        `strike:${child.id}`,
+        child.trigger.windowSeconds,
+      );
+      if (strikes >= child.trigger.threshold) {
+        await this.#executeRuleAction(event, cfg, child, strikes);
+        await this.#triggerChainedRules(event, cfg, child.id);
+      }
+    }
+  }
+
+  async #executeRuleAction(
+    event: IncomingMessageEvent,
+    cfg: GuildConfig,
+    rule: AutomationRule,
+    count: number,
+  ): Promise<void> {
+    const guildId = event.guildId!;
+    const durationSeconds = rule.action.value ?? 300;
+    const durationText = formatDurationHuman(durationSeconds);
+    const renderedMsg = renderTemplate(
+      rule.action.messageTemplate ||
+        "⚠️ {{user}}, action **{{rule}}** déclenchée dans {{channel}}.",
+      {
+        user: `<@${event.authorId}>`,
+        username: event.authorDisplayName,
+        channel: `<#${event.channelId}>`,
+        server: guildId,
+        count,
+        duration: durationText,
+        rule: rule.name,
+      },
+    );
+
+    await this.#discord.deleteMessage(
+      event.channelId,
+      event.messageId,
+      `Sentinel Rule: ${rule.name}`,
+    ).catch(() => {});
+
+    if (rule.action.type === "timeout") {
+      await this.#discord.timeoutMember(
+        guildId,
+        event.authorId,
+        Math.max(5, durationSeconds) * 1000,
+        `Sentinel Rule: ${rule.name}`,
+      ).catch(() => {});
+      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+    } else if (rule.action.type === "quarantine" && cfg.quarantineRoleId) {
+      await this.#discord.addRole(
+        guildId,
+        event.authorId,
+        cfg.quarantineRoleId,
+        `Sentinel Rule: ${rule.name}`,
+      ).catch(() => {});
+      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+    } else if (rule.action.type === "kick") {
+      await this.#discord.kickMember(guildId, event.authorId, `Sentinel Rule: ${rule.name}`)
+        .catch(() => {});
+    } else if (rule.action.type === "ban") {
+      await this.#discord.banMember(guildId, event.authorId, `Sentinel Rule: ${rule.name}`)
+        .catch(() => {});
+    } else if (rule.action.type === "log_channel" && rule.action.targetChannelId) {
+      await this.#discord.sendMessage(rule.action.targetChannelId, { content: renderedMsg })
+        .catch(() => {});
+    } else {
+      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+    }
+
+    if (cfg.modLogChannelId) {
+      await this.#discord.sendMessage(cfg.modLogChannelId, {
+        embeds: [
+          {
+            title: `Règle déclenchée — ${rule.name}`,
+            description: `Membre : <@${event.authorId}> (\`${event.authorId}\`)\n` +
+              `Salon : <#${event.channelId}>\n` +
+              `Action : \`${rule.action.type}\`${
+                rule.action.value ? ` (${durationText})` : ""
+              } · Déclencheur : \`${count}\``,
+            color: 0xeab308,
+            timestampIso: new Date().toISOString(),
+          },
+        ],
+      }).catch(() => {});
+    }
+  }
+
+  // ===========================================================================
+  // Sondages Distribués Multi-Serveurs
+  // ===========================================================================
+  async deployDistributedPoll(
+    pollId: string,
+    fallbackTarget?: { guildId: string; channelId: string },
+  ): Promise<number> {
+    const poll = await this.#store.getPollById(pollId);
+    if (!poll || poll.status !== "active") return 0;
+
+    const optedIn = await this.#store.listOptedInPollGuilds();
+    const targets = new Map<string, string>();
+    for (const entry of optedIn) {
+      targets.set(entry.guildId, entry.channelId);
+    }
+    if (fallbackTarget && !targets.has(fallbackTarget.guildId)) {
+      targets.set(fallbackTarget.guildId, fallbackTarget.channelId);
+    }
+
+    const { counts, totalVotes } = await this.#store.getPollVoteCounts(pollId);
+    const payload = this.#buildPollMessagePayload(poll, counts, totalVotes, targets.size);
+
+    let deployedCount = 0;
+    for (const [guildId, channelId] of targets.entries()) {
+      try {
+        const messageId = await this.#discord.sendMessage(channelId, payload);
+        await this.#store.recordPollDeployment({
+          pollId: poll.id,
+          guildId,
+          channelId,
+          messageId,
+        });
+        deployedCount++;
+      } catch (err) {
+        this.#logger.warn("Failed to deploy distributed poll to guild", {
+          pollId: poll.id,
+          guildId,
+          channelId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return deployedCount;
+  }
+
+  async refreshDistributedPoll(pollId: string): Promise<void> {
+    const existingTimer = this.#pollRefreshTimers.get(pollId);
+    if (existingTimer) clearTimeout(existingTimer);
+
+    const poll = await this.#store.getPollById(pollId);
+    if (!poll) return;
+    const deployments = await this.#store.listPollDeployments(pollId);
+    if (deployments.length === 0) return;
+
+    const { counts, totalVotes } = await this.#store.getPollVoteCounts(pollId);
+    const payload = this.#buildPollMessagePayload(poll, counts, totalVotes, deployments.length);
+
+    for (const dep of deployments) {
+      await this.#discord.editMessage(dep.channelId, dep.messageId, payload).catch(() => {});
+    }
+  }
+
+  #buildPollMessagePayload(
+    poll: DistributedPollRecord,
+    counts: number[],
+    totalVotes: number,
+    guildCount: number,
+  ): { embeds: BotEmbed[]; buttons: BotButtonSpec[] } {
+    const isClosed = poll.status !== "active";
+    const lines = poll.options.map((opt, idx) => {
+      const cnt = counts[idx] ?? 0;
+      const pct = totalVotes > 0 ? Math.round((cnt / totalVotes) * 100) : 0;
+      const filled = Math.round(pct / 10);
+      const bar = "█".repeat(filled) + "░".repeat(10 - filled);
+      return `**${idx + 1}. ${opt}**\n\`${bar}\` **${pct}%** (${cnt} vote${cnt > 1 ? "s" : ""})`;
+    });
+
+    const headerDesc = poll.description ? `${poll.description}\n\n` : "";
+    const embed: BotEmbed = {
+      title: `${isClosed ? "🔒 [CLÔTURÉ] " : "📊 "}${poll.title}`,
+      description: `${headerDesc}${lines.join("\n\n")}`,
+      url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
+      color: isClosed ? 0x6e6c66 : 0xeab308,
+      footerText:
+        `Sondage distribué · ${totalVotes} vote(s) · ${guildCount} communauté(s) · 1 compte = 1 vote`,
+      timestampIso: poll.createdAtIso,
+    };
+
+    const buttons: BotButtonSpec[] = isClosed
+      ? [{
+        label: "Voir les résultats en ligne",
+        style: "link",
+        url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
+        emojiName: "📊",
+      }]
+      : [
+        ...poll.options.slice(0, 4).map((opt, idx) => ({
+          customId: `poll:vote:${poll.id}:${idx}`,
+          label: `${idx + 1}. ${opt}`.slice(0, 80),
+          style: "primary" as const,
+        })),
+        {
+          label: "Page publique",
+          style: "link" as const,
+          url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
+          emojiName: "🌐",
+        },
+      ];
+
+    return { embeds: [embed], buttons };
   }
 }

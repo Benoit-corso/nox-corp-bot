@@ -49,6 +49,7 @@ let cachedGuestToken: { token: string; expiresAt: number } | undefined;
 
 export interface ExtractXPostOptions {
   bearerToken?: string;
+  getAccessToken?: (forceRefresh?: boolean) => Promise<string | undefined>;
   logger?: Logger;
 }
 
@@ -145,9 +146,10 @@ function decodeHtmlEntities(input: string): string {
 async function extractViaXApiV2(
   tweetId: string,
   canonicalUrl: string,
-  bearerToken: string,
+  initialToken: string,
   fetchFn: typeof fetch,
   logger?: Logger,
+  getAccessToken?: (forceRefresh?: boolean) => Promise<string | undefined>,
 ): Promise<ExtractedSocialPost | undefined> {
   const params = new URLSearchParams({
     expansions:
@@ -158,12 +160,21 @@ async function extractViaXApiV2(
   });
   const endpoint = `https://api.x.com/2/tweets/${tweetId}?${params.toString()}`;
 
-  const res = await fetchFn(endpoint, {
-    headers: {
-      Authorization: `Bearer ${bearerToken}`,
-      Accept: "application/json",
-    },
-  }).catch(() => undefined);
+  const doRequest = (tok: string) =>
+    fetchFn(endpoint, {
+      headers: {
+        Authorization: `Bearer ${tok}`,
+        Accept: "application/json",
+      },
+    }).catch(() => undefined);
+
+  let res = await doRequest(initialToken);
+  if (res?.status === 401 && getAccessToken) {
+    const refreshed = await getAccessToken(true);
+    if (refreshed) {
+      res = await doRequest(refreshed);
+    }
+  }
 
   if (!res || !res.ok) {
     logger?.warn("X API v2 extraction failed", { tweetId, status: res?.status ?? "network_error" });
@@ -682,13 +693,18 @@ export async function extractXPost(
   fetchFn: typeof fetch = fetch,
   options?: ExtractXPostOptions,
 ): Promise<ExtractedSocialPost | undefined> {
-  if (options?.bearerToken) {
+  const apiToken = options?.getAccessToken
+    ? await options.getAccessToken(false)
+    : options?.bearerToken;
+
+  if (apiToken) {
     const apiPost = await extractViaXApiV2(
       tweetId,
       canonicalUrl,
-      options.bearerToken,
+      apiToken,
       fetchFn,
-      options.logger,
+      options?.logger,
+      options?.getAccessToken,
     );
     if (apiPost) return apiPost;
   }

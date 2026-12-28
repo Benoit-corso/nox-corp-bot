@@ -1,9 +1,12 @@
 import { generateOpaqueToken } from "../crypto.ts";
 import type { Logger } from "../logger.ts";
+import type { XTokenManager } from "../oauth/providers/x_token_manager.ts";
 import type { RuntimeCoordBus } from "../redis/bus.ts";
 import { extractBlueskyPost } from "./extractors/bluesky.ts";
+import { extractFacebookPost } from "./extractors/facebook.ts";
 import { extractMetaOpenGraphPost } from "./extractors/meta_og.ts";
 import { extractRedditPost } from "./extractors/reddit.ts";
+import { extractThreadsPost } from "./extractors/threads.ts";
 import { extractTikTokPost } from "./extractors/tiktok.ts";
 import { extractXPost } from "./extractors/x.ts";
 import { downloadMediaWithLimit } from "./media_downloader.ts";
@@ -15,6 +18,7 @@ const PLATFORM_COLORS: Record<SocialPlatform, number> = {
   x: 0x5865f2,
   instagram: 0xe1306c,
   threads: 0x101010,
+  facebook: 0x1877f2,
   tiktok: 0x00f2ea,
   reddit: 0xff4500,
   bluesky: 0x0085ff,
@@ -24,6 +28,7 @@ const PLATFORM_LABELS: Record<SocialPlatform, string> = {
   x: "X / Twitter",
   instagram: "Instagram",
   threads: "Threads",
+  facebook: "Facebook",
   tiktok: "TikTok",
   reddit: "Reddit",
   bluesky: "Bluesky",
@@ -130,6 +135,7 @@ export interface StandaloneSocialEmbedServiceOptions {
   portalBaseUrl: string;
   maxUploadBytes?: number;
   xBearerToken?: string;
+  xTokenManager?: XTokenManager;
   logger?: Logger;
   translator?: TextTranslator;
   fetchFn?: typeof fetch;
@@ -153,6 +159,7 @@ export class StandaloneSocialEmbedService {
   readonly #portalBaseUrl: string;
   readonly #maxUploadBytes: number;
   readonly #xBearerToken?: string;
+  readonly #xTokenManager?: XTokenManager;
   readonly #logger?: Logger;
   readonly #translator?: TextTranslator;
   readonly #fetchFn: typeof fetch;
@@ -162,6 +169,7 @@ export class StandaloneSocialEmbedService {
     this.#portalBaseUrl = options.portalBaseUrl.replace(/\/+$/, "");
     this.#maxUploadBytes = options.maxUploadBytes ?? 10 * 1024 * 1024;
     this.#xBearerToken = options.xBearerToken;
+    this.#xTokenManager = options.xTokenManager;
     this.#logger = options.logger;
     this.#translator = options.translator;
     this.#fetchFn = options.fetchFn ?? fetch;
@@ -180,6 +188,9 @@ export class StandaloneSocialEmbedService {
     if (first.platform === "x" && first.ids.tweetId) {
       post = await extractXPost(first.ids.tweetId, first.cleanUrl, this.#fetchFn, {
         bearerToken: this.#xBearerToken,
+        getAccessToken: this.#xTokenManager
+          ? (force) => this.#xTokenManager!.getValidAccessToken(force)
+          : undefined,
         logger: this.#logger,
       });
     } else if (first.platform === "bluesky" && first.ids.handleOrDid && first.ids.rkey) {
@@ -193,8 +204,12 @@ export class StandaloneSocialEmbedService {
       post = await extractRedditPost(first.cleanUrl, this.#fetchFn);
     } else if (first.platform === "tiktok") {
       post = await extractTikTokPost(first.cleanUrl, this.#fetchFn);
-    } else if (first.platform === "instagram" || first.platform === "threads") {
-      post = await extractMetaOpenGraphPost(first.platform, first.cleanUrl, this.#fetchFn);
+    } else if (first.platform === "instagram") {
+      post = await extractMetaOpenGraphPost("instagram", first.cleanUrl, this.#fetchFn);
+    } else if (first.platform === "threads") {
+      post = await extractThreadsPost(first.cleanUrl, this.#fetchFn);
+    } else if (first.platform === "facebook") {
+      post = await extractFacebookPost(first.cleanUrl, this.#fetchFn);
     }
 
     if (!post) {

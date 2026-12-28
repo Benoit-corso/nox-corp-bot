@@ -18,16 +18,25 @@ serveur Discord, prête à être auto-hébergée via **Docker Compose**.
     Twitch, YouTube, Reddit, Steam et Meta (voir [OAuth/PROVIDERS.md](OAuth/PROVIDERS.md)).
   - Respect total de la vie privée : aucun token X n'est sauvegardé ; seule une empreinte
     `HMAC-SHA256` poivrée de l'identifiant externe est stockée pour bloquer les doubles comptes.
-- **🔗 Link Fixer par Webhook Transparent** :
-  - Convertit automatiquement `x.com`/`twitter.com` $\rightarrow$ `fixupx.com`, `instagram.com`
-    $\rightarrow$ `kkinstagram.com`, `threads.net`/`threads.com` $\rightarrow$ `threads.moe`,
-    `tiktok.com` $\rightarrow$ `vxtiktok.com`, `reddit.com` $\rightarrow$ `rxddit.com`, `bsky.app`
-    $\rightarrow$ `bskx.app`.
-  - Supprime les paramètres de pistage (`utm_*`, `igsh`, `s`, `t`), ignore les liens entre
-    `<chevrons>` ou dans les blocs de code, et republie via Webhook avec le pseudo et l'avatar de
-    l'auteur (sans ping abusif).
-  - En présence de fichiers uploadés sur le message, bascule en suppression d'embed + réponse pour
-    ne jamais perdre les pièces jointes.
+- **🔗 Embeds Sociaux Autonomes & Link Fixer Transparent** :
+  - Extraction directe sans domaine proxy tiers pour **X / Twitter** (API v2, Guest GraphQL,
+    Syndication, oEmbed), **Instagram** (Reels MP4 + stats en barre inférieure), **Threads**,
+    **Facebook** (`facebook.com`, `fb.watch`, `/share/`), **TikTok**, **Reddit** et **Bluesky**.
+  - Upload adaptatif multi-bitrate (fallback automatique sur variante MP4 <= 10 Mo ou carte
+    OpenGraph `/m/:cardId`), traduction intégrée (`/social <link> <langue>`) et mise en page
+    uniforme (statistiques et lien original en boutons sous le média).
+- **⚙️ Règles Chaînables (`Trigger → Action & Value`) & Variables** :
+  - Moteur d'automatisation modulaire permettant d'enchaîner les sanctions anti-spam (Niveau 1 →
+    Escalade Niveau 2 → ...), avec durées personnalisables et variables `{{user}}`, `{{username}}`,
+    `{{channel}}`, `{{server}}`, `{{count}}`, `{{duration}}`, `{{rule}}`.
+- **📊 Sondages Distribués Multi-Communautés** :
+  - Création via `/poll create` ou depuis le portail web, validation par le développeur
+    (`BOT_OWNER_DISCORD_ID`), diffusion synchronisée sur tous les serveurs opt-in et affichage sur
+    l'onglet public `/polls` (avec vote unique `1 compte Discord = 1 vote`).
+- **🖥️ Console Web SPA — Direction Artistique Nox Corp 2027** :
+  - Portail modulaire sans rechargement sur `discord.nox-corp.net` (palette Obsidienne / Ambre /
+    Carmin / Sauge, zéro bleu), sélecteurs textuels de salons/rôles et notifications toast
+    éphémères.
 - **🎫 Système de Tickets en Fils Privés (`Private Threads`)** :
   - Panneau à menu/boutons par catégorie, ouverture par Modale, limite anti-spam par utilisateur,
     prise en charge staff (`Claim`), ajout/retrait de membres et export automatique des
@@ -106,14 +115,18 @@ Read-Heavy automatique au plus proche par latence RTT** :
    }
    ```
 
-4. **Configurer le serveur Discord** (commandes administrateur) :
-   - `/gatekeeper config` : définir l'âge minimal (ex. `7` jours), l'exigence d'avatar, le rôle de
-     quarantaine, le rôle vérifié et le salon de logs.
-   - `/gatekeeper panel` : publier le bouton de vérification OAuth dans votre salon `#vérification`.
-   - `/ticket setup` : déployer le panneau d'ouverture de tickets et définir le rôle Staff + salon
-     `#ticket-logs`.
-   - `/news feed add` ou `/news publish` : configurer et publier vos actualités.
-   - `/linkfixer config` : activer/désactiver la réécriture par salon ou par plateforme.
+4. **Configurer le serveur Discord** :
+   - Connectez-vous sur votre portail web (`/dashboard`) pour configurer graphiquement tous les
+     modules (Général, Règles & Anti-Spam, Anti-Raid & OAuth, Tickets, Réseaux Sociaux, Salons
+     Vocaux, Sondages).
+   - Commandes Slash disponibles sur Discord :
+     - `/panel verify` · `/panel ticket` — Déployer les panneaux interactifs.
+     - `/raid active:<true|false>` — Activer/désactiver rapidement le Mode Raid.
+     - `/ticket add|remove` — Gérer les participants d'un ticket.
+     - `/news publish|schedule|feed_add|feed_list|feed_remove` — Publier et agréger des actualités.
+     - `/social link:<url> [langue]` — Extraire une publication sociale avec média et traduction.
+     - `/poll create|list|close` — Créer, lister ou clôturer un sondage distribué multi-serveurs.
+     - `/clear [amount] [channel] [include_pinned]` — Nettoyer un salon.
 
 ---
 

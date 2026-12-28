@@ -14,42 +14,41 @@ function PortalLayout({
   statusTone = "neutral",
   children,
 }: PortalLayoutProps) {
-  const accentBorder = statusTone === "success"
-    ? "border-emerald-500/50"
+  const badgeClass = statusTone === "success"
+    ? "nox-badge nox-badge-sage"
     : statusTone === "danger"
-    ? "border-rose-500/50"
-    : "border-indigo-500/40";
+    ? "nox-badge nox-badge-red"
+    : "nox-badge nox-badge-amber";
 
-  const badgeColors = statusTone === "success"
-    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+  const borderAccent = statusTone === "success"
+    ? "border-color: var(--nox-accent-sage-border);"
     : statusTone === "danger"
-    ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-    : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+    ? "border-color: var(--nox-accent-red-border);"
+    : "border-color: var(--nox-border-strong);";
 
   return (
-    <html lang="fr" class="dark">
+    <html lang="fr">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{title} — Sentinel</title>
-        <script src="https://cdn.tailwindcss.com"></script>
+        <title>{title} — Sentinel | Nox Corp</title>
+        <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg" />
+        <link rel="stylesheet" href="/static/nox-portal.css" />
       </head>
-      <body class="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 antialiased">
-        <main
-          class={`w-full max-w-md rounded-2xl bg-slate-900/90 border ${accentBorder} shadow-2xl p-8 space-y-6`}
-        >
-          <div class="space-y-2">
-            <span
-              class={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold border ${badgeColors}`}
-            >
-              {badgeText}
-            </span>
-            <h1 class="text-2xl font-bold tracking-tight text-white">{title}</h1>
+      <body style="display:flex;align-items:center;justify-content:center;padding:1.5rem;">
+        <main class="nox-card" style={`width:100%;max-width:460px;${borderAccent}`}>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.25rem;">
+            <a href="/" class="nox-brand">
+              <img src="/static/brand/nox-logo-mark.svg" alt="Nox Corp" width="28" height="28" />
+              <span>NOX CORP</span>
+            </a>
+            <span class={badgeClass}>{badgeText}</span>
           </div>
-          <div class="text-sm text-slate-300 leading-relaxed space-y-4">
+          <h1 style="font-size:1.5rem;font-weight:700;margin:0 0 1rem 0;">{title}</h1>
+          <div style="font-size:0.92rem;color:var(--nox-text-secondary);line-height:1.6;">
             {children}
           </div>
-          <footer class="pt-4 border-t border-slate-800 text-xs text-slate-500">
+          <footer style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--nox-border);font-size:0.75rem;color:var(--nox-text-muted);">
             Confidentialité garantie : aucun jeton d'accès tiers n'est stocké par ce serveur. Seule
             une empreinte cryptographique irréversible anti-multicompte est vérifiée.
           </footer>

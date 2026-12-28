@@ -45,6 +45,28 @@ const PLATFORM_PATTERNS: PlatformPattern[] = [
     },
   },
   {
+    platform: "facebook",
+    hosts: new Set([
+      "facebook.com",
+      "www.facebook.com",
+      "m.facebook.com",
+      "web.facebook.com",
+      "fb.watch",
+    ]),
+    matchPath: (pathname): Record<string, string> | undefined => {
+      const share = pathname.match(/^\/share\/(p|r|v)\/([A-Za-z0-9_-]+)/i);
+      if (share) return { kind: share[1].toLowerCase(), postId: share[2] };
+      const reel = pathname.match(/^\/(?:reel|reels)\/([A-Za-z0-9_-]+)/i);
+      if (reel) return { kind: "reel", postId: reel[1] };
+      const post = pathname.match(/^\/([^/]+)\/(posts|videos)\/([^/?]+)/i);
+      if (post) return { author: post[1], kind: post[2].toLowerCase(), postId: post[3] };
+      if (/^\/(?:watch|photo)\/?$/i.test(pathname)) return { kind: "watch" };
+      const fbWatch = pathname.match(/^\/([A-Za-z0-9_-]{5,})\/?$/i);
+      if (fbWatch) return { kind: "watch", postId: fbWatch[1] };
+      return undefined;
+    },
+  },
+  {
     platform: "tiktok",
     hosts: new Set(["tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"]),
     matchPath: (pathname): Record<string, string> | undefined => {

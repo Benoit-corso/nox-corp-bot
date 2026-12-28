@@ -1,6 +1,10 @@
 import type { OAuthProviderId } from "../oauth/types.ts";
 import {
   createDefaultGuildConfig,
+  type DistributedPollDeploymentRecord,
+  type DistributedPollRecord,
+  type DistributedPollStatus,
+  type DistributedPollWithResults,
   type GuildConfig,
   type NewsFeedRecord,
   type ScheduledNewsRecord,
@@ -19,9 +23,16 @@ export class InMemoryStore implements SentinelStore {
   readonly #feeds = new Map<number, NewsFeedRecord>();
   readonly #seenFeedItems = new Set<string>(); // `${feedId}:${itemHash}`
   readonly #scheduledNews = new Map<number, ScheduledNewsRecord>();
+  readonly #polls = new Map<string, DistributedPollRecord>();
+  readonly #pollDeployments = new Map<string, DistributedPollDeploymentRecord[]>();
+  readonly #pollVotes = new Map<
+    string,
+    Map<string, { optionIndex: number; sourceGuildId?: string }>
+  >();
   #nextTicketId = 1;
   #nextFeedId = 1;
   #nextScheduledId = 1;
+  #nextDeploymentId = 1;
 
   ping(): Promise<boolean> {
     return Promise.resolve(true);
@@ -49,6 +60,30 @@ export class InMemoryStore implements SentinelStore {
       ...patch,
       guildId,
     };
+    if (
+      patch.automationRules === undefined &&
+      (patch.antiSpamMaxMessages !== undefined ||
+        patch.antiSpamWindowSeconds !== undefined ||
+        patch.antiSpamAction !== undefined)
+    ) {
+      updated.automationRules = updated.automationRules.map((r) =>
+        r.id === "spam_l1"
+          ? {
+            ...r,
+            trigger: {
+              ...r.trigger,
+              threshold: updated.antiSpamMaxMessages,
+              windowSeconds: updated.antiSpamWindowSeconds,
+            },
+            action: {
+              ...r.action,
+              type: updated.antiSpamAction === "timeout_5m" ? "timeout" : updated.antiSpamAction,
+              value: updated.antiSpamAction === "timeout_5m" ? 300 : r.action.value,
+            },
+          }
+          : r
+      );
+    }
     this.#configs.set(guildId, updated);
     return { ...updated };
   }
@@ -277,5 +312,142 @@ export class InMemoryStore implements SentinelStore {
     const found = this.#scheduledNews.get(id);
     if (found) found.status = status;
     return Promise.resolve();
+  }
+
+  createPoll(params: {
+    id: string;
+    slug: string;
+    title: string;
+    description: string;
+    options: string[];
+    createdByUserId: string;
+    createdByUsername: string;
+    isPublic: boolean;
+    status: DistributedPollStatus;
+    endsAtIso?: string;
+  }): Promise<DistributedPollRecord> {
+    const record: DistributedPollRecord = {
+      ...params,
+      options: [...params.options],
+      createdAtIso: new Date().toISOString(),
+    };
+    this.#polls.set(record.id, record);
+    return Promise.resolve({ ...record, options: [...record.options] });
+  }
+
+  getPollById(pollId: string): Promise<DistributedPollRecord | undefined> {
+    const p = this.#polls.get(pollId);
+    return Promise.resolve(p ? { ...p, options: [...p.options] } : undefined);
+  }
+
+  getPollBySlug(slug: string): Promise<DistributedPollRecord | undefined> {
+    for (const p of this.#polls.values()) {
+      if (p.slug === slug) return Promise.resolve({ ...p, options: [...p.options] });
+    }
+    return Promise.resolve(undefined);
+  }
+
+  async listPolls(options?: {
+    publicOnly?: boolean;
+    status?: DistributedPollStatus;
+  }): Promise<DistributedPollWithResults[]> {
+    const result: DistributedPollWithResults[] = [];
+    const sorted = Array.from(this.#polls.values()).sort((a, b) =>
+      b.createdAtIso.localeCompare(a.createdAtIso)
+    );
+    for (const p of sorted) {
+      if (options?.publicOnly && !p.isPublic) continue;
+      if (options?.status && p.status !== options.status) continue;
+      const { counts, totalVotes } = await this.getPollVoteCounts(p.id);
+      const deployments = this.#pollDeployments.get(p.id) ?? [];
+      result.push({
+        ...p,
+        options: [...p.options],
+        counts,
+        totalVotes,
+        guildCount: deployments.length,
+      });
+    }
+    return result;
+  }
+
+  updatePollStatus(
+    pollId: string,
+    status: DistributedPollStatus,
+  ): Promise<DistributedPollRecord | undefined> {
+    const p = this.#polls.get(pollId);
+    if (!p) return Promise.resolve(undefined);
+    p.status = status;
+    return Promise.resolve({ ...p, options: [...p.options] });
+  }
+
+  recordPollDeployment(params: {
+    pollId: string;
+    guildId: string;
+    channelId: string;
+    messageId: string;
+  }): Promise<DistributedPollDeploymentRecord> {
+    const list = this.#pollDeployments.get(params.pollId) ?? [];
+    const filtered = list.filter((d) => d.guildId !== params.guildId);
+    const record: DistributedPollDeploymentRecord = {
+      id: this.#nextDeploymentId++,
+      pollId: params.pollId,
+      guildId: params.guildId,
+      channelId: params.channelId,
+      messageId: params.messageId,
+      deployedAtIso: new Date().toISOString(),
+    };
+    filtered.push(record);
+    this.#pollDeployments.set(params.pollId, filtered);
+    return Promise.resolve({ ...record });
+  }
+
+  listPollDeployments(pollId: string): Promise<DistributedPollDeploymentRecord[]> {
+    return Promise.resolve([...(this.#pollDeployments.get(pollId) ?? [])]);
+  }
+
+  async castPollVote(params: {
+    pollId: string;
+    discordUserId: string;
+    optionIndex: number;
+    sourceGuildId?: string;
+  }): Promise<{ counts: number[]; totalVotes: number }> {
+    let votes = this.#pollVotes.get(params.pollId);
+    if (!votes) {
+      votes = new Map();
+      this.#pollVotes.set(params.pollId, votes);
+    }
+    votes.set(params.discordUserId, {
+      optionIndex: params.optionIndex,
+      sourceGuildId: params.sourceGuildId,
+    });
+    return await this.getPollVoteCounts(params.pollId);
+  }
+
+  getPollVoteCounts(pollId: string): Promise<{ counts: number[]; totalVotes: number }> {
+    const poll = this.#polls.get(pollId);
+    const len = poll?.options.length ?? 0;
+    const counts = new Array<number>(len).fill(0);
+    const votes = this.#pollVotes.get(pollId);
+    let totalVotes = 0;
+    if (votes) {
+      for (const v of votes.values()) {
+        if (v.optionIndex >= 0 && v.optionIndex < len) {
+          counts[v.optionIndex]++;
+          totalVotes++;
+        }
+      }
+    }
+    return Promise.resolve({ counts, totalVotes });
+  }
+
+  listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
+    const out: Array<{ guildId: string; channelId: string }> = [];
+    for (const cfg of this.#configs.values()) {
+      if (cfg.distributedPollsEnabled && cfg.distributedPollsChannelId) {
+        out.push({ guildId: cfg.guildId, channelId: cfg.distributedPollsChannelId });
+      }
+    }
+    return Promise.resolve(out);
   }
 }

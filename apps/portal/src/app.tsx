@@ -13,6 +13,7 @@ import {
   type OAuthProvider,
   type OAuthProviderRegistry,
   type RuntimeCoordBus,
+  sanitizeAutomationRules,
   type SentinelStore,
   verifyHmacSha256Hex,
 } from "@sentinel/shared";
@@ -23,6 +24,7 @@ import {
   renderLandingPage,
 } from "./ui/dashboard.tsx";
 import { renderHtmlPage } from "./ui/layout.tsx";
+import { renderPollsPage } from "./ui/polls.tsx";
 
 export interface PortalDependencies {
   store: SentinelStore;
@@ -36,6 +38,7 @@ export interface PortalDependencies {
   discordClientSecret?: string;
   discordInviteUrl?: string;
   discordApi?: PortalDiscordApi;
+  botOwnerDiscordId?: string;
 }
 
 const SESSION_COOKIE_NAME = "sentinel_sid";
@@ -90,7 +93,11 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     discordClientId,
     discordInviteUrl,
     discordApi,
+    botOwnerDiscordId,
   } = deps;
+
+  const isDevOwner = (session?: DashboardSession): boolean =>
+    Boolean(session && (!botOwnerDiscordId || session.userId === botOwnerDiscordId));
 
   const resolveBaseUrl = (reqUrl: URL): string =>
     (deps.portalBaseUrl ?? reqUrl.origin).replace(/\/+$/, "");
@@ -115,13 +122,194 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     const isHttps = baseUrl.startsWith("https://");
 
     try {
+      // 0a. Assets statiques Nox Corp 2027 (CSS, polices SIL OFL, SVG)
+      if (req.method === "GET" && pathname.startsWith("/static/")) {
+        const rel = pathname.slice("/static/".length);
+        if (!rel || rel.includes("..") || rel.includes("\\")) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const fileUrl = new URL(`../static/${rel}`, import.meta.url);
+        try {
+          const bytes = await Deno.readFile(fileUrl);
+          const contentType = rel.endsWith(".css")
+            ? "text/css; charset=utf-8"
+            : rel.endsWith(".svg")
+            ? "image/svg+xml"
+            : rel.endsWith(".ttf")
+            ? "font/ttf"
+            : "application/octet-stream";
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": contentType,
+              "Cache-Control": "public, max-age=86400",
+            },
+          });
+        } catch {
+          return new Response("Not Found", { status: 404 });
+        }
+      }
+
       // 0. Landing Page publique (discord.nox-corp.net)
       if (req.method === "GET" && pathname === "/") {
-        const session = await getActiveSession(req);
+        const [session, activePolls] = await Promise.all([
+          getActiveSession(req),
+          store.listPolls({ publicOnly: true, status: "active" }),
+        ]);
         return renderLandingPage({
           inviteUrl: resolveInviteUrl(baseUrl),
           session,
+          activePolls,
         });
+      }
+
+      // 0p. Onglet public des Sondages Distribués (/polls & /polls/:slug)
+      if (req.method === "GET" && pathname === "/polls") {
+        const session = await getActiveSession(req);
+        const owner = isDevOwner(session);
+        const [allPublic, pending] = await Promise.all([
+          store.listPolls({ publicOnly: true }),
+          owner ? store.listPolls({ status: "pending_approval" }) : Promise.resolve([]),
+        ]);
+        const polls = allPublic.filter((p) => p.status === "active" || p.status === "closed");
+        return renderPollsPage({
+          polls,
+          pendingPolls: pending,
+          session,
+          isOwner: owner,
+        });
+      }
+
+      const pollSlugMatch = pathname.match(/^\/polls\/([a-z0-9-]+)$/i);
+      if (req.method === "GET" && pollSlugMatch) {
+        const session = await getActiveSession(req);
+        const found = await store.getPollBySlug(pollSlugMatch[1]);
+        if (!found) {
+          return renderHtmlPage(
+            {
+              title: "Sondage introuvable",
+              statusTone: "danger",
+              children: <p>Ce sondage n'existe pas ou a été supprimé.</p>,
+            },
+            404,
+          );
+        }
+        const { counts, totalVotes } = await store.getPollVoteCounts(found.id);
+        const deployments = await store.listPollDeployments(found.id);
+        return renderPollsPage({
+          polls: [],
+          pendingPolls: [],
+          session,
+          isOwner: isDevOwner(session),
+          singlePoll: {
+            ...found,
+            counts,
+            totalVotes,
+            guildCount: deployments.length,
+          },
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/polls") {
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        const body = (await req.json().catch(() => null)) as {
+          title?: string;
+          description?: string;
+          options?: string[];
+          isPublic?: boolean;
+          csrfToken?: string;
+        } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const title = (body.title ?? "").trim().slice(0, 140);
+        const options = Array.isArray(body.options)
+          ? body.options.map((o) => String(o).trim()).filter(Boolean).slice(0, 5)
+          : [];
+        if (!title || options.length < 2) {
+          return Response.json({ error: "Titre et au moins 2 options requis." }, { status: 400 });
+        }
+        const owner = isDevOwner(session);
+        const id = generateOpaqueToken(10);
+        const slugBase = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+          .slice(0, 36);
+        const slug = `${slugBase || "sondage"}-${id.slice(0, 6)}`;
+        const poll = await store.createPoll({
+          id,
+          slug,
+          title,
+          description: (body.description ?? "").trim().slice(0, 500),
+          options,
+          createdByUserId: session.userId,
+          createdByUsername: session.username,
+          isPublic: body.isPublic !== false,
+          status: owner ? "active" : "pending_approval",
+        });
+        if (owner) {
+          await bus.publishEvent({ type: "poll.deploy", pollId: poll.id });
+        }
+        return Response.json({ ok: true, poll }, { status: 201 });
+      }
+
+      const pollApproveMatch = pathname.match(/^\/api\/polls\/([A-Za-z0-9_-]+)\/approve$/);
+      if (req.method === "POST" && pollApproveMatch) {
+        const session = await getActiveSession(req);
+        if (!session || !isDevOwner(session)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const updated = await store.updatePollStatus(pollApproveMatch[1], "active");
+        if (!updated) return Response.json({ error: "Not found" }, { status: 404 });
+        await bus.publishEvent({ type: "poll.deploy", pollId: updated.id });
+        return Response.json({ ok: true, poll: updated });
+      }
+
+      const pollCloseMatch = pathname.match(/^\/api\/polls\/([A-Za-z0-9_-]+)\/close$/);
+      if (req.method === "POST" && pollCloseMatch) {
+        const session = await getActiveSession(req);
+        if (!session || !isDevOwner(session)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const updated = await store.updatePollStatus(pollCloseMatch[1], "closed");
+        if (!updated) return Response.json({ error: "Not found" }, { status: 404 });
+        await bus.publishEvent({ type: "poll.closed", pollId: updated.id });
+        return Response.json({ ok: true, poll: updated });
+      }
+
+      const pollVoteMatch = pathname.match(/^\/api\/polls\/([A-Za-z0-9_-]+)\/vote$/);
+      if (req.method === "POST" && pollVoteMatch) {
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        const body = (await req.json().catch(() => null)) as {
+          optionIndex?: number;
+          csrfToken?: string;
+        } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const poll = await store.getPollById(pollVoteMatch[1]);
+        if (!poll || poll.status !== "active") {
+          return Response.json({ error: "Poll closed or not found" }, { status: 404 });
+        }
+        const idx = Number(body.optionIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= poll.options.length) {
+          return Response.json({ error: "Invalid option" }, { status: 400 });
+        }
+        const counts = await store.castPollVote({
+          pollId: poll.id,
+          discordUserId: session.userId,
+          optionIndex: idx,
+        });
+        await bus.publishEvent({ type: "poll.updated", pollId: poll.id });
+        return Response.json({ ok: true, ...counts });
       }
 
       // 0b. Connexion Discord OAuth2 pour la Dashboard
@@ -339,7 +527,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         const disabledLinkRules = form
           .getAll("disabled_link_rules")
           .filter((r): r is LinkFixRuleId =>
-            ["x", "instagram", "threads", "tiktok", "reddit", "bluesky"].includes(r)
+            ["x", "instagram", "threads", "facebook", "tiktok", "reddit", "bluesky"].includes(r)
           );
 
         const optStr = (key: string): string | undefined => {
@@ -383,6 +571,68 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           status: 303,
           headers: { Location: `/dashboard/${guildId}?saved=1` },
         });
+      }
+
+      // 0e-bis. Dashboard SPA : Enregistrement JSON asynchrone (pour Toast éphémère sans rechargement)
+      const dashApiSaveMatch = pathname.match(/^\/api\/dashboard\/guilds\/([0-9]+)\/config$/);
+      if (req.method === "POST" && dashApiSaveMatch) {
+        const guildId = dashApiSaveMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        const targetGuild = session.guilds.find((g) => g.id === guildId);
+        if (!targetGuild) return Response.json({ error: "Forbidden" }, { status: 403 });
+
+        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+
+        const rawLocale = String(body.locale ?? "fr");
+        const locale: GuildLocale = rawLocale === "en" || rawLocale === "es" || rawLocale === "de"
+          ? rawLocale
+          : "fr";
+        const disabledLinkRules = Array.isArray(body.disabledLinkRules)
+          ? body.disabledLinkRules.filter((r): r is LinkFixRuleId =>
+            typeof r === "string" &&
+            ["x", "instagram", "threads", "facebook", "tiktok", "reddit", "bluesky"].includes(r)
+          )
+          : [];
+        const optJsonStr = (val: unknown): string | undefined => {
+          const s = typeof val === "string" ? val.trim() : "";
+          return s ? s : undefined;
+        };
+
+        const currentCfg = await store.getGuildConfig(guildId);
+        const updated = await store.upsertGuildConfig(guildId, {
+          locale,
+          staffRoleId: optJsonStr(body.staffRoleId),
+          modLogChannelId: optJsonStr(body.modLogChannelId),
+          verificationChannelId: optJsonStr(body.verificationChannelId),
+          minAccountAgeDays: clampInt(String(body.minAccountAgeDays ?? ""), 0, 365, 7),
+          raidThresholdCount: clampInt(String(body.raidThresholdCount ?? ""), 2, 100, 10),
+          quarantineRoleId: optJsonStr(body.quarantineRoleId),
+          verifiedRoleId: optJsonStr(body.verifiedRoleId),
+          requireAvatar: Boolean(body.requireAvatar),
+          raidModeActive: Boolean(body.raidModeActive),
+          welcomeMessageTemplate: optJsonStr(body.welcomeMessageTemplate) ??
+            currentCfg.welcomeMessageTemplate,
+          antiSpamEnabled: Boolean(body.antiSpamEnabled),
+          automationRules: sanitizeAutomationRules(body.automationRules),
+          ticketLogChannelId: optJsonStr(body.ticketLogChannelId),
+          maxOpenTicketsPerUser: clampInt(String(body.maxOpenTicketsPerUser ?? ""), 1, 50, 2),
+          ticketWelcomeTemplate: optJsonStr(body.ticketWelcomeTemplate) ??
+            currentCfg.ticketWelcomeTemplate,
+          linkFixerEnabled: Boolean(body.linkFixerEnabled),
+          disabledLinkRules,
+          dynamicVoiceLobbyChannelId: optJsonStr(body.dynamicVoiceLobbyChannelId),
+          dynamicVoiceCategoryId: optJsonStr(body.dynamicVoiceCategoryId),
+          dynamicVoiceNameTemplate: optJsonStr(body.dynamicVoiceNameTemplate) ??
+            currentCfg.dynamicVoiceNameTemplate,
+          distributedPollsEnabled: Boolean(body.distributedPollsEnabled),
+          distributedPollsChannelId: optJsonStr(body.distributedPollsChannelId),
+        });
+
+        return Response.json({ ok: true, config: updated });
       }
       // 0f. Carte vidéo OpenGraph auto-hébergée pour vidéos > 10 Mo (GET /m/:cardId)
       const mediaCardMatch = pathname.match(/^\/m\/([A-Za-z0-9_-]+)$/);

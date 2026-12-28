@@ -5,6 +5,27 @@ consigné conformément au protocole d'apprentissage.
 
 ---
 
+## [2026-12-28T08:45:00+01:00] Cycle PRAR #2 — Embeds Sociaux v2, Règles Chaînables, Sondages Distribués & DA Nox Corp 2027
+
+### 1. Perceive & Reason
+
+- **Instagram / Threads / Facebook** : Instagram intègre les statistiques
+  (`3,454 likes, 25 comments - handle: "..."`) dans `og:description` ; les extraire en amont permet
+  d'aligner le rendu sur X/Twitter avec les boutons de stats et lien en dessous du média.
+- **Anti-Spam chaînable** : Un modèle `Trigger -> Action & Value` avec `parentRuleId` et compteur
+  glissant Redis permet de chaîner N niveaux d'escalade sans dupliquer la logique d'évaluation.
+- **Sondages distribués** : La séparation `pending_approval` -> `active` (validée par
+  `BOT_OWNER_DISCORD_ID`) + opt-in par serveur garantit le contrôle qualité tout en offrant une
+  portée multi-communautés.
+
+### 2. Act & Refine
+
+- Migration `003_automation_rules_and_polls.sql` (RLS activé), refonte SPA complète sous charte Nox
+  Corp 2027 (assets auto-hébergés dans `apps/portal/static/`), suppression des IDs numériques dans
+  les `<select>` et validation complète par tests unitaires et d'intégration.
+
+---
+
 ## [2026-12-27T10:15:00+01:00] Cycle PRAR #1 — Conception & Fondation de Sentinel (Deno 2.9.10)
 
 ### 1. Perceive (Perception)

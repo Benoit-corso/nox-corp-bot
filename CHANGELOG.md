@@ -4,6 +4,25 @@ Toutes les modifications notables de ce projet sont documentées dans ce fichier
 sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère au
 [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.3.0] - 2026-12-28
+
+### Ajouté
+
+- **Embeds Sociaux Uniformes (Instagram, Threads & Facebook)** : extraction des stats Instagram en
+  boutons inférieurs (parité X/Twitter) + Reels MP4, extracteur Threads à 2 niveaux (`/embed` +
+  `facebookexternalhit`), et support complet de **Facebook** (`facebook.com`, `fb.watch`,
+  `/share/`).
+- **Moteur Réutilisable `Trigger → Action & Value` & Variables** : règles anti-spam chaînables
+  multi-niveaux (`parentRuleId`) et moteur unifié `renderTemplate` (`{{user}}`, `{{username}}`,
+  `{{channel}}`, `{{server}}`, `{{count}}`, `{{duration}}`, `{{rule}}`, `{{verify_url}}`,
+  `{{category}}`, `{{subject}}`).
+- **Sondages Distribués Multi-Communautés (`/poll` + `/polls`)** : migration SQL `003`, validation
+  développeur (`BOT_OWNER_DISCORD_ID`), opt-in par serveur, vote unique `1 Discord = 1 vote` et
+  onglet public dédié sur le site.
+- **Refonte Portail SPA — Direction Artistique Nox Corp 2027** : charte
+  Obsidienne/Ambre/Carmin/Sauge auto-hébergée, sélecteurs textuels sans IDs numériques, onglets SPA
+  sans rechargement et toasts éphémères.
+
 ## [0.1.0] - 2026-12-27
 
 ### Ajouté

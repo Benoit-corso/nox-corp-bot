@@ -434,6 +434,26 @@ export class DiscordenoAdapter implements DiscordAdapter {
     );
   }
 
+  async kickMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    await this.bot.helpers.kickMember(guildId, userId, reason);
+  }
+
+  async banMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    await this.bot.helpers.banMember(guildId, userId, undefined, reason);
+  }
+
+  async editMessage(
+    channelId: string,
+    messageId: string,
+    options: Pick<SendChannelMessageOptions, "content" | "embeds" | "buttons">,
+  ): Promise<void> {
+    await this.bot.helpers.editMessage(channelId, messageId, {
+      content: options.content,
+      embeds: this.#mapEmbeds(options.embeds),
+      components: buildComponents({ buttons: options.buttons }),
+    });
+  }
+
   async createVoiceChannel(params: {
     guildId: string;
     name: string;
