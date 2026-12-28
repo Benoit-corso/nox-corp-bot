@@ -83,6 +83,26 @@ body {
   background-size: 48px 48px;
 }
 
+body.nox-page-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+body.nox-app-body {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.nox-app-main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -161,9 +181,11 @@ a {
 
 /* Container & Cards */
 .nox-container {
+  flex: 1;
+  width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 2rem 1.5rem 4rem;
+  padding: 2rem 1.5rem 3rem;
 }
 
 .nox-card {
@@ -428,20 +450,161 @@ a {
   gap: 1rem;
 }
 
-/* Dashboard Fixed Header + Independent Scrollable Tab Content */
-.nox-dashboard-shell {
+/* Dashboard SPA/PWA Workspace (style Supabase Studio) */
+.nox-workspace {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  overflow: hidden;
+}
+
+.nox-sidebar {
+  width: 256px;
+  flex-shrink: 0;
+  background: var(--nox-bg-surface);
+  border-right: 1px solid var(--nox-border);
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 110px);
+  justify-content: space-between;
+  overflow-y: auto;
+  padding: 1rem 0.75rem;
+  gap: 1rem;
+}
+
+.nox-sidebar-guild {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--nox-border);
+}
+
+.nox-sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.65rem;
+}
+
+.nox-sidebar-label {
+  font-family: var(--nox-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nox-text-muted);
+  padding: 0.25rem 0.6rem;
+}
+
+.nox-sidebar .nox-tab {
+  width: 100%;
+  text-align: left;
+  padding: 0.52rem 0.7rem;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nox-text-secondary);
+  font-family: var(--nox-font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.nox-sidebar .nox-tab:hover {
+  color: var(--nox-text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.nox-sidebar .nox-tab.is-active {
+  color: var(--nox-text-primary);
+  background: var(--nox-bg-elevated);
+  border-left-color: var(--nox-accent-amber);
+  font-weight: 600;
+}
+
+.nox-sidebar-footer {
+  border-top: 1px solid var(--nox-border);
+  padding: 0.75rem 0.5rem 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.75rem;
+  color: var(--nox-text-muted);
+}
+
+.nox-workspace-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.nox-workspace-header {
+  flex-shrink: 0;
+  padding: 0.75rem 1.75rem;
+  border-bottom: 1px solid var(--nox-border);
+  background: rgba(20, 20, 22, 0.88);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
 }
 
 .nox-tab-viewport {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 0.25rem;
-  padding-bottom: 2.5rem;
+  padding: 1.5rem 1.75rem 2.25rem;
+}
+
+@media (max-width: 860px) {
+  .nox-workspace {
+    flex-direction: column;
+  }
+  .nox-sidebar {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--nox-border);
+    padding: 0.55rem 0.75rem;
+  }
+  .nox-sidebar-guild,
+  .nox-sidebar-label,
+  .nox-sidebar-footer {
+    display: none;
+  }
+  .nox-sidebar-group {
+    flex-direction: row;
+    margin-top: 0;
+  }
+  .nox-sidebar .nox-tab {
+    width: auto;
+    white-space: nowrap;
+    border-left: none;
+    border-bottom: 2px solid transparent;
+  }
+  .nox-sidebar .nox-tab.is-active {
+    border-left-color: transparent;
+    border-bottom-color: var(--nox-accent-amber);
+  }
+  .nox-workspace-header,
+  .nox-tab-viewport {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
 }
 
 .nox-section-disabled {

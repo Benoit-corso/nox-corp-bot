@@ -150,12 +150,43 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             status: 200,
             headers: {
               "Content-Type": contentType,
-              "Cache-Control": "public, max-age=86400",
+              "Cache-Control": rel.endsWith(".css")
+                ? "public, max-age=3600, must-revalidate"
+                : "public, max-age=86400",
             },
           });
         } catch {
           return new Response("Not Found", { status: 404 });
         }
+      }
+
+      // 0a-bis. Manifeste PWA (Sentinel Console)
+      if (req.method === "GET" && pathname === "/manifest.webmanifest") {
+        return new Response(
+          JSON.stringify({
+            name: "Sentinel — Nox Corp",
+            short_name: "Sentinel",
+            description: "Console de gestion modulaire et portail Discord Sentinel",
+            start_url: "/dashboard",
+            display: "standalone",
+            background_color: "#0B0B0C",
+            theme_color: "#0B0B0C",
+            icons: [
+              {
+                src: "/static/brand/favicon.svg",
+                sizes: "any",
+                type: "image/svg+xml",
+              },
+            ],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/manifest+json; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+            },
+          },
+        );
       }
 
       // 0. Landing Page publique (discord.nox-corp.net)
@@ -200,11 +231,11 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           });
         }
         const state = generateOpaqueToken(24);
-        await bus.saveDashboardOAuthState(state, "/linked-roles/callback");
+        await bus.saveDashboardOAuthState(state, "/linked-roles/complete");
         const authUrl = new URL("https://discord.com/oauth2/authorize");
         authUrl.searchParams.set("client_id", discordClientId);
         authUrl.searchParams.set("response_type", "code");
-        authUrl.searchParams.set("redirect_uri", `${baseUrl}/linked-roles/callback`);
+        authUrl.searchParams.set("redirect_uri", `${baseUrl}/auth/discord/callback`);
         authUrl.searchParams.set("scope", "identify role_connections.write");
         authUrl.searchParams.set("state", state);
         return new Response(null, {
@@ -549,6 +580,28 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           code,
           redirectUri: `${baseUrl}/auth/discord/callback`,
         });
+
+        // Flux Linked Roles Discord (réutilise /auth/discord/callback déjà enregistré)
+        if (redirectTo === "/linked-roles/complete") {
+          const session = await getActiveSession(req);
+          const user = await discordApi.fetchCurrentUser(userToken);
+          if (discordApi.updateUserRoleConnection && discordClientId) {
+            await discordApi.updateUserRoleConnection({
+              userAccessToken: userToken,
+              applicationId: discordClientId,
+              platformName: "Sentinel Verification",
+              platformUsername: user.username,
+              metadata: { verified: 1 },
+            });
+          }
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: true,
+            linkedUsername: user.username,
+          });
+        }
+
         const [user, rawGuilds] = await Promise.all([
           discordApi.fetchCurrentUser(userToken),
           discordApi.fetchUserGuilds(userToken),

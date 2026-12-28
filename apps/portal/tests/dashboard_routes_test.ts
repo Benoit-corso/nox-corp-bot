@@ -498,3 +498,60 @@ Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519
   );
   assertEquals(okWh.status, 204);
 });
+
+Deno.test("dashboard - PWA manifest, Linked Roles via /auth/discord/callback, and Supabase-style SPA workspace", async () => {
+  const { bus, handler } = setupDashboardPortal();
+
+  // 1. PWA manifest
+  const manifestRes = await handler(
+    new Request("https://discord.nox-corp.net/manifest.webmanifest"),
+  );
+  assertEquals(manifestRes.status, 200);
+  assert(manifestRes.headers.get("content-type")?.includes("application/manifest+json"));
+  const manifestJson = await manifestRes.json();
+  assertEquals(manifestJson.display, "standalone");
+
+  // 2. Linked Roles uses /auth/discord/callback as redirect_uri (avoids Discord redirect_uri mismatch)
+  const startRes = await handler(new Request("https://discord.nox-corp.net/linked-roles/start"));
+  assertEquals(startRes.status, 302);
+  const location = new URL(startRes.headers.get("location")!);
+  assertEquals(
+    location.searchParams.get("redirect_uri"),
+    "https://discord.nox-corp.net/auth/discord/callback",
+  );
+  assertEquals(location.searchParams.get("scope"), "identify role_connections.write");
+  const lrState = location.searchParams.get("state")!;
+  assert(lrState.length > 10);
+
+  const cbRes = await handler(
+    new Request(
+      `https://discord.nox-corp.net/auth/discord/callback?code=lr_code&state=${
+        encodeURIComponent(lrState)
+      }`,
+    ),
+  );
+  assertEquals(cbRes.status, 200);
+  const cbHtml = await cbRes.text();
+  assert(cbHtml.includes("SYNCHRONISATION RÉUSSIE"));
+  assert(cbHtml.includes("Nox"));
+
+  // 3. Dashboard SPA/PWA workspace layout + versioned CSS
+  await bus.saveDashboardSession("sid_spa", {
+    userId: "user_admin_1",
+    username: "Nox",
+    csrfToken: "csrf_spa",
+    guilds: [{ id: "111111", name: "Nox Corporation", permissions: "8", owner: true }],
+  });
+  const dashRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_spa" },
+    }),
+  );
+  assertEquals(dashRes.status, 200);
+  const dashHtml = await dashRes.text();
+  assert(dashHtml.includes("/static/nox-portal.css?v="));
+  assert(dashHtml.includes("nox-app-body"));
+  assert(dashHtml.includes("nox-workspace"));
+  assert(dashHtml.includes("nox-sidebar"));
+  assert(dashHtml.includes("nox-tab-viewport"));
+});

@@ -4,11 +4,14 @@ import type { DashboardSession } from "@sentinel/shared";
 
 export type ActiveNavTab = "home" | "polls" | "dashboard";
 
+export const PORTAL_ASSET_VERSION = "20261228-spa";
+
 export function NoxShell(props: {
   title: string;
   activeNav: ActiveNavTab;
   session?: DashboardSession;
   hideFooter?: boolean;
+  fullViewport?: boolean;
   children: ComponentChildren;
 }) {
   return (
@@ -16,11 +19,13 @@ export function NoxShell(props: {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#0B0B0C" />
         <title>{props.title} — Sentinel | Nox Corp</title>
         <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg" />
-        <link rel="stylesheet" href="/static/nox-portal.css" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="stylesheet" href={`/static/nox-portal.css?v=${PORTAL_ASSET_VERSION}`} />
       </head>
-      <body>
+      <body class={props.fullViewport ? "nox-app-body" : "nox-page-body"}>
         <header class="nox-topbar">
           <div class="nox-topbar-inner">
             <a href="/" class="nox-brand">
@@ -81,9 +86,11 @@ export function NoxShell(props: {
           </div>
         </header>
 
-        <main class="nox-container">{props.children}</main>
+        {props.fullViewport
+          ? <main class="nox-app-main">{props.children}</main>
+          : <main class="nox-container">{props.children}</main>}
 
-        {!props.hideFooter && (
+        {!props.hideFooter && !props.fullViewport && (
           <footer class="nox-footer">
             <div class="nox-footer-inner">
               <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
