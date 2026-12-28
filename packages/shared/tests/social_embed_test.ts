@@ -1301,3 +1301,102 @@ Deno.test("social_embed - Instagram embed/captioned parses contextJSON up to 20 
   assertEquals(res?.uploadedFiles[14].name, "media_15.jpg");
   assertEquals(res?.post.authorAvatarUrl, "https://scontent.cdninstagram.com/avatar.jpg");
 });
+
+Deno.test("social_embed - Threads /share/ resolves post video with stats and comment with parent post context", async () => {
+  const bus = new InMemoryCoordBus();
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://www.threads.com/share/FYUDJwAEy") {
+      const resp = new Response("<html></html>", { status: 200 });
+      Object.defineProperty(resp, "url", {
+        value: "https://www.threads.com/@franceinfo/post/DhfMY27RbFA?xmt=AQG0",
+      });
+      return Promise.resolve(resp);
+    }
+    if (url === "https://www.threads.net/@franceinfo/post/DhfMY27RbFA/embed") {
+      return Promise.resolve(
+        new Response(
+          `<html><body>
+            <div class="Avatar"><img src="https://scontent.cdninstagram.com/v/t51.2885-19/franceinfo_s150x150.jpg" /></div>
+            <div class="AuthorIdentity"><a href="https://www.threads.com/@franceinfo"><span>franceinfo</span></a></div>
+            <span class="BodyTextContainer"><span>Les États-Unis ont lancé une série de frappes sur La Havane.</span></span>
+            <div class="SoloMediaContainer"><video><source src="https://scontent.cdninstagram.com/o1/v/t16/f2/m84/video.mp4" /></video></div>
+            <span class="Timestamp">1:35 AM · Dec 28, 2026</span>
+            <div class="ActionBarContainer">
+              <span class="ActionBarIcon"><span class="ActionBarCount">195</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">56</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">33</span></span>
+            </div>
+          </body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url === "https://www.threads.com/share/N32GYcgQ6") {
+      const resp = new Response("<html></html>", { status: 200 });
+      Object.defineProperty(resp, "url", {
+        value: "https://www.threads.com/@henricartierbaston/post/DhfO90PEWL-?xmt=AQG0",
+      });
+      return Promise.resolve(resp);
+    }
+    if (url === "https://www.threads.net/@henricartierbaston/post/DhfO90PEWL-/embed") {
+      return Promise.resolve(
+        new Response(
+          `<html><body>
+            <div class="Avatar"><img src="https://scontent.cdninstagram.com/v/t51.2885-19/franceinfo_s150x150.jpg" /></div>
+            <div class="AuthorIdentity"><a href="https://www.threads.com/@franceinfo?xmt=1"><span>franceinfo</span></a></div>
+            <span class="BodyTextContainer"><span>Message du post parent franceinfo.</span></span>
+            <div class="ActionBarContainerParent ActionBarContainer">
+              <span class="ActionBarIcon"><span class="ActionBarCount">195</span></span>
+            </div>
+            <div class="Avatar"><img src="https://scontent.cdninstagram.com/v/t51.82787-19/baston_s150x150.jpg" /></div>
+            <div class="AuthorIdentity"><a href="https://www.threads.com/@henricartierbaston?xmt=2"><span>henricartierbaston</span></a></div>
+            <span class="BodyTextContainer"><span>Réponse de henricartierbaston.</span></span>
+            <span class="Timestamp">2:10 AM · Dec 28, 2026</span>
+            <div class="ActionBarContainer">
+              <span class="ActionBarIcon"><span class="ActionBarCount">12</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">3</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">1</span></span>
+            </div>
+          </body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "video/mp4", "content-length": "3" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const post = await service.resolveFromContent("https://www.threads.com/share/FYUDJwAEy");
+  assertEquals(post?.post.platform, "threads");
+  assertEquals(post?.post.authorHandle, "franceinfo");
+  assertEquals(post?.post.text, "Les États-Unis ont lancé une série de frappes sur La Havane.");
+  assertEquals(post?.uploadedFiles.length, 1);
+  assertEquals(post?.uploadedFiles[0].name, "media_1.mp4");
+  assertEquals(post?.post.stats, { likes: 195, replies: 56, reposts: 33 });
+  assert(post?.statsLine?.includes("❤️ 195"));
+  assert(post?.statsLine?.includes("💬 56"));
+  assert(post?.statsLine?.includes("🔁 33"));
+
+  const comment = await service.resolveFromContent("https://www.threads.com/share/N32GYcgQ6");
+  assertEquals(comment?.post.authorHandle, "henricartierbaston");
+  assertEquals(comment?.post.text, "Réponse de henricartierbaston.");
+  assertEquals(comment?.post.quotedPost?.authorHandle, "franceinfo");
+  assertEquals(comment?.post.quotedPost?.text, "Message du post parent franceinfo.");
+  assert(comment?.embed.description.includes("Réponse de henricartierbaston."));
+  assert(comment?.embed.description.includes("Message du post parent franceinfo."));
+  assert(comment?.statsLine?.includes("❤️ 12"));
+  assert(comment?.statsLine?.includes("💬 3"));
+  assert(comment?.statsLine?.includes("🔁 1"));
+});

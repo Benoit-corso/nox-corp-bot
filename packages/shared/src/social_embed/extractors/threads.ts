@@ -11,6 +11,8 @@ const FACEBOOK_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalh
 const CURL_UA = "curl/8.5.0";
 const DISCORDBOT_UA = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 const TWITTERBOT_UA = "Twitterbot/1.0";
+const CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const GENERIC_THREADS_TITLE = /^(login|log in|se connecter|threads)$/i;
 
@@ -26,6 +28,257 @@ interface ThreadsErrorBody {
     message?: string;
     code?: number;
   };
+}
+
+function stripXmtParam(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete("xmt");
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function cleanEmbedText(rawHtml: string): string {
+  return decodeHtmlEntities(
+    rawHtml
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  ).trim();
+}
+
+function parseEmbedTimestamp(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  // Format Threads /embed : "1:35 AM · Dec 28, 2026"
+  const m = raw.trim().match(/^(\d{1,2}:\d{2}\s*[AP]M)\s*[·•]\s*([A-Za-z]+\s+\d{1,2},\s+\d{4})$/i);
+  if (m) {
+    const parsed = new Date(`${m[2]} ${m[1]} UTC`);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  const fallback = new Date(raw.trim());
+  return !Number.isNaN(fallback.getTime()) ? fallback.toISOString() : undefined;
+}
+
+function parseActionBarStats(
+  html: string,
+  targetIdx = -1,
+): { likes?: number; replies?: number; reposts?: number } | undefined {
+  const containers = [
+    ...html.matchAll(/<div\s+class="[^"]*ActionBarContainer[^"]*">([\s\S]*?)<\/div>/gi),
+  ];
+  if (containers.length > 0) {
+    const idx = targetIdx >= 0 && targetIdx < containers.length ? targetIdx : containers.length - 1;
+    const targetBar = containers[idx][1];
+    const icons = targetBar.split(/<span\s+class="ActionBarIcon">/i).slice(1);
+    const counts = icons.map((seg) => {
+      const m = seg.match(/class="ActionBarCount"[^>]*>([^<]+)</i);
+      return m?.[1] ? parseCompactNumber(m[1]) : undefined;
+    });
+    const likes = counts[0];
+    const replies = counts[1];
+    const reposts = counts[2];
+    if (likes !== undefined || replies !== undefined || reposts !== undefined) {
+      return { likes, replies, reposts };
+    }
+  }
+
+  // Repli format texte simple ("42 likes · 7 replies")
+  const likesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:likes?|J'aime)/i);
+  const repliesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:replies|réponses?)/i);
+  const likes = likesMatch ? parseCompactNumber(likesMatch[1]) : undefined;
+  const replies = repliesMatch ? parseCompactNumber(repliesMatch[1]) : undefined;
+  if (likes !== undefined || replies !== undefined) {
+    return { likes, replies };
+  }
+  return undefined;
+}
+
+function extractMediaFromEmbedSegment(segment: string): ExtractedMedia[] {
+  const media: ExtractedMedia[] = [];
+  const seen = new Set<string>();
+
+  for (
+    const m of segment.matchAll(/<(?:video[^>]+src|source[^>]+src)="([^"]+)"/gi)
+  ) {
+    const u = decodeHtmlEntities(m[1]);
+    if (u.startsWith("http") && !seen.has(u)) {
+      seen.add(u);
+      media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+    }
+  }
+  for (const m of segment.matchAll(/"video_url"\s*:\s*"(https:[^"]+)"/g)) {
+    const u = decodeHtmlEntities(m[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/"));
+    if (!seen.has(u)) {
+      seen.add(u);
+      media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+    }
+  }
+
+  for (const m of segment.matchAll(/<img[^>]+src="([^"]+)"/gi)) {
+    const tag = m[0];
+    const u = decodeHtmlEntities(m[1]);
+    if (!u.startsWith("http") || seen.has(u)) continue;
+    // Exclure les avatars (-19/ ou 150x150 dans profil) sauf si class="MediaImage"
+    const isMediaImgClass = /class="[^"]*MediaImage[^"]*"/i.test(tag);
+    const isAvatarUrl = /\/t51\.\d+-19\//i.test(u) || /_s150x150/i.test(u);
+    if (isAvatarUrl && !isMediaImgClass) continue;
+    seen.add(u);
+    if (media.some((item) => item.kind === "video")) {
+      const vid = media.find((item) => item.kind === "video");
+      if (vid && !vid.thumbnailUrl) vid.thumbnailUrl = u;
+    } else {
+      media.push({ kind: "image", url: u });
+    }
+  }
+
+  return media.slice(0, 10);
+}
+
+interface ParsedEmbedBlock {
+  handle?: string;
+  postUrl?: string;
+  text: string;
+  media: ExtractedMedia[];
+}
+
+function parseEmbedBlock(segment: string): ParsedEmbedBlock {
+  const authorMatch = segment.match(/class="AuthorIdentity"[\s\S]{0,600}?<span>([^<]+)<\/span>/i);
+  const hrefMatch = segment.match(/class="AuthorIdentity"[^>]*>\s*<a[^>]+href="([^"]+)"/i);
+  const decodedHref = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : undefined;
+  const hrefHandle = decodedHref?.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i)?.[1];
+  const handle = authorMatch?.[1]?.trim() || hrefHandle;
+
+  const textMatch = segment.match(/<div\s+class="BodyTextContainer"[^>]*>([\s\S]*?)<\/div>/i) ??
+    segment.match(
+      /class="BodyTextContainer"[^>]*>([\s\S]*?)(?=<div\b|<\/div>|<span\s+class="(?:Timestamp|ActionBar)|$)/i,
+    ) ??
+    segment.match(/<span[^>]*dir="auto"[^>]*>([\s\S]*?)<\/span>/i);
+  const text = textMatch?.[1] ? cleanEmbedText(textMatch[1]) : "";
+  const media = extractMediaFromEmbedSegment(segment);
+
+  return {
+    handle,
+    postUrl: decodedHref ? stripXmtParam(decodedHref) : undefined,
+    text,
+    media,
+  };
+}
+
+export function parseThreadsEmbedHtml(
+  html: string,
+  canonicalUrl: string,
+): ExtractedSocialPost | undefined {
+  if (!html) return undefined;
+  const ogTitle = extractMetaContent(html, "og:title");
+  if (ogTitle && /^(login|log in|se connecter)/i.test(ogTitle)) return undefined;
+
+  const noScript = html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "");
+
+  const avatars = [
+    ...noScript.matchAll(/class="Avatar[^"]*"[\s\S]{0,300}?<img[^>]+src="([^"]+)"/gi),
+  ].map((m) => decodeHtmlEntities(m[1]));
+
+  const identityMatches = [...noScript.matchAll(/<div\s+class="AuthorIdentity">/gi)];
+  const blocks: ParsedEmbedBlock[] = [];
+
+  if (identityMatches.length >= 2) {
+    for (let i = 0; i < identityMatches.length; i++) {
+      const start = identityMatches[i].index ?? 0;
+      const end = i + 1 < identityMatches.length
+        ? (identityMatches[i + 1].index ?? noScript.length)
+        : noScript.length;
+      blocks.push(parseEmbedBlock(noScript.slice(start, end)));
+    }
+  } else {
+    blocks.push(parseEmbedBlock(noScript));
+  }
+
+  const urlHandleMatch = canonicalUrl.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)\/post\//i);
+  const urlHandle = urlHandleMatch?.[1];
+  let targetIdx = blocks.length - 1;
+  if (blocks.length >= 2 && urlHandle) {
+    const matchedIdx = blocks.findIndex(
+      (b) => b.handle?.toLowerCase() === urlHandle.toLowerCase(),
+    );
+    if (matchedIdx !== -1) targetIdx = matchedIdx;
+  }
+
+  const targetBlock = blocks[targetIdx];
+  const parentBlock = targetIdx > 0 ? blocks[0] : (blocks.length >= 2 ? blocks[1] : undefined);
+
+  const authorHandle = targetBlock.handle ?? urlHandle;
+  const media = targetBlock.media.length > 0 ? targetBlock.media : (parentBlock?.media ?? []);
+
+  if (!targetBlock.text && media.length === 0 && !parentBlock?.text) {
+    return undefined;
+  }
+
+  const timestamps = [...noScript.matchAll(/<span\s+class="Timestamp">([^<]+)<\/span>/gi)];
+  const tsIdx = targetIdx < timestamps.length ? targetIdx : timestamps.length - 1;
+  const createdAtIso = timestamps.length > 0
+    ? parseEmbedTimestamp(decodeHtmlEntities(timestamps[tsIdx][1]))
+    : undefined;
+
+  const stats = parseActionBarStats(noScript, targetIdx);
+
+  const quotedPost = parentBlock && parentBlock.text
+    ? {
+      authorName: parentBlock.handle ?? "Threads",
+      authorHandle: parentBlock.handle,
+      text: parentBlock.text,
+      url: parentBlock.postUrl,
+    }
+    : undefined;
+
+  const avatarIdx = targetIdx < avatars.length ? targetIdx : avatars.length - 1;
+
+  return {
+    platform: "threads",
+    canonicalUrl: canonicalUrl.replace(/threads\.net/i, "www.threads.com").replace(
+      "www.www.",
+      "www.",
+    ),
+    authorName: authorHandle ?? "Threads",
+    authorHandle,
+    authorAvatarUrl: avatars.length > 0 ? avatars[avatarIdx] : undefined,
+    text: targetBlock.text,
+    quotedPost,
+    stats,
+    media,
+    createdAtIso,
+  };
+}
+
+async function resolveThreadsCanonicalUrl(
+  cleanUrl: string,
+  fetchFn: typeof fetch,
+): Promise<string | undefined> {
+  if (cleanUrl.includes("/post/")) return stripXmtParam(cleanUrl);
+
+  for (const ua of [CURL_UA, FACEBOOK_UA, CHROME_UA]) {
+    const res = await fetchFn(cleanUrl, {
+      redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
+      headers: {
+        "User-Agent": ua,
+        Accept: "text/html,application/xhtml+xml",
+      },
+    }).catch(() => undefined);
+    if (!res || !res.ok) continue;
+
+    if (res.url && res.url.includes("/post/")) {
+      return stripXmtParam(res.url);
+    }
+    const html = await res.text().catch(() => "");
+    const ogUrl = html ? extractMetaContent(html, "og:url") : undefined;
+    if (ogUrl && ogUrl.includes("/post/")) {
+      return stripXmtParam(ogUrl);
+    }
+  }
+  return undefined;
 }
 
 async function extractViaThreadsOEmbed(
@@ -59,9 +312,7 @@ async function extractViaThreadsOEmbed(
   const handleMatch = data.author_url?.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
   const handle = handleMatch?.[1];
   const pMatch = data.html?.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-  const cleanText = pMatch?.[1]
-    ? decodeHtmlEntities(pMatch[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).trim()
-    : "";
+  const cleanText = pMatch?.[1] ? cleanEmbedText(pMatch[1]) : "";
 
   const media: ExtractedMedia[] = [];
   if (data.thumbnail_url) {
@@ -81,16 +332,6 @@ async function extractViaThreadsOEmbed(
     text: cleanText,
     media,
   };
-}
-
-function stripXmtParam(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    u.searchParams.delete("xmt");
-    return u.toString();
-  } catch {
-    return rawUrl;
-  }
 }
 
 async function fetchThreadsOpenGraph(
@@ -173,16 +414,19 @@ async function fetchThreadsOpenGraph(
 
 /**
  * Extrait une publication Threads via une chaîne à 3 niveaux :
- * 1. API officielle Threads `graph.threads.net/v1.0/oembed` (uniquement si `threadsAccessToken` User Token est configuré)
- * 2. Endpoint public `/embed` sur `threads.net` (pour les URLs `/@user/post/id`)
- * 3. Page canonique multi-UA et multi-domaine (`threads.com` / `threads.net`) via OpenGraph.
+ * 1. API officielle Threads `graph.threads.net/v1.0/oembed` (si `threadsAccessToken` configuré)
+ * 2. Résolution des liens courts (`/share/...`, `/t/...`) puis endpoint `/embed` sur `threads.net`
+ *    (extrait texte complet, parent+réponse, vidéos/images, avatar, timestamp et stats)
+ * 3. Page canonique multi-UA (`threads.com` / `threads.net`) via OpenGraph en repli.
  */
 export async function extractThreadsPost(
   cleanUrl: string,
   fetchFn: typeof fetch = fetch,
   options?: { threadsAccessToken?: string; logger?: Logger },
 ): Promise<ExtractedSocialPost | undefined> {
-  const normalizedBase = cleanUrl.replace(/threads\.com/i, "threads.net").replace(/\/+$/, "");
+  const resolvedCanonical = await resolveThreadsCanonicalUrl(cleanUrl, fetchFn);
+  const effectiveUrl = resolvedCanonical ?? cleanUrl;
+  const normalizedBase = effectiveUrl.replace(/threads\.com/i, "threads.net").replace(/\/+$/, "");
 
   if (options?.threadsAccessToken && normalizedBase.includes("/post/")) {
     const official = await extractViaThreadsOEmbed(
@@ -194,75 +438,29 @@ export async function extractThreadsPost(
     if (official) return official;
   }
 
-  // Niveau 2 : endpoint /embed (uniquement pour les URLs /post/)
+  // Niveau 2 : endpoint /embed (pour /post/ ou /share/ résolu)
   if (normalizedBase.includes("/post/")) {
     const embedEndpoint = `${normalizedBase}/embed`;
     const embedRes = await fetchFn(embedEndpoint, {
       redirect: "follow",
       signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
       headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
+        "User-Agent": CHROME_UA,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Sec-Fetch-Dest": "iframe",
+        "Sec-Fetch-Mode": "navigate",
       },
     }).catch(() => undefined);
 
     if (embedRes?.ok && !/\/login\b/i.test(embedRes.url ?? "")) {
       const html = await embedRes.text().catch(() => "");
-      if (
-        html && !/^(login|log in|se connecter)/i.test(extractMetaContent(html, "og:title") ?? "")
-      ) {
-        const handleMatch = normalizedBase.match(/threads\.net\/@?([A-Za-z0-9_.]+)\/post\//i);
-        const handle = handleMatch?.[1];
-        const textMatch = html.match(/class="BodyTextContainer"[^>]*>([\s\S]*?)<\/div>/i) ??
-          html.match(/<span[^>]*dir="auto"[^>]*>([\s\S]*?)<\/span>/i);
-        const rawText = textMatch?.[1]
-          ? decodeHtmlEntities(textMatch[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))
-            .trim()
-          : undefined;
-        const videoMatch = html.match(/<video[^>]+src="([^"]+)"/i) ??
-          html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
-        const videoUrl = videoMatch?.[1]
-          ? decodeHtmlEntities(videoMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/"))
-          : undefined;
-        const imgMatch = html.match(/class="MediaImage"[^>]+src="([^"]+)"/i) ??
-          html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
-        const imageUrl = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
-
-        if (rawText || videoUrl || imageUrl) {
-          const media: ExtractedMedia[] = [];
-          if (videoUrl) {
-            media.push({
-              kind: "video",
-              url: videoUrl,
-              thumbnailUrl: imageUrl,
-              mimeType: "video/mp4",
-            });
-          } else if (imageUrl) {
-            media.push({ kind: "image", url: imageUrl });
-          }
-
-          const likesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:likes?|J'aime)/i);
-          const repliesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:replies|réponses?)/i);
-          const likes = likesMatch ? parseCompactNumber(likesMatch[1]) : undefined;
-          const replies = repliesMatch ? parseCompactNumber(repliesMatch[1]) : undefined;
-
-          return {
-            platform: "threads",
-            canonicalUrl: normalizedBase,
-            authorName: handle ?? "Threads",
-            authorHandle: handle,
-            text: rawText ?? "",
-            stats: (likes !== undefined || replies !== undefined) ? { likes, replies } : undefined,
-            media,
-          };
-        }
-      }
+      const parsed = parseThreadsEmbedHtml(html, effectiveUrl);
+      if (parsed) return parsed;
     }
   }
 
-  // Niveau 3 : Requête OpenGraph multi-UA (résout aussi /share/ et /t/)
+  // Niveau 3 : Requête OpenGraph multi-UA en repli
   const candidateUrls = cleanUrl !== normalizedBase ? [cleanUrl, normalizedBase] : [cleanUrl];
   for (const targetUrl of candidateUrls) {
     for (const ua of [FACEBOOK_UA, CURL_UA, DISCORDBOT_UA, TWITTERBOT_UA]) {
