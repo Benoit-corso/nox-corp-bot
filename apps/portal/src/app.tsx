@@ -727,7 +727,13 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           bus.getGuildPresences(guildId),
           store.listGuildTickets(guildId, 100),
           store.countOpenTicketsByGuild(guildId),
-          store.listModerationCases(guildId, { limit: 100 }),
+          store.listModerationCases(guildId, { limit: 100 }).catch((err) => {
+            logger.warn("Failed to load moderation cases for dashboard", {
+              guildId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            return [];
+          }),
           discordApi?.fetchGuildRoleHierarchy && deps.discordClientId
             ? discordApi.fetchGuildRoleHierarchy(guildId, deps.discordClientId)
             : Promise.resolve(undefined),
@@ -1684,14 +1690,19 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         path: pathname,
         error: err instanceof Error ? err.message : String(err),
       });
+      const isDashboardRoute = pathname.startsWith("/dashboard");
       return renderHtmlPage(
         {
-          title: "Erreur lors de la vérification",
+          title: isDashboardRoute
+            ? "Erreur de la console serveur"
+            : "Erreur lors de la vérification",
+          badgeText: isDashboardRoute ? "Console Serveur" : "Sentinel Gatekeeper",
           statusTone: "danger",
           children: (
             <p>
-              Une erreur technique est survenue lors de la communication avec le fournisseur
-              d'identité. Veuillez réessayer dans quelques instants.
+              {isDashboardRoute
+                ? "Une erreur technique est survenue lors du chargement des données du serveur. Veuillez réessayer dans quelques instants."
+                : "Une erreur technique est survenue lors de la communication avec le fournisseur d'identité. Veuillez réessayer dans quelques instants."}
             </p>
           ),
         },

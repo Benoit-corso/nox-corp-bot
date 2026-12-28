@@ -79,6 +79,7 @@ export class PostgresStore implements SentinelStore {
         "003_automation_rules_and_polls.sql",
         "004_ticket_management.sql",
         "005_dynamic_voice_enabled.sql",
+        "006_moderation_and_ticket_meta.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);

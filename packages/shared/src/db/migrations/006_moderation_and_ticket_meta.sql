@@ -31,3 +31,12 @@ CREATE INDEX IF NOT EXISTS idx_moderation_cases_guild_target
 
 CREATE INDEX IF NOT EXISTS idx_moderation_cases_guild_case
   ON moderation_cases (guild_id, case_number DESC);
+
+ALTER TABLE moderation_cases ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON TABLE moderation_cases FROM anon, authenticated;
+  END IF;
+END $$;

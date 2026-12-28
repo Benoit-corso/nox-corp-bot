@@ -57,3 +57,17 @@ Deno.test("db/migrations - 001_initial_schema.sql enables RLS on every table to 
   }
   assert(sqlText.includes("REVOKE ALL ON TABLE"));
 });
+
+Deno.test("db/migrations - PostgresStore.migrate() includes every .sql file in migrations/", async () => {
+  const storeSourceUrl = new URL("../src/db/postgres_store.ts", import.meta.url);
+  const storeSource = await Deno.readTextFile(storeSourceUrl);
+  const migrationsDirUrl = new URL("../src/db/migrations/", import.meta.url);
+  for await (const entry of Deno.readDir(migrationsDirUrl)) {
+    if (entry.isFile && entry.name.endsWith(".sql")) {
+      assert(
+        storeSource.includes(`"${entry.name}"`),
+        `Migration ${entry.name} is missing from PostgresStore.migrate()`,
+      );
+    }
+  }
+});
