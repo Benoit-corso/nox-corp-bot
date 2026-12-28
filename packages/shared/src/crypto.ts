@@ -23,6 +23,58 @@ export function bytesToHex(bytes: Uint8Array): string {
 }
 
 /**
+ * Convertit une chaîne hexadécimale en tableau d'octets (`undefined` si invalide).
+ */
+export function hexToBytes(hex: string): Uint8Array | undefined {
+  const clean = hex.trim();
+  if (clean.length === 0 || clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
+    return undefined;
+  }
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Vérifie la signature cryptographique `Ed25519` des requêtes entrantes Discord
+ * (Interactions Endpoint URL & Webhook Events URL).
+ */
+export async function verifyDiscordEd25519Signature(
+  publicKeyHex: string,
+  signatureHex: string,
+  timestamp: string,
+  rawBody: string,
+): Promise<boolean> {
+  if (!publicKeyHex || !signatureHex || !timestamp) return false;
+  const keyBytes = hexToBytes(publicKeyHex);
+  const sigBytes = hexToBytes(signatureHex);
+  if (!keyBytes || keyBytes.byteLength !== 32 || !sigBytes || sigBytes.byteLength !== 64) {
+    return false;
+  }
+
+  try {
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      keyBytes.buffer as ArrayBuffer,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const payload = encoder.encode(`${timestamp}${rawBody}`);
+    return await crypto.subtle.verify(
+      "Ed25519",
+      cryptoKey,
+      sigBytes.buffer as ArrayBuffer,
+      payload.buffer as ArrayBuffer,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Génère un jeton aléatoire cryptographiquement sûr encodé en Base64URL.
  */
 export function generateOpaqueToken(byteLength = 32): string {

@@ -15,6 +15,7 @@ import {
   type RuntimeCoordBus,
   sanitizeAutomationRules,
   type SentinelStore,
+  verifyDiscordEd25519Signature,
   verifyHmacSha256Hex,
 } from "@sentinel/shared";
 import { canManageGuild, type PortalDiscordApi } from "./discord_api.ts";
@@ -24,6 +25,11 @@ import {
   renderLandingPage,
 } from "./ui/dashboard.tsx";
 import { renderHtmlPage } from "./ui/layout.tsx";
+import {
+  renderLinkedRolesPage,
+  renderPrivacyPolicyPage,
+  renderTermsOfServicePage,
+} from "./ui/legal.tsx";
 import { renderPollsPage } from "./ui/polls.tsx";
 
 export interface PortalDependencies {
@@ -36,6 +42,7 @@ export interface PortalDependencies {
   portalBaseUrl?: string;
   discordClientId?: string;
   discordClientSecret?: string;
+  discordPublicKey?: string;
   discordInviteUrl?: string;
   discordApi?: PortalDiscordApi;
   botOwnerDiscordId?: string;
@@ -91,6 +98,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     newsWebhookSecret,
     logger,
     discordClientId,
+    discordPublicKey,
     discordInviteUrl,
     discordApi,
     botOwnerDiscordId,
@@ -161,6 +169,157 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           session,
           activePolls,
         });
+      }
+
+      // 0l. Pages légales & Discord Developer Portal (/privacy, /terms, /linked-roles)
+      if (req.method === "GET" && pathname === "/privacy") {
+        const session = await getActiveSession(req);
+        return renderPrivacyPolicyPage({ session, portalBaseUrl: baseUrl });
+      }
+
+      if (req.method === "GET" && pathname === "/terms") {
+        const session = await getActiveSession(req);
+        return renderTermsOfServicePage({ session, portalBaseUrl: baseUrl });
+      }
+
+      if (req.method === "GET" && pathname === "/linked-roles") {
+        const session = await getActiveSession(req);
+        return renderLinkedRolesPage({
+          session,
+          portalBaseUrl: baseUrl,
+          oauthConfigured: Boolean(discordClientId && discordApi),
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/linked-roles/start") {
+        if (!discordClientId || !discordApi) {
+          return renderLinkedRolesPage({
+            portalBaseUrl: baseUrl,
+            oauthConfigured: false,
+            errorMessage: "L'application Discord OAuth2 n'est pas configurée.",
+          });
+        }
+        const state = generateOpaqueToken(24);
+        await bus.saveDashboardOAuthState(state, "/linked-roles/callback");
+        const authUrl = new URL("https://discord.com/oauth2/authorize");
+        authUrl.searchParams.set("client_id", discordClientId);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("redirect_uri", `${baseUrl}/linked-roles/callback`);
+        authUrl.searchParams.set("scope", "identify role_connections.write");
+        authUrl.searchParams.set("state", state);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: authUrl.toString(), "Cache-Control": "no-store" },
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/linked-roles/callback") {
+        const session = await getActiveSession(req);
+        if (!discordClientId || !discordApi) {
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: false,
+            errorMessage: "OAuth Discord non configuré.",
+          });
+        }
+        const code = url.searchParams.get("code") ?? "";
+        const state = url.searchParams.get("state") ?? "";
+        if (!code || !state) {
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: true,
+            errorMessage: "Autorisation annulée ou paramètres manquants.",
+          });
+        }
+        const validState = await bus.consumeDashboardOAuthState(state);
+        if (!validState) {
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: true,
+            errorMessage: "Session de vérification expirée. Veuillez réessayer.",
+          });
+        }
+        try {
+          const userToken = await discordApi.exchangeOAuthCode({
+            code,
+            redirectUri: `${baseUrl}/linked-roles/callback`,
+          });
+          const user = await discordApi.fetchCurrentUser(userToken);
+          if (discordApi.updateUserRoleConnection) {
+            await discordApi.updateUserRoleConnection({
+              userAccessToken: userToken,
+              applicationId: discordClientId,
+              platformName: "Sentinel Verification",
+              platformUsername: user.username,
+              metadata: { verified: 1 },
+            });
+          }
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: true,
+            linkedUsername: user.username,
+          });
+        } catch (err) {
+          logger.warn("Linked roles verification error", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return renderLinkedRolesPage({
+            session,
+            portalBaseUrl: baseUrl,
+            oauthConfigured: true,
+            errorMessage: "Impossible de finaliser la liaison de rôle avec Discord.",
+          });
+        }
+      }
+
+      // 0m. Endpoints signés Ed25519 pour Discord Developer Portal (Interactions & Webhooks)
+      if (req.method === "POST" && pathname === "/api/discord/interactions") {
+        if (!discordPublicKey) {
+          return new Response("Discord public key not configured", { status: 503 });
+        }
+        const sig = req.headers.get("x-signature-ed25519") ?? "";
+        const ts = req.headers.get("x-signature-timestamp") ?? "";
+        const rawBody = await req.text();
+        const valid = await verifyDiscordEd25519Signature(discordPublicKey, sig, ts, rawBody);
+        if (!valid) {
+          return new Response("Invalid request signature", { status: 401 });
+        }
+        const payload = JSON.parse(rawBody || "{}") as { type?: number };
+        if (payload.type === 1) {
+          return Response.json({ type: 1 });
+        }
+        return Response.json({
+          type: 4,
+          data: {
+            content: "Sentinel est connecté via Gateway.",
+            flags: 64,
+          },
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/discord/webhooks") {
+        if (!discordPublicKey) {
+          return new Response("Discord public key not configured", { status: 503 });
+        }
+        const sig = req.headers.get("x-signature-ed25519") ?? "";
+        const ts = req.headers.get("x-signature-timestamp") ?? "";
+        const rawBody = await req.text();
+        const valid = await verifyDiscordEd25519Signature(discordPublicKey, sig, ts, rawBody);
+        if (!valid) {
+          return new Response("Invalid request signature", { status: 401 });
+        }
+        const payload = JSON.parse(rawBody || "{}") as {
+          type?: number;
+          event?: { type?: string };
+        };
+        if (payload.type === 1 && payload.event?.type) {
+          logger.info("Discord Webhook Event received", { eventType: payload.event.type });
+        }
+        return new Response(null, { status: 204 });
       }
 
       // 0p. Onglet public des Sondages Distribués (/polls & /polls/:slug)
@@ -477,11 +636,23 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           );
         }
 
-        const [config, channels, roles] = await Promise.all([
+        const [config, channels, roles, overview, rawMembers, presences] = await Promise.all([
           store.getGuildConfig(guildId),
           discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
           discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
+          discordApi?.fetchGuildOverview
+            ? discordApi.fetchGuildOverview(guildId)
+            : Promise.resolve(undefined),
+          discordApi?.fetchGuildMembers
+            ? discordApi.fetchGuildMembers(guildId, 250)
+            : Promise.resolve([]),
+          bus.getGuildPresences(guildId),
         ]);
+
+        const members = rawMembers.map((m) => ({
+          ...m,
+          status: presences[m.id] ?? m.status ?? "offline",
+        }));
 
         return renderGuildSettingsPage({
           session,
@@ -489,6 +660,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           config,
           channels,
           roles,
+          overview,
+          members,
           saved: url.searchParams.get("saved") === "1",
         });
       }

@@ -1,10 +1,12 @@
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import {
+  bytesToHex,
   computePkceChallengeS256,
   computeSybilAccountHash,
   generateOpaqueToken,
   generatePkceVerifier,
   signHmacSha256Hex,
+  verifyDiscordEd25519Signature,
   verifyHmacSha256Hex,
 } from "../src/crypto.ts";
 
@@ -51,4 +53,33 @@ Deno.test("crypto - HMAC-SHA256 webhook signature generation and constant-time c
   assertEquals(await verifyHmacSha256Hex(secret, payload, `sha256=${sig}`), true);
   assertEquals(await verifyHmacSha256Hex(secret, payload + "tampered", sig), false);
   assertEquals(await verifyHmacSha256Hex("wrong_secret", payload, sig), false);
+});
+
+Deno.test("crypto - verifyDiscordEd25519Signature validates Ed25519 Discord Interactions/Webhooks signatures", async () => {
+  const kp = (await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+  const pubHex = bytesToHex(rawPub);
+
+  const timestamp = "1735390000";
+  const body = JSON.stringify({ type: 1 });
+  const msgBytes = new TextEncoder().encode(`${timestamp}${body}`);
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", kp.privateKey, msgBytes.buffer as ArrayBuffer),
+  );
+  const sigHex = bytesToHex(sig);
+
+  assertEquals(await verifyDiscordEd25519Signature(pubHex, sigHex, timestamp, body), true);
+  assertEquals(
+    await verifyDiscordEd25519Signature(pubHex, sigHex, timestamp, body + " "),
+    false,
+  );
+  assertEquals(
+    await verifyDiscordEd25519Signature(pubHex, "00".repeat(64), timestamp, body),
+    false,
+  );
+  assertEquals(await verifyDiscordEd25519Signature("invalid", sigHex, timestamp, body), false);
 });

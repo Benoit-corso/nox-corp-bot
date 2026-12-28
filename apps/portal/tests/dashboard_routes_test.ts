@@ -1,9 +1,15 @@
 import { assert, assertEquals } from "@std/assert";
-import { InMemoryCoordBus, InMemoryStore, Logger, OAuthProviderRegistry } from "@sentinel/shared";
+import {
+  bytesToHex,
+  InMemoryCoordBus,
+  InMemoryStore,
+  Logger,
+  OAuthProviderRegistry,
+} from "@sentinel/shared";
 import { createPortalHandler } from "../src/app.tsx";
 import type { PortalDiscordApi } from "../src/discord_api.ts";
 
-function setupDashboardPortal() {
+function setupDashboardPortal(options?: { discordPublicKey?: string }) {
   const store = new InMemoryStore();
   const bus = new InMemoryCoordBus();
 
@@ -31,9 +37,45 @@ function setupDashboardPortal() {
       ]),
     fetchGuildRoles: () =>
       Promise.resolve([
-        { id: "role_staff", name: "Staff", managed: false },
-        { id: "role_quarantine", name: "Quarantaine", managed: false },
+        { id: "role_staff", name: "Staff", managed: false, color: 0x2fb89a, position: 2 },
+        {
+          id: "role_quarantine",
+          name: "Quarantaine",
+          managed: false,
+          color: 0xdc3535,
+          position: 1,
+        },
       ]),
+    fetchGuildOverview: () =>
+      Promise.resolve({
+        approximateMemberCount: 42,
+        approximatePresenceCount: 15,
+      }),
+    fetchGuildMembers: () =>
+      Promise.resolve([
+        {
+          id: "u1",
+          username: "nox_one",
+          displayName: "Nox",
+          bot: false,
+          roleIds: ["role_staff"],
+        },
+        {
+          id: "u2",
+          username: "alice",
+          displayName: "Alice",
+          bot: false,
+          roleIds: [],
+        },
+        {
+          id: "b1",
+          username: "sentinel",
+          displayName: "Sentinel",
+          bot: true,
+          roleIds: ["role_staff"],
+        },
+      ]),
+    updateUserRoleConnection: () => Promise.resolve(true),
   };
 
   const handler = createPortalHandler({
@@ -46,6 +88,7 @@ function setupDashboardPortal() {
     portalBaseUrl: "https://discord.nox-corp.net",
     discordClientId: "1586747260895756491",
     discordClientSecret: "secret_123",
+    discordPublicKey: options?.discordPublicKey,
     discordInviteUrl:
       "https://discord.com/oauth2/authorize?client_id=1586747260895756491&permissions=564413195217926&integration_type=0&scope=bot+applications.commands",
     discordApi: mockDiscordApi,
@@ -311,4 +354,147 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(pollsPage.status, 200);
   const pollsHtml = await pollsPage.text();
   assert(pollsHtml.includes("Choix du thème ?"));
+});
+
+Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing links, and guild overview", async () => {
+  const { bus, handler } = setupDashboardPortal();
+
+  // Landing page includes full feature modules and legal links
+  const homeRes = await handler(new Request("https://discord.nox-corp.net/"));
+  assertEquals(homeRes.status, 200);
+  const homeHtml = await homeRes.text();
+  assert(homeHtml.includes("/privacy"));
+  assert(homeHtml.includes("/terms"));
+  assert(homeHtml.includes("/linked-roles"));
+  assert(homeHtml.includes("Salons Vocaux Dynamiques"));
+  assert(homeHtml.includes("Gatekeeper &amp; Anti-Raid"));
+
+  // /privacy
+  const privRes = await handler(new Request("https://discord.nox-corp.net/privacy"));
+  assertEquals(privRes.status, 200);
+  const privHtml = await privRes.text();
+  assert(privHtml.includes("Politique de Confidentialité"));
+  assert(privHtml.includes("HMAC-SHA256"));
+
+  // /terms
+  const termsRes = await handler(new Request("https://discord.nox-corp.net/terms"));
+  assertEquals(termsRes.status, 200);
+  const termsHtml = await termsRes.text();
+  assert(termsHtml.includes("Conditions d'Utilisation"));
+
+  // /linked-roles
+  const lrRes = await handler(new Request("https://discord.nox-corp.net/linked-roles"));
+  assertEquals(lrRes.status, 200);
+  const lrHtml = await lrRes.text();
+  assert(lrHtml.includes("Vérification des Rôles Liés"));
+  assert(lrHtml.includes("/linked-roles/start"));
+
+  // Guild overview tab shows categories, channels, members, status, roles & online/offline counts
+  await bus.setGuildPresences("111111", { u1: "online", b1: "dnd" });
+  await bus.saveDashboardSession("sid_overview", {
+    userId: "user_admin_1",
+    username: "Nox",
+    csrfToken: "csrf_overview",
+    guilds: [{ id: "111111", name: "Nox Corporation", permissions: "8", owner: true }],
+  });
+
+  const dashRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_overview" },
+    }),
+  );
+  assertEquals(dashRes.status, 200);
+  const dashHtml = await dashRes.text();
+  assert(dashHtml.includes('data-tab="overview"'));
+  assert(dashHtml.includes("Catégories &amp; Canaux"));
+  assert(dashHtml.includes("Membres &amp; Rôles"));
+  assert(dashHtml.includes("@nox_one"));
+  assert(dashHtml.includes("@alice"));
+  assert(dashHtml.includes("is-online"));
+  assert(dashHtml.includes("is-dnd"));
+  assert(dashHtml.includes("is-offline"));
+  assert(dashHtml.includes("Membres totaux"));
+  assert(dashHtml.includes(">42<"));
+  assert(dashHtml.includes(">15<"));
+  assert(dashHtml.includes(">27<"));
+});
+
+Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519 signatures and handle PING", async () => {
+  const kp = (await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const pubHex = bytesToHex(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
+  const { handler } = setupDashboardPortal({ discordPublicKey: pubHex });
+
+  async function signReq(ts: string, body: string): Promise<string> {
+    const sig = new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        kp.privateKey,
+        new TextEncoder().encode(`${ts}${body}`).buffer as ArrayBuffer,
+      ),
+    );
+    return bytesToHex(sig);
+  }
+
+  // 1. Interactions invalid signature -> 401
+  const badInter = await handler(
+    new Request("https://discord.nox-corp.net/api/discord/interactions", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": "00".repeat(64),
+        "x-signature-timestamp": "1735390000",
+      },
+      body: JSON.stringify({ type: 1 }),
+    }),
+  );
+  assertEquals(badInter.status, 401);
+
+  // 2. Interactions valid PING -> 200 { type: 1 }
+  const pingBody = JSON.stringify({ type: 1 });
+  const pingSig = await signReq("1735390000", pingBody);
+  const okInter = await handler(
+    new Request("https://discord.nox-corp.net/api/discord/interactions", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": pingSig,
+        "x-signature-timestamp": "1735390000",
+        "content-type": "application/json",
+      },
+      body: pingBody,
+    }),
+  );
+  assertEquals(okInter.status, 200);
+  assertEquals(await okInter.json(), { type: 1 });
+
+  // 3. Webhooks invalid signature -> 401
+  const badWh = await handler(
+    new Request("https://discord.nox-corp.net/api/discord/webhooks", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": "00".repeat(64),
+        "x-signature-timestamp": "1735390001",
+      },
+      body: JSON.stringify({ type: 0 }),
+    }),
+  );
+  assertEquals(badWh.status, 401);
+
+  // 4. Webhooks valid PING -> 204
+  const whBody = JSON.stringify({ version: 1, type: 0 });
+  const whSig = await signReq("1735390001", whBody);
+  const okWh = await handler(
+    new Request("https://discord.nox-corp.net/api/discord/webhooks", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": whSig,
+        "x-signature-timestamp": "1735390001",
+        "content-type": "application/json",
+      },
+      body: whBody,
+    }),
+  );
+  assertEquals(okWh.status, 204);
 });

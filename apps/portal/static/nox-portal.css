@@ -450,3 +450,168 @@ a {
   filter: grayscale(0.4);
   transition: opacity 0.2s ease;
 }
+
+.nox-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.85rem;
+}
+
+/* Footer */
+.nox-footer {
+  border-top: 1px solid var(--nox-border);
+  background: var(--nox-bg-surface);
+  margin-top: 3rem;
+}
+
+.nox-footer-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  font-size: 0.8rem;
+  color: var(--nox-text-secondary);
+}
+
+.nox-footer-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.1rem;
+}
+
+.nox-footer-links a:hover {
+  color: var(--nox-accent-amber);
+}
+
+/* Guild Overview: KPIs, Channel Tree, Member Directory */
+.nox-kpi-card {
+  background: var(--nox-bg-surface);
+  border: 1px solid var(--nox-border);
+  border-radius: 8px;
+  padding: 0.95rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.nox-kpi-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nox-text-muted);
+}
+
+.nox-kpi-value {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--nox-text-primary);
+}
+
+.nox-overview-split {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(340px, 1.55fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .nox-overview-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nox-scroll-box {
+  max-height: 460px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-right: 0.25rem;
+}
+
+.nox-cat-group {
+  border: 1px solid var(--nox-border);
+  border-radius: 6px;
+  background: var(--nox-bg-elevated);
+  padding: 0.65rem 0.75rem;
+}
+
+.nox-cat-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--nox-text-secondary);
+  margin-bottom: 0.45rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nox-chan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.28rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.83rem;
+  color: var(--nox-text-primary);
+}
+
+.nox-chan-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.nox-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--nox-border);
+  border-radius: 6px;
+  background: var(--nox-bg-elevated);
+}
+
+.nox-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.nox-status-dot.is-online {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+}
+
+.nox-status-dot.is-idle {
+  background: var(--nox-accent-amber);
+}
+
+.nox-status-dot.is-dnd {
+  background: var(--nox-accent-red);
+}
+
+.nox-status-dot.is-offline {
+  background: #52525b;
+}
+
+.nox-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--nox-bg-surface);
+  border: 1px solid var(--nox-border-strong);
+  color: var(--nox-text-secondary);
+}

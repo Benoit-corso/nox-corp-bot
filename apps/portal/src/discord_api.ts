@@ -1,4 +1,4 @@
-import type { DashboardGuildSummary } from "@sentinel/shared";
+import type { DashboardGuildSummary, GuildPresenceStatus } from "@sentinel/shared";
 
 export interface DiscordUserProfile {
   id: string;
@@ -18,6 +18,25 @@ export interface DiscordGuildRoleSummary {
   id: string;
   name: string;
   managed: boolean;
+  color?: number;
+  position?: number;
+}
+
+export interface DiscordGuildOverviewStats {
+  approximateMemberCount?: number;
+  approximatePresenceCount?: number;
+  description?: string | null;
+}
+
+export interface DiscordGuildMemberSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  bot: boolean;
+  roleIds: string[];
+  joinedAt?: string;
+  status?: GuildPresenceStatus;
 }
 
 export interface PortalDiscordApi {
@@ -30,6 +49,15 @@ export interface PortalDiscordApi {
   checkBotInGuild(guildId: string): Promise<boolean>;
   fetchGuildChannels(guildId: string): Promise<DiscordGuildChannelSummary[]>;
   fetchGuildRoles(guildId: string): Promise<DiscordGuildRoleSummary[]>;
+  fetchGuildOverview?(guildId: string): Promise<DiscordGuildOverviewStats | undefined>;
+  fetchGuildMembers?(guildId: string, limit?: number): Promise<DiscordGuildMemberSummary[]>;
+  updateUserRoleConnection?(params: {
+    userAccessToken: string;
+    applicationId: string;
+    platformName: string;
+    platformUsername: string;
+    metadata?: Record<string, string | number>;
+  }): Promise<boolean>;
 }
 
 const ADMINISTRATOR_BIT = 0x8n;
@@ -158,9 +186,109 @@ export class HttpPortalDiscordApi implements PortalDiscordApi {
       headers: { Authorization: `Bot ${this.#botToken}` },
     }).catch(() => undefined);
     if (!res?.ok) return [];
-    const raw = (await res.json()) as Array<{ id: string; name: string; managed: boolean }>;
+    const raw = (await res.json()) as Array<{
+      id: string;
+      name: string;
+      managed: boolean;
+      color?: number;
+      position?: number;
+    }>;
     return raw
       .filter((r) => r.name !== "@everyone" && !r.managed)
-      .map((r) => ({ id: r.id, name: r.name, managed: r.managed }));
+      .sort((a, b) => (b.position ?? 0) - (a.position ?? 0))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        managed: r.managed,
+        color: r.color ?? 0,
+        position: r.position ?? 0,
+      }));
+  }
+
+  async fetchGuildOverview(guildId: string): Promise<DiscordGuildOverviewStats | undefined> {
+    if (!this.#botToken) return undefined;
+    const res = await this.#fetchFn(
+      `https://discord.com/api/v10/guilds/${guildId}?with_counts=true`,
+      { headers: { Authorization: `Bot ${this.#botToken}` } },
+    ).catch(() => undefined);
+    if (!res?.ok) return undefined;
+    const raw = (await res.json()) as {
+      approximate_member_count?: number;
+      approximate_presence_count?: number;
+      description?: string | null;
+    };
+    return {
+      approximateMemberCount: raw.approximate_member_count,
+      approximatePresenceCount: raw.approximate_presence_count,
+      description: raw.description ?? null,
+    };
+  }
+
+  async fetchGuildMembers(guildId: string, limit = 250): Promise<DiscordGuildMemberSummary[]> {
+    if (!this.#botToken) return [];
+    const safeLimit = Math.min(1000, Math.max(1, limit));
+    const res = await this.#fetchFn(
+      `https://discord.com/api/v10/guilds/${guildId}/members?limit=${safeLimit}`,
+      { headers: { Authorization: `Bot ${this.#botToken}` } },
+    ).catch(() => undefined);
+    if (!res?.ok) return [];
+    const raw = (await res.json()) as Array<{
+      nick?: string | null;
+      roles?: string[];
+      joined_at?: string;
+      avatar?: string | null;
+      user?: {
+        id: string;
+        username: string;
+        global_name?: string | null;
+        avatar?: string | null;
+        bot?: boolean;
+      };
+    }>;
+
+    return raw
+      .filter((m) => Boolean(m.user?.id))
+      .map((m) => {
+        const u = m.user!;
+        const avatarUrl = m.avatar
+          ? `https://cdn.discordapp.com/guilds/${guildId}/users/${u.id}/avatars/${m.avatar}.png?size=64`
+          : u.avatar
+          ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64`
+          : undefined;
+        return {
+          id: u.id,
+          username: u.username,
+          displayName: m.nick || u.global_name || u.username,
+          avatarUrl,
+          bot: Boolean(u.bot),
+          roleIds: m.roles ?? [],
+          joinedAt: m.joined_at,
+        };
+      });
+  }
+
+  async updateUserRoleConnection(params: {
+    userAccessToken: string;
+    applicationId: string;
+    platformName: string;
+    platformUsername: string;
+    metadata?: Record<string, string | number>;
+  }): Promise<boolean> {
+    const res = await this.#fetchFn(
+      `https://discord.com/api/v10/users/@me/applications/${params.applicationId}/role-connection`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${params.userAccessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          platform_name: params.platformName,
+          platform_username: params.platformUsername,
+          metadata: params.metadata ?? {},
+        }),
+      },
+    ).catch(() => undefined);
+    return Boolean(res?.ok);
   }
 }

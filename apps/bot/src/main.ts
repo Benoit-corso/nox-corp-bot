@@ -69,6 +69,8 @@ if (import.meta.main) {
     token: config.discordBotToken,
     applicationId: config.discordApplicationId,
     devGuildId: config.discordDevGuildId,
+    enablePresenceIntent: config.discordEnablePresenceIntent,
+    bus,
     adapter,
     engine,
     store,

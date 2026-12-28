@@ -13,11 +13,14 @@ import {
   MessageComponentTypes,
   MessageFlags,
   OverwriteTypes,
+  PresenceStatus,
   TextStyles,
 } from "@discordeno/bot";
 import type {
   CachedChannelWebhook,
+  GuildPresenceStatus,
   Logger,
+  RuntimeCoordBus,
   SentinelStore,
   TranscriptMessage,
 } from "@sentinel/shared";
@@ -648,24 +651,38 @@ export function createSentinelDiscordenoBot(params: {
   token: string;
   applicationId: string;
   devGuildId?: string;
+  enablePresenceIntent?: boolean;
+  bus?: RuntimeCoordBus;
   adapter: DiscordenoAdapter;
   engine: SentinelBotEngine;
   store: SentinelStore;
   logger: Logger;
 }): SentinelRawBot {
-  const { token, applicationId, devGuildId, adapter, engine, store, logger } = params;
+  const {
+    token,
+    applicationId,
+    devGuildId,
+    enablePresenceIntent,
+    bus,
+    adapter,
+    engine,
+    store,
+    logger,
+  } = params;
 
   const voiceChannelByMember = new Map<string, string>();
   const knownGuildIds = new Set<string>();
 
+  const baseIntents = GatewayIntents.Guilds |
+    GatewayIntents.GuildMembers |
+    GatewayIntents.GuildMessages |
+    GatewayIntents.MessageContent |
+    GatewayIntents.GuildVoiceStates;
+
   const bot = createBot({
     token,
     applicationId: BigInt(applicationId),
-    intents: GatewayIntents.Guilds |
-      GatewayIntents.GuildMembers |
-      GatewayIntents.GuildMessages |
-      GatewayIntents.MessageContent |
-      GatewayIntents.GuildVoiceStates,
+    intents: enablePresenceIntent ? baseIntents | GatewayIntents.GuildPresences : baseIntents,
     desiredProperties: SENTINEL_DESIRED_PROPERTIES,
     events: {
       ready: async ({ shardId, user, guilds }) => {
@@ -937,6 +954,26 @@ export function createSentinelDiscordenoBot(params: {
           logger.error("Error in interactionCreate handler", {
             error: err instanceof Error ? err.message : String(err),
           });
+        }
+      },
+
+      presenceUpdate: async (presence) => {
+        if (!bus) return;
+        try {
+          const guildId = presence.guildId?.toString();
+          const userId = presence.user?.id?.toString();
+          const rawStatus = presence.status;
+          if (!guildId || !userId || rawStatus === undefined) return;
+          const status: GuildPresenceStatus = rawStatus === PresenceStatus.online
+            ? "online"
+            : rawStatus === PresenceStatus.dnd
+            ? "dnd"
+            : rawStatus === PresenceStatus.idle
+            ? "idle"
+            : "offline";
+          await bus.updateGuildMemberPresence(guildId, userId, status);
+        } catch {
+          // Ne pas perturber le gateway si Redis est momentanément indisponible
         }
       },
     },

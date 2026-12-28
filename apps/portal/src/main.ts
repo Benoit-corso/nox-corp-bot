@@ -47,6 +47,7 @@ if (import.meta.main) {
     portalBaseUrl: config.portalBaseUrl,
     discordClientId: config.discordClientId || undefined,
     discordClientSecret: config.discordClientSecret || undefined,
+    discordPublicKey: config.discordPublicKey,
     discordInviteUrl: config.discordInviteUrl || undefined,
     discordApi,
     botOwnerDiscordId: config.botOwnerDiscordId,

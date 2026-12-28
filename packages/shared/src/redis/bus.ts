@@ -2,6 +2,8 @@ import { Redis } from "ioredis";
 import type { OAuthProviderId } from "../oauth/types.ts";
 import type { SocialCardPayload } from "../social_embed/types.ts";
 
+export type GuildPresenceStatus = "online" | "idle" | "dnd" | "offline";
+
 export interface VerificationTicketSession {
   guildId: string;
   discordUserId: string;
@@ -170,6 +172,17 @@ export interface RuntimeCoordBus {
   getXApiTokenState(): Promise<XApiTokenState | undefined>;
   saveXApiTokenState(state: XApiTokenState): Promise<void>;
 
+  setGuildPresences(
+    guildId: string,
+    presences: Record<string, GuildPresenceStatus>,
+  ): Promise<void>;
+  updateGuildMemberPresence(
+    guildId: string,
+    userId: string,
+    status: GuildPresenceStatus,
+  ): Promise<void>;
+  getGuildPresences(guildId: string): Promise<Record<string, GuildPresenceStatus>>;
+
   publishEvent(event: SentinelEvent): Promise<void>;
   subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void>;
   close(): Promise<void>;
@@ -193,6 +206,7 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   >();
   readonly #mediaCards = new Map<string, { data: SocialCardPayload; exp: number }>();
   #xApiTokenState?: XApiTokenState;
+  readonly #guildPresences = new Map<string, Map<string, GuildPresenceStatus>>();
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
 
   ping(): Promise<boolean> {
@@ -452,6 +466,42 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   saveXApiTokenState(state: XApiTokenState): Promise<void> {
     this.#xApiTokenState = { ...state };
     return Promise.resolve();
+  }
+
+  setGuildPresences(
+    guildId: string,
+    presences: Record<string, GuildPresenceStatus>,
+  ): Promise<void> {
+    const map = new Map<string, GuildPresenceStatus>();
+    for (const [uid, status] of Object.entries(presences)) {
+      map.set(uid, status);
+    }
+    this.#guildPresences.set(guildId, map);
+    return Promise.resolve();
+  }
+
+  updateGuildMemberPresence(
+    guildId: string,
+    userId: string,
+    status: GuildPresenceStatus,
+  ): Promise<void> {
+    let map = this.#guildPresences.get(guildId);
+    if (!map) {
+      map = new Map<string, GuildPresenceStatus>();
+      this.#guildPresences.set(guildId, map);
+    }
+    if (status === "offline") {
+      map.delete(userId);
+    } else {
+      map.set(userId, status);
+    }
+    return Promise.resolve();
+  }
+
+  getGuildPresences(guildId: string): Promise<Record<string, GuildPresenceStatus>> {
+    const map = this.#guildPresences.get(guildId);
+    if (!map) return Promise.resolve({});
+    return Promise.resolve(Object.fromEntries(map.entries()));
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {
@@ -717,7 +767,10 @@ export class RedisCoordBus implements RuntimeCoordBus {
   }
 
   async purgeGuildCache(guildId: string): Promise<void> {
-    const keysToDelete: string[] = [`sentinel:raid_joins:${guildId}`];
+    const keysToDelete: string[] = [
+      `sentinel:raid_joins:${guildId}`,
+      `sentinel:presences:${guildId}`,
+    ];
 
     let cursor = "0";
     do {
@@ -788,6 +841,48 @@ export class RedisCoordBus implements RuntimeCoordBus {
 
   async saveXApiTokenState(state: XApiTokenState): Promise<void> {
     await this.#cmd.set("sentinel:x_api_token", JSON.stringify(state));
+  }
+
+  async setGuildPresences(
+    guildId: string,
+    presences: Record<string, GuildPresenceStatus>,
+  ): Promise<void> {
+    const key = `sentinel:presences:${guildId}`;
+    await this.#cmd.del(key);
+    const entries = Object.entries(presences).filter(([, s]) => s !== "offline");
+    if (entries.length > 0) {
+      const args: string[] = [];
+      for (const [uid, status] of entries) {
+        args.push(uid, status);
+      }
+      await this.#cmd.hset(key, ...args);
+      await this.#cmd.expire(key, 86400);
+    }
+  }
+
+  async updateGuildMemberPresence(
+    guildId: string,
+    userId: string,
+    status: GuildPresenceStatus,
+  ): Promise<void> {
+    const key = `sentinel:presences:${guildId}`;
+    if (status === "offline") {
+      await this.#cmd.hdel(key, userId);
+    } else {
+      await this.#cmd.hset(key, userId, status);
+      await this.#cmd.expire(key, 86400);
+    }
+  }
+
+  async getGuildPresences(guildId: string): Promise<Record<string, GuildPresenceStatus>> {
+    const raw = await this.#cmd.hgetall(`sentinel:presences:${guildId}`);
+    const out: Record<string, GuildPresenceStatus> = {};
+    for (const [uid, status] of Object.entries(raw)) {
+      if (status === "online" || status === "idle" || status === "dnd" || status === "offline") {
+        out[uid] = status;
+      }
+    }
+    return out;
   }
 
   async publishEvent(event: SentinelEvent): Promise<void> {

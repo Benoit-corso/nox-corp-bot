@@ -13,6 +13,8 @@ export interface SentinelConfig {
   discordApplicationId: string;
   discordClientId: string;
   discordClientSecret: string;
+  discordPublicKey?: string;
+  discordEnablePresenceIntent: boolean;
   discordInviteUrl: string;
   discordDevGuildId?: string;
   botOwnerDiscordId?: string;
@@ -118,6 +120,9 @@ export function loadConfig(
     discordApplicationId,
     discordClientId,
     discordClientSecret,
+    discordPublicKey: env.DISCORD_PUBLIC_KEY || undefined,
+    discordEnablePresenceIntent:
+      (env.DISCORD_ENABLE_PRESENCE_INTENT ?? "").toLowerCase() === "true",
     discordInviteUrl,
     discordDevGuildId: env.DISCORD_DEV_GUILD_ID || undefined,
     botOwnerDiscordId: env.BOT_OWNER_DISCORD_ID || undefined,

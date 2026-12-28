@@ -8,6 +8,7 @@ export function NoxShell(props: {
   title: string;
   activeNav: ActiveNavTab;
   session?: DashboardSession;
+  hideFooter?: boolean;
   children: ComponentChildren;
 }) {
   return (
@@ -81,6 +82,28 @@ export function NoxShell(props: {
         </header>
 
         <main class="nox-container">{props.children}</main>
+
+        {!props.hideFooter && (
+          <footer class="nox-footer">
+            <div class="nox-footer-inner">
+              <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+                <span class="nox-mono" style="font-weight:700;color:var(--nox-text-primary);">
+                  NOX CORP // SENTINEL
+                </span>
+                <span style="color:var(--nox-text-muted);">
+                  Suite Discord Self-Hosted · Multi-Région
+                </span>
+              </div>
+              <div class="nox-footer-links">
+                <a href="/privacy">Politique de Confidentialité</a>
+                <a href="/terms">Conditions d'Utilisation</a>
+                <a href="/linked-roles">Rôles Liés Discord</a>
+                <a href="/polls">Sondages</a>
+                <a href="/dashboard">Console Serveurs</a>
+              </div>
+            </div>
+          </footer>
+        )}
 
         <div id="nox-toast-container" aria-live="polite"></div>
 
