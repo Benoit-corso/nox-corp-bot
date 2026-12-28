@@ -735,3 +735,129 @@ Deno.test("social_embed - Threads /embed and Facebook OpenGraph extract clean po
   assert(fb?.statsLine?.includes("💬 45"));
   assert(fb?.statsLine?.includes("🔁 12"));
 });
+
+Deno.test("social_embed - captionless Instagram extracts statsLine and prefers uncropped display_url", async () => {
+  const bus = new InMemoryCoordBus();
+  const downloadedUrls: string[] = [];
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/embed/captioned/")) {
+      return Promise.resolve(
+        new Response(
+          `<script>{"display_url":"https://scontent.cdninstagram.com/original_uncropped.jpg"}</script>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("instagram.com/p/")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Jean-Luc Mélenchon" />
+            <meta property="og:description" content="22K likes, 566 comments - jlmelenchon on December 26, 2026" />
+            <meta property="og:image" content="https://scontent.cdninstagram.com/c0.120.720.720a/cropped.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    downloadedUrls.push(url);
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const ig = await service.resolveFromContent("https://www.instagram.com/p/C9noCaption/");
+  assertEquals(ig?.post.authorHandle, "jlmelenchon");
+  assertEquals(ig?.post.text, "");
+  assertEquals(ig?.embed.description, "");
+  assert(ig?.statsLine?.includes("💬 566"));
+  assert(ig?.statsLine?.includes("❤️ 22K"));
+  assertEquals(downloadedUrls[0], "https://scontent.cdninstagram.com/original_uncropped.jpg");
+});
+
+Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph oembed_post when metaAppToken is set", async () => {
+  const bus = new InMemoryCoordBus();
+
+  // 1. Login wall without Meta token -> undefined
+  const loginWallFetch: typeof fetch = () =>
+    Promise.resolve(
+      new Response(
+        `<html><head>
+          <meta property="og:title" content="Se connecter à Facebook" />
+          <meta property="og:description" content="Connectez-vous à Facebook pour voir les publications." />
+        </head></html>`,
+        { status: 200 },
+      ),
+    );
+  const serviceNoToken = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: loginWallFetch,
+  });
+  const blocked = await serviceNoToken.resolveFromContent(
+    "https://www.facebook.com/user/posts/12345",
+  );
+  assertEquals(blocked, undefined);
+
+  // 2. With metaAppToken & threadsAppToken -> uses official Graph oEmbed endpoints
+  const graphFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://graph.facebook.com/v21.0/oembed_post")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            author_name: "Nox Corp",
+            html: "<blockquote><p>Post officiel Meta Graph</p></blockquote>",
+            thumbnail_url: "https://scontent.xx.fbcdn.net/meta.jpg",
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.startsWith("https://graph.threads.net/v1.0/oembed")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            author_name: "Nox Threads",
+            author_url: "https://www.threads.net/@nox",
+            html: "<blockquote><p>Post officiel Threads API</p></blockquote>",
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const serviceWithMeta = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    metaAppToken: "meta_id|meta_sec",
+    threadsAppToken: "th_id|th_sec",
+    fetchFn: graphFetch,
+  });
+
+  const fb = await serviceWithMeta.resolveFromContent("https://www.facebook.com/user/posts/12345");
+  assertEquals(fb?.post.authorName, "Nox Corp");
+  assertEquals(fb?.post.text, "Post officiel Meta Graph");
+
+  const th = await serviceWithMeta.resolveFromContent("https://www.threads.net/@nox/post/C8abc");
+  assertEquals(th?.post.authorName, "Nox Threads");
+  assertEquals(th?.post.authorHandle, "nox");
+  assertEquals(th?.post.text, "Post officiel Threads API");
+});

@@ -26,7 +26,7 @@ export function extractMetaContent(html: string, key: string): string | undefine
 }
 
 /**
- * Convertit un compteur texte (`3,454`, `12.5K`, `1,2M`) en entier.
+ * Convertit un compteur texte (`3,454`, `22K`, `1,2M`) en entier.
  */
 export function parseCompactNumber(raw: string): number | undefined {
   const cleaned = raw.trim().replace(/\s+/g, "");
@@ -43,7 +43,6 @@ export function parseCompactNumber(raw: string): number | undefined {
     else if (suffix === "M") normalized *= 1_000_000;
     else if (suffix === "B") normalized *= 1_000_000_000;
   } else {
-    // Ex: "3,454" -> 3454
     normalized = Number(numStr.replace(/[.,](?=\d{3}(?:$|[.,]))/g, "").replace(",", "."));
   }
 
@@ -59,37 +58,37 @@ interface ParsedInstagramDescription {
 }
 
 /**
- * Parse le préfixe structuré d'Instagram dans `og:description` :
- * ex: `3,454 likes, 25 comments - laprovence on December 26, 2026: "Texte..."`
- * ou FR: `3 454 J'aime, 25 commentaires - laprovence le 26 décembre 2026 : "..."`
+ * Parse le préfixe structuré d'Instagram dans `og:description` (avec ou sans légende) :
+ * - `3,454 likes, 25 comments - laprovence on December 26, 2026: "Texte..."`
+ * - `22K likes, 566 comments - jlmelenchon on December 26, 2026`
  */
 export function parseInstagramDescription(rawDesc: string): ParsedInstagramDescription {
   const trimmed = rawDesc.trim();
   const enMatch = trimmed.match(
-    /^([0-9.,\sKMBkmb]+)\s+likes?,\s*([0-9.,\sKMBkmb]+)\s+comments?\s*[-–—]\s*([A-Za-z0-9_.]+)(?:\s+on\s+([^:]+))?:\s*([\s\S]*)$/i,
+    /^([0-9.,\sKMBkmb]+)\s+likes?(?:,\s*([0-9.,\sKMBkmb]+)\s+comments?)?\s*[-–—]\s*([A-Za-z0-9_.]+)(?:\s+on\s+([^:]+))?(?::\s*([\s\S]*))?$/i,
   );
   if (enMatch) {
     const likes = parseCompactNumber(enMatch[1]);
-    const comments = parseCompactNumber(enMatch[2]);
+    const comments = enMatch[2] ? parseCompactNumber(enMatch[2]) : undefined;
     const handle = enMatch[3];
-    const datePart = enMatch[4]?.trim();
+    const datePart = enMatch[4]?.replace(/\.+$/, "").trim();
     let createdAtIso: string | undefined;
     if (datePart) {
       const parsed = new Date(datePart);
       if (!Number.isNaN(parsed.getTime())) createdAtIso = parsed.toISOString();
     }
-    const caption = stripOuterQuotes(enMatch[5]);
+    const caption = enMatch[5] ? stripOuterQuotes(enMatch[5]) : "";
     return { likes, comments, handle, createdAtIso, caption };
   }
 
   const frMatch = trimmed.match(
-    /^([0-9.,\sKMBkmb]+)\s+J['’]aime,\s*([0-9.,\sKMBkmb]+)\s+commentaires?\s*[-–—]\s*([A-Za-z0-9_.]+)(?:\s+le\s+([^:]+))?:\s*([\s\S]*)$/i,
+    /^([0-9.,\sKMBkmb]+)\s+J['’]aime(?:,\s*([0-9.,\sKMBkmb]+)\s+commentaires?)?\s*[-–—]\s*([A-Za-z0-9_.]+)(?:\s+le\s+([^:]+))?(?::\s*([\s\S]*))?$/i,
   );
   if (frMatch) {
     const likes = parseCompactNumber(frMatch[1]);
-    const comments = parseCompactNumber(frMatch[2]);
+    const comments = frMatch[2] ? parseCompactNumber(frMatch[2]) : undefined;
     const handle = frMatch[3];
-    const caption = stripOuterQuotes(frMatch[5]);
+    const caption = frMatch[5] ? stripOuterQuotes(frMatch[5]) : "";
     return { likes, comments, handle, caption };
   }
 
@@ -102,6 +101,10 @@ function stripOuterQuotes(text: string): string {
     return s.slice(1, -1).trim();
   }
   return s.replace(/^["“]/, "").replace(/["”]\.?$/, "").trim();
+}
+
+function isCroppedInstagramUrl(url: string): boolean {
+  return /\/c\d+\.\d+\.\d+\.\d+\/|\/s\d+x\d+\//i.test(url);
 }
 
 async function tryInstagramCaptionedEmbed(
@@ -131,8 +134,16 @@ async function tryInstagramCaptionedEmbed(
   const videoUrl = videoMatch?.[1]
     ? videoMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/")
     : undefined;
+
+  const displayMatch = html.match(/"display_url"\s*:\s*"(https:[^"]+)"/);
+  const displayUrl = displayMatch?.[1]
+    ? displayMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/")
+    : undefined;
+
   const imgMatch = html.match(/class="EmbeddedMediaImage"[^>]+src="([^"]+)"/i);
-  const imageUrl = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
+  const embeddedImg = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
+  const imageUrl = displayUrl ?? embeddedImg;
+
   const avatarMatch = html.match(/class="Avatar[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
   const avatarUrl = avatarMatch?.[1] ? decodeHtmlEntities(avatarMatch[1]) : undefined;
 
@@ -140,14 +151,70 @@ async function tryInstagramCaptionedEmbed(
   return { videoUrl, imageUrl, avatarUrl };
 }
 
+async function tryInstagramMediaEndpoint(
+  cleanUrl: string,
+  fetchFn: typeof fetch,
+): Promise<string | undefined> {
+  const match = cleanUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+  if (!match) return undefined;
+  const kind = match[1].toLowerCase() === "reels" ? "reel" : match[1].toLowerCase();
+  const shortcode = match[2];
+  const mediaUrl = `https://www.instagram.com/${kind}/${shortcode}/media/?size=l`;
+
+  const res = await fetchFn(mediaUrl, {
+    method: "HEAD",
+    redirect: "follow",
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+  }).catch(() => undefined);
+
+  const ct = res?.headers.get("content-type") ?? "";
+  if (res?.ok && res.url && ct.startsWith("image/")) {
+    return res.url;
+  }
+  return undefined;
+}
+
+async function tryInstagramOEmbed(
+  cleanUrl: string,
+  metaAppToken: string,
+  fetchFn: typeof fetch,
+): Promise<ExtractedSocialPost | undefined> {
+  const endpoint = `https://graph.facebook.com/v21.0/instagram_oembed?url=${
+    encodeURIComponent(cleanUrl)
+  }&access_token=${encodeURIComponent(metaAppToken)}`;
+  const res = await fetchFn(endpoint, {
+    headers: { Accept: "application/json" },
+  }).catch(() => undefined);
+  if (!res?.ok) return undefined;
+
+  const json = (await res.json().catch(() => undefined)) as {
+    author_name?: string;
+    title?: string;
+    thumbnail_url?: string;
+  } | undefined;
+  if (!json?.author_name && !json?.thumbnail_url) return undefined;
+
+  return {
+    platform: "instagram",
+    canonicalUrl: cleanUrl,
+    authorName: json.author_name ?? "Instagram",
+    text: json.title ?? "",
+    media: json.thumbnail_url ? [{ kind: "image", url: json.thumbnail_url }] : [],
+  };
+}
+
 /**
- * Extrait une publication publique Instagram (ou repli OpenGraph générique) avec mise en page
- * uniformisée (auteur + légende propre dans l'embed, stats et lien en barre inférieure).
+ * Extrait une publication publique Instagram avec image non recadrée d'origine,
+ * stats extraites en barre inférieure et repli officiel `instagram_oembed` si configuré.
  */
 export async function extractMetaOpenGraphPost(
   platform: "instagram" | "threads",
   cleanUrl: string,
   fetchFn: typeof fetch = fetch,
+  options?: { metaAppToken?: string },
 ): Promise<ExtractedSocialPost | undefined> {
   const [res, igEmbed] = await Promise.all([
     fetchFn(cleanUrl, {
@@ -162,7 +229,13 @@ export async function extractMetaOpenGraphPost(
       : Promise.resolve(undefined),
   ]);
 
-  if (!res || !res.ok) return undefined;
+  if (!res || !res.ok) {
+    if (platform === "instagram" && options?.metaAppToken) {
+      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    }
+    return undefined;
+  }
+
   const html = await res.text().catch(() => "");
   if (!html) return undefined;
 
@@ -176,19 +249,32 @@ export async function extractMetaOpenGraphPost(
   const ogUrl = extractMetaContent(html, "og:url") ?? cleanUrl;
 
   if (!ogTitle && !ogDesc && !ogImage && !ogVideo && !igEmbed) {
+    if (platform === "instagram" && options?.metaAppToken) {
+      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    }
     return undefined;
   }
 
-  // Ignorer les pages génériques de connexion Meta
   if (ogTitle && /^(login|log in|se connecter)/i.test(ogTitle)) {
+    if (platform === "instagram" && options?.metaAppToken) {
+      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    }
     return undefined;
   }
 
   const parsed = parseInstagramDescription(ogDesc);
 
+  let finalImage = igEmbed?.imageUrl;
+  if (!finalImage && ogImage) {
+    if (platform === "instagram" && isCroppedInstagramUrl(ogImage)) {
+      finalImage = (await tryInstagramMediaEndpoint(cleanUrl, fetchFn)) ?? ogImage;
+    } else {
+      finalImage = ogImage;
+    }
+  }
+
   const media: ExtractedMedia[] = [];
   const finalVideo = igEmbed?.videoUrl ?? ogVideo;
-  const finalImage = igEmbed?.imageUrl ?? ogImage;
   if (finalVideo) {
     media.push({
       kind: "video",

@@ -8,19 +8,76 @@ import {
 
 const FACEBOOK_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
 
+interface ThreadsOEmbedResponse {
+  author_name?: string;
+  author_url?: string;
+  html?: string;
+  thumbnail_url?: string;
+}
+
+async function extractViaThreadsOEmbed(
+  cleanUrl: string,
+  threadsAppToken: string,
+  fetchFn: typeof fetch,
+): Promise<ExtractedSocialPost | undefined> {
+  const endpoint = `https://graph.threads.net/v1.0/oembed?url=${
+    encodeURIComponent(cleanUrl)
+  }&access_token=${encodeURIComponent(threadsAppToken)}`;
+  const res = await fetchFn(endpoint, {
+    headers: { Accept: "application/json" },
+  }).catch(() => undefined);
+  if (!res?.ok) return undefined;
+
+  const data = (await res.json().catch(() => undefined)) as ThreadsOEmbedResponse | undefined;
+  if (!data || (!data.author_name && !data.html)) return undefined;
+
+  const handleMatch = data.author_url?.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
+  const handle = handleMatch?.[1];
+  const pMatch = data.html?.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+  const cleanText = pMatch?.[1]
+    ? decodeHtmlEntities(pMatch[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).trim()
+    : "";
+
+  const media: ExtractedMedia[] = [];
+  if (data.thumbnail_url) {
+    media.push({ kind: "image", url: data.thumbnail_url });
+  }
+
+  return {
+    platform: "threads",
+    canonicalUrl: cleanUrl,
+    authorName: data.author_name ?? handle ?? "Threads",
+    authorHandle: handle,
+    text: cleanText,
+    media,
+  };
+}
+
 /**
- * Extrait une publication Threads via une chaîne à 2 niveaux :
- * 1. Endpoint public d'intégration (`/embed`) sur `threads.net`
- * 2. Page canonique avec User-Agent `facebookexternalhit/1.1` + OpenGraph.
+ * Extrait une publication Threads via une chaîne à 3 niveaux :
+ * 1. API officielle Threads `graph.threads.net/v1.0/oembed` (si `threadsAppToken` est configuré)
+ * 2. Endpoint public `/embed` sur `threads.net`
+ * 3. Page canonique avec User-Agent `facebookexternalhit/1.1` + OpenGraph.
  */
 export async function extractThreadsPost(
   cleanUrl: string,
   fetchFn: typeof fetch = fetch,
+  options?: { threadsAppToken?: string },
 ): Promise<ExtractedSocialPost | undefined> {
   const normalizedBase = cleanUrl.replace(/threads\.com/i, "threads.net").replace(/\/+$/, "");
+
+  if (options?.threadsAppToken) {
+    const official = await extractViaThreadsOEmbed(
+      normalizedBase,
+      options.threadsAppToken,
+      fetchFn,
+    );
+    if (official) return official;
+  }
+
   const embedEndpoint = `${normalizedBase}/embed`;
 
-  // Niveau 1 : endpoint /embed
+  // Niveau 2 : endpoint /embed
   const embedRes = await fetchFn(embedEndpoint, {
     redirect: "follow",
     headers: {
@@ -81,7 +138,7 @@ export async function extractThreadsPost(
     }
   }
 
-  // Niveau 2 : Requête OpenGraph avec facebookexternalhit/1.1
+  // Niveau 3 : Requête OpenGraph avec facebookexternalhit/1.1
   const res = await fetchFn(normalizedBase, {
     redirect: "follow",
     headers: {

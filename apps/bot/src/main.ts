@@ -33,12 +33,21 @@ if (import.meta.main) {
     })
     : undefined;
 
+  const metaAppToken = config.metaClientId && config.metaClientSecret
+    ? `${config.metaClientId}|${config.metaClientSecret}`
+    : undefined;
+  const threadsAppToken = config.threadsClientId && config.threadsClientSecret
+    ? `${config.threadsClientId}|${config.threadsClientSecret}`
+    : undefined;
+
   const socialEmbedService = new StandaloneSocialEmbedService({
     bus,
     portalBaseUrl: config.portalBaseUrl,
     maxUploadBytes: config.mediaMaxUploadBytes,
     xBearerToken: config.xBearerToken,
     xTokenManager,
+    metaAppToken,
+    threadsAppToken,
     logger,
     translator: createTextTranslator({
       deeplApiKey: config.deeplApiKey,

@@ -136,6 +136,8 @@ export interface StandaloneSocialEmbedServiceOptions {
   maxUploadBytes?: number;
   xBearerToken?: string;
   xTokenManager?: XTokenManager;
+  metaAppToken?: string;
+  threadsAppToken?: string;
   logger?: Logger;
   translator?: TextTranslator;
   fetchFn?: typeof fetch;
@@ -160,6 +162,8 @@ export class StandaloneSocialEmbedService {
   readonly #maxUploadBytes: number;
   readonly #xBearerToken?: string;
   readonly #xTokenManager?: XTokenManager;
+  readonly #metaAppToken?: string;
+  readonly #threadsAppToken?: string;
   readonly #logger?: Logger;
   readonly #translator?: TextTranslator;
   readonly #fetchFn: typeof fetch;
@@ -170,6 +174,8 @@ export class StandaloneSocialEmbedService {
     this.#maxUploadBytes = options.maxUploadBytes ?? 10 * 1024 * 1024;
     this.#xBearerToken = options.xBearerToken;
     this.#xTokenManager = options.xTokenManager;
+    this.#metaAppToken = options.metaAppToken;
+    this.#threadsAppToken = options.threadsAppToken;
     this.#logger = options.logger;
     this.#translator = options.translator;
     this.#fetchFn = options.fetchFn ?? fetch;
@@ -205,11 +211,17 @@ export class StandaloneSocialEmbedService {
     } else if (first.platform === "tiktok") {
       post = await extractTikTokPost(first.cleanUrl, this.#fetchFn);
     } else if (first.platform === "instagram") {
-      post = await extractMetaOpenGraphPost("instagram", first.cleanUrl, this.#fetchFn);
+      post = await extractMetaOpenGraphPost("instagram", first.cleanUrl, this.#fetchFn, {
+        metaAppToken: this.#metaAppToken,
+      });
     } else if (first.platform === "threads") {
-      post = await extractThreadsPost(first.cleanUrl, this.#fetchFn);
+      post = await extractThreadsPost(first.cleanUrl, this.#fetchFn, {
+        threadsAppToken: this.#threadsAppToken,
+      });
     } else if (first.platform === "facebook") {
-      post = await extractFacebookPost(first.cleanUrl, this.#fetchFn);
+      post = await extractFacebookPost(first.cleanUrl, this.#fetchFn, {
+        metaAppToken: this.#metaAppToken,
+      });
     }
 
     if (!post) {

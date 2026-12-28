@@ -25,6 +25,10 @@ export interface SentinelConfig {
   xClientSecret?: string;
   xBearerToken?: string;
   xRefreshToken?: string;
+  metaClientId?: string;
+  metaClientSecret?: string;
+  threadsClientId?: string;
+  threadsClientSecret?: string;
   databaseUrl: string;
   databasePrimaryRegion: string;
   databaseReadReplicas: ReadReplicaEndpointConfig[];
@@ -124,6 +128,10 @@ export function loadConfig(
     xClientSecret: env.X_CLIENT_SECRET || undefined,
     xBearerToken: env.X_BEARER_TOKEN || undefined,
     xRefreshToken: env.X_REFRESH_TOKEN || undefined,
+    metaClientId: env.META_CLIENT_ID || undefined,
+    metaClientSecret: env.META_CLIENT_SECRET || undefined,
+    threadsClientId: env.THREADS_CLIENT_ID || undefined,
+    threadsClientSecret: env.THREADS_CLIENT_SECRET || undefined,
     databaseUrl: primaryUrl,
     databasePrimaryRegion: env.DATABASE_PRIMARY_REGION ?? "region-primary",
     databaseReadReplicas: parseReadReplicaConfigs(env.DATABASE_READ_REPLICAS),
