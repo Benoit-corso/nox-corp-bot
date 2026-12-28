@@ -202,15 +202,29 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         });
       }
 
-      // 0l. Pages légales & Discord Developer Portal (/privacy, /terms, /linked-roles)
-      if (req.method === "GET" && pathname === "/privacy") {
+      // 0l. Pages légales & Discord Developer Portal (/privacy-policy.html, /terms-of-service.html, /linked-roles)
+      if (req.method === "GET" && pathname === "/privacy-policy.html") {
         const session = await getActiveSession(req);
         return renderPrivacyPolicyPage({ session, portalBaseUrl: baseUrl });
       }
 
-      if (req.method === "GET" && pathname === "/terms") {
+      if (req.method === "GET" && pathname === "/privacy") {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: "/privacy-policy.html" },
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/terms-of-service.html") {
         const session = await getActiveSession(req);
         return renderTermsOfServicePage({ session, portalBaseUrl: baseUrl });
+      }
+
+      if (req.method === "GET" && pathname === "/terms") {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: "/terms-of-service.html" },
+        });
       }
 
       if (req.method === "GET" && pathname === "/linked-roles") {
@@ -792,6 +806,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           antiSpamMaxMessages: clampInt(form.get("anti_spam_max_messages"), 2, 50, 6),
           antiSpamWindowSeconds: currentCfg.antiSpamWindowSeconds,
           antiSpamAction,
+          dynamicVoiceEnabled: form.get("dynamic_voice_enabled") === "1",
           dynamicVoiceLobbyChannelId: optStr("dynamic_voice_lobby_channel_id"),
           dynamicVoiceCategoryId: optStr("dynamic_voice_category_id"),
           dynamicVoiceNameTemplate: currentCfg.dynamicVoiceNameTemplate,
@@ -864,6 +879,9 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             currentCfg.ticketWelcomeTemplate,
           linkFixerEnabled: Boolean(body.linkFixerEnabled),
           disabledLinkRules,
+          dynamicVoiceEnabled: body.dynamicVoiceEnabled !== undefined
+            ? Boolean(body.dynamicVoiceEnabled)
+            : currentCfg.dynamicVoiceEnabled,
           dynamicVoiceLobbyChannelId: optJsonStr(body.dynamicVoiceLobbyChannelId),
           dynamicVoiceCategoryId: optJsonStr(body.dynamicVoiceCategoryId),
           dynamicVoiceNameTemplate: optJsonStr(body.dynamicVoiceNameTemplate) ??

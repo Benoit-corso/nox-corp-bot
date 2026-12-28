@@ -30,6 +30,7 @@ export interface GuildConfig {
   antiSpamMaxMessages: number;
   antiSpamWindowSeconds: number;
   antiSpamAction: AntiSpamAction;
+  dynamicVoiceEnabled: boolean;
   dynamicVoiceLobbyChannelId?: string;
   dynamicVoiceCategoryId?: string;
   dynamicVoiceNameTemplate: string;
@@ -59,6 +60,7 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     antiSpamMaxMessages: 6,
     antiSpamWindowSeconds: 5,
     antiSpamAction: "delete_warn",
+    dynamicVoiceEnabled: true,
     dynamicVoiceNameTemplate: "🔊 Salon de {{username}}",
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:

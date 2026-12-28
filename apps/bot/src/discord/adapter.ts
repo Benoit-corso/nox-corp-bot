@@ -151,6 +151,7 @@ export interface DiscordAdapter {
   }): Promise<string>;
   moveMemberVoiceChannel(guildId: string, userId: string, channelId: string): Promise<void>;
   renameVoiceChannel(channelId: string, name: string): Promise<void>;
+  setVoiceChannelStatus(channelId: string, status: string): Promise<void>;
   setVoiceChannelLimit(channelId: string, userLimit: number): Promise<void>;
   setVoiceChannelLocked(guildId: string, channelId: string, locked: boolean): Promise<void>;
   disconnectVoiceMember(guildId: string, userId: string): Promise<void>;

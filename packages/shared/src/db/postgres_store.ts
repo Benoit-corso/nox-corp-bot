@@ -76,6 +76,7 @@ export class PostgresStore implements SentinelStore {
         "002_dashboard_settings.sql",
         "003_automation_rules_and_polls.sql",
         "004_ticket_management.sql",
+        "005_dynamic_voice_enabled.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
@@ -134,7 +135,7 @@ export class PostgresStore implements SentinelStore {
         tickets_locked, next_ticket_number,
         link_fixer_enabled, disabled_link_rules, required_oauth_providers,
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
-        dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        dynamic_voice_enabled, dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
         automation_rules, welcome_message_template, ticket_welcome_template,
         distributed_polls_enabled, distributed_polls_channel_id,
         updated_at
@@ -162,6 +163,7 @@ export class PostgresStore implements SentinelStore {
         ${merged.antiSpamMaxMessages},
         ${merged.antiSpamWindowSeconds},
         ${merged.antiSpamAction},
+        ${merged.dynamicVoiceEnabled},
         ${merged.dynamicVoiceLobbyChannelId ?? null},
         ${merged.dynamicVoiceCategoryId ?? null},
         ${merged.dynamicVoiceNameTemplate},
@@ -195,6 +197,7 @@ export class PostgresStore implements SentinelStore {
         anti_spam_max_messages = EXCLUDED.anti_spam_max_messages,
         anti_spam_window_seconds = EXCLUDED.anti_spam_window_seconds,
         anti_spam_action = EXCLUDED.anti_spam_action,
+        dynamic_voice_enabled = EXCLUDED.dynamic_voice_enabled,
         dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
         dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
         dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
@@ -718,6 +721,7 @@ export class PostgresStore implements SentinelStore {
       antiSpamWindowSeconds: Number(row.anti_spam_window_seconds ?? 5),
       antiSpamAction:
         (row.anti_spam_action ? String(row.anti_spam_action) : "delete_warn") as AntiSpamAction,
+      dynamicVoiceEnabled: Boolean(row.dynamic_voice_enabled ?? true),
       dynamicVoiceLobbyChannelId: row.dynamic_voice_lobby_channel_id
         ? String(row.dynamic_voice_lobby_channel_id)
         : undefined,

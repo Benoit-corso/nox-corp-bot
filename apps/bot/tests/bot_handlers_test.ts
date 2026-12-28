@@ -707,10 +707,23 @@ Deno.test("bot/antispam - deletes burst spam, applies timeout_5m action, and exe
 Deno.test("bot/dynamic_voice - creates temporary voice channel on lobby join and deletes when empty", async () => {
   const { store, discord, engine } = await setupEngine();
   await store.upsertGuildConfig("guild_1", {
+    dynamicVoiceEnabled: false,
     dynamicVoiceLobbyChannelId: "vc_lobby",
     dynamicVoiceCategoryId: "cat_voice",
     dynamicVoiceNameTemplate: "🔊 Vocal de {user}",
   });
+
+  // When disabled, joining lobby does nothing
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_1",
+    userId: "user_10",
+    username: "Nox",
+    oldChannelId: undefined,
+    newChannelId: "vc_lobby",
+  });
+  assertEquals(discord.createdVoiceChannels.length, 0);
+
+  await store.upsertGuildConfig("guild_1", { dynamicVoiceEnabled: true });
 
   // User joins lobby -> creates channel and moves user
   await engine.handleVoiceStateUpdate({
@@ -1059,8 +1072,18 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     username: "NoxOwner",
     isAdminOrStaff: false,
     commandName: "voice",
-    subcommand: "rename",
-    options: { name: "Salon Chill" },
+    options: { action: "rename", valeur: "Salon Chill" },
+  });
+  await engine.handleSlashCommand({
+    interactionId: "v_status",
+    interactionToken: "tok_v_status",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    options: { action: "status", valeur: "En session dev" },
   });
   await engine.handleSlashCommand({
     interactionId: "v_lock",
@@ -1071,8 +1094,7 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     username: "NoxOwner",
     isAdminOrStaff: false,
     commandName: "voice",
-    subcommand: "lock",
-    options: { locked: true },
+    options: { action: "lock", valeur: "on" },
   });
   await engine.handleSlashCommand({
     interactionId: "v_lim",
@@ -1083,8 +1105,7 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     username: "NoxOwner",
     isAdminOrStaff: false,
     commandName: "voice",
-    subcommand: "limit",
-    options: { max: 5 },
+    options: { action: "limit", valeur: "5" },
   });
   await engine.handleSlashCommand({
     interactionId: "v_kick",
@@ -1095,8 +1116,7 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     username: "NoxOwner",
     isAdminOrStaff: false,
     commandName: "voice",
-    subcommand: "kick",
-    options: { user: "troll_3" },
+    options: { action: "kick", membre: "troll_3" },
   });
   await engine.handleSlashCommand({
     interactionId: "v_ban",
@@ -1107,33 +1127,37 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     username: "NoxOwner",
     isAdminOrStaff: false,
     commandName: "voice",
-    subcommand: "ban",
-    options: { user: "troll_3" },
+    options: { action: "ban", membre: "troll_3" },
   });
 
-  assertEquals(discord.voiceUpdates.length, 5);
+  assertEquals(discord.voiceUpdates.length, 6);
   assertEquals(discord.voiceUpdates[0], {
     kind: "rename",
     channelId: createdChannelId,
     name: "Salon Chill",
   });
   assertEquals(discord.voiceUpdates[1], {
+    kind: "status",
+    channelId: createdChannelId,
+    status: "En session dev",
+  });
+  assertEquals(discord.voiceUpdates[2], {
     kind: "lock",
     guildId: "guild_1",
     channelId: createdChannelId,
     locked: true,
   });
-  assertEquals(discord.voiceUpdates[2], {
+  assertEquals(discord.voiceUpdates[3], {
     kind: "limit",
     channelId: createdChannelId,
     userLimit: 5,
   });
-  assertEquals(discord.voiceUpdates[3], {
+  assertEquals(discord.voiceUpdates[4], {
     kind: "kick",
     guildId: "guild_1",
     userId: "troll_3",
   });
-  assertEquals(discord.voiceUpdates[4], {
+  assertEquals(discord.voiceUpdates[5], {
     kind: "ban",
     guildId: "guild_1",
     channelId: createdChannelId,

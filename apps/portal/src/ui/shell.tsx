@@ -97,13 +97,10 @@ export function NoxShell(props: {
                 <span class="nox-mono" style="font-weight:700;color:var(--nox-text-primary);">
                   NOX CORP // SENTINEL
                 </span>
-                <span style="color:var(--nox-text-muted);">
-                  Suite Discord Self-Hosted · Multi-Région
-                </span>
               </div>
               <div class="nox-footer-links">
-                <a href="/privacy">Politique de Confidentialité</a>
-                <a href="/terms">Conditions d'Utilisation</a>
+                <a href="/privacy-policy.html">Politique de Confidentialité</a>
+                <a href="/terms-of-service.html">Conditions d'Utilisation</a>
                 <a href="/linked-roles">Rôles Liés Discord</a>
               </div>
             </div>

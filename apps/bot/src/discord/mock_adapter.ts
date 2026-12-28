@@ -138,6 +138,7 @@ export class MockDiscordAdapter implements DiscordAdapter {
 
   readonly voiceUpdates: Array<
     | { kind: "rename"; channelId: string; name: string }
+    | { kind: "status"; channelId: string; status: string }
     | { kind: "limit"; channelId: string; userLimit: number }
     | { kind: "lock"; guildId: string; channelId: string; locked: boolean }
     | { kind: "kick"; guildId: string; userId: string }
@@ -261,6 +262,11 @@ export class MockDiscordAdapter implements DiscordAdapter {
 
   renameVoiceChannel(channelId: string, name: string): Promise<void> {
     this.voiceUpdates.push({ kind: "rename", channelId, name });
+    return Promise.resolve();
+  }
+
+  setVoiceChannelStatus(channelId: string, status: string): Promise<void> {
+    this.voiceUpdates.push({ kind: "status", channelId, status });
     return Promise.resolve();
   }
 

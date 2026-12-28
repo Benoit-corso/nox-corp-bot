@@ -476,6 +476,7 @@ export class SentinelBotEngine {
 
       const cfg = await this.#store.getGuildConfig(event.guildId);
       if (
+        cfg.dynamicVoiceEnabled &&
         cfg.dynamicVoiceLobbyChannelId &&
         event.newChannelId === cfg.dynamicVoiceLobbyChannelId
       ) {
@@ -1085,7 +1086,7 @@ export class SentinelBotEngine {
   async handleSlashCommand(event: SlashCommandInteractionEvent): Promise<void> {
     if (!event.guildId) return;
 
-    // 00. /voice <rename|lock|limit|kick|ban> — réservé au propriétaire du salon vocal dynamique
+    // 00. /voice <action> [valeur] [membre] — réservé au propriétaire du salon vocal dynamique
     if (event.commandName === "voice") {
       const targetChannelId = await this.#bus.findDynamicVoiceChannelByOwner(
         event.guildId,
@@ -1102,14 +1103,19 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (event.subcommand === "rename") {
-        const nextName = String(event.options.name ?? "").trim().slice(0, 90);
+      const action = String(event.options.action ?? event.subcommand ?? "").trim().toLowerCase();
+
+      if (action === "rename") {
+        const nextName = String(event.options.valeur ?? event.options.name ?? "").trim().slice(
+          0,
+          90,
+        );
         if (!nextName) {
           await this.#discord.replyInteraction({
             interactionId: event.interactionId,
             interactionToken: event.interactionToken,
             ephemeral: true,
-            content: "Veuillez fournir un nom valide.",
+            content: "Veuillez fournir un nom valide dans `valeur`.",
           });
           return;
         }
@@ -1123,8 +1129,33 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (event.subcommand === "lock") {
-        const locked = Boolean(event.options.locked);
+      if (action === "status") {
+        const nextStatus = String(event.options.valeur ?? event.options.status ?? "").trim().slice(
+          0,
+          500,
+        );
+        await this.#discord.setVoiceChannelStatus(targetChannelId, nextStatus);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: nextStatus
+            ? `💬 Statut du salon mis à jour : **${nextStatus}**.`
+            : "💬 Statut du salon effacé.",
+        });
+        return;
+      }
+
+      if (action === "lock") {
+        let locked = true;
+        if (typeof event.options.locked === "boolean") {
+          locked = event.options.locked;
+        } else {
+          const rawVal = String(event.options.valeur ?? "").trim().toLowerCase();
+          if (["off", "false", "0", "unlock", "non", "open", "ouvert"].includes(rawVal)) {
+            locked = false;
+          }
+        }
         await this.#discord.setVoiceChannelLocked(event.guildId, targetChannelId, locked);
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
@@ -1137,8 +1168,9 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (event.subcommand === "limit") {
-        const max = Math.max(0, Math.min(99, Math.trunc(Number(event.options.max ?? 0))));
+      if (action === "limit") {
+        const rawMax = Number(event.options.valeur ?? event.options.max ?? 0);
+        const max = Number.isFinite(rawMax) ? Math.max(0, Math.min(99, Math.trunc(rawMax))) : 0;
         await this.#discord.setVoiceChannelLimit(targetChannelId, max);
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
@@ -1151,14 +1183,14 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (event.subcommand === "kick") {
-        const targetUser = String(event.options.user ?? "").trim();
+      if (action === "kick") {
+        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
         if (!targetUser || targetUser === event.userId) {
           await this.#discord.replyInteraction({
             interactionId: event.interactionId,
             interactionToken: event.interactionToken,
             ephemeral: true,
-            content: "Sélectionnez un autre membre valide à expulser.",
+            content: "Sélectionnez un autre membre valide dans `membre` à expulser.",
           });
           return;
         }
@@ -1172,14 +1204,14 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (event.subcommand === "ban") {
-        const targetUser = String(event.options.user ?? "").trim();
+      if (action === "ban") {
+        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
         if (!targetUser || targetUser === event.userId) {
           await this.#discord.replyInteraction({
             interactionId: event.interactionId,
             interactionToken: event.interactionToken,
             ephemeral: true,
-            content: "Sélectionnez un autre membre valide à bannir du salon.",
+            content: "Sélectionnez un autre membre valide dans `membre` à bannir.",
           });
           return;
         }

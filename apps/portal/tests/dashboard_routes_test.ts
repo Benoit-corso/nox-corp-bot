@@ -307,6 +307,7 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
         ],
         distributedPollsEnabled: true,
         distributedPollsChannelId: "ch_log",
+        dynamicVoiceEnabled: false,
       }),
     }),
   );
@@ -314,6 +315,7 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   const updatedCfg = await store.getGuildConfig("111111");
   assertEquals(updatedCfg.distributedPollsEnabled, true);
   assertEquals(updatedCfg.distributedPollsChannelId, "ch_log");
+  assertEquals(updatedCfg.dynamicVoiceEnabled, false);
   assertEquals(updatedCfg.automationRules[0].action.value, 180);
 
   // Create distributed poll -> public tab /polls -> vote
@@ -363,8 +365,8 @@ Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing li
   const homeRes = await handler(new Request("https://discord.nox-corp.net/"));
   assertEquals(homeRes.status, 200);
   const homeHtml = await homeRes.text();
-  assert(homeHtml.includes("/privacy"));
-  assert(homeHtml.includes("/terms"));
+  assert(homeHtml.includes("/privacy-policy.html"));
+  assert(homeHtml.includes("/terms-of-service.html"));
   assert(homeHtml.includes("/linked-roles"));
   assert(homeHtml.includes("Salons Vocaux Dynamiques"));
   assert(homeHtml.includes("Gatekeeper &amp; Anti-Raid"));
@@ -373,19 +375,32 @@ Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing li
   const footerHtml = homeHtml.slice(footerStart);
   assert(!footerHtml.includes("Console Serveurs"));
   assert(!footerHtml.includes('href="/polls"'));
+  assert(!footerHtml.includes("Suite Discord Self-Hosted"));
 
-  // /privacy
-  const privRes = await handler(new Request("https://discord.nox-corp.net/privacy"));
+  // /privacy-policy.html (+ /privacy 301 redirect)
+  const privRedir = await handler(new Request("https://discord.nox-corp.net/privacy"));
+  assertEquals(privRedir.status, 301);
+  assertEquals(privRedir.headers.get("location"), "/privacy-policy.html");
+
+  const privRes = await handler(new Request("https://discord.nox-corp.net/privacy-policy.html"));
   assertEquals(privRes.status, 200);
   const privHtml = await privRes.text();
-  assert(privHtml.includes("Politique de Confidentialité"));
+  assert(privHtml.includes("Nox Connect"));
+  assert(privHtml.includes("discord@nox-corp.net"));
+  assert(privHtml.includes("RGPD Art. 6(1)"));
   assert(privHtml.includes("HMAC-SHA256"));
 
-  // /terms
-  const termsRes = await handler(new Request("https://discord.nox-corp.net/terms"));
+  // /terms-of-service.html (+ /terms 301 redirect)
+  const termsRedir = await handler(new Request("https://discord.nox-corp.net/terms"));
+  assertEquals(termsRedir.status, 301);
+  assertEquals(termsRedir.headers.get("location"), "/terms-of-service.html");
+
+  const termsRes = await handler(new Request("https://discord.nox-corp.net/terms-of-service.html"));
   assertEquals(termsRes.status, 200);
   const termsHtml = await termsRes.text();
   assert(termsHtml.includes("Conditions d'Utilisation"));
+  assert(termsHtml.includes("discord@nox-corp.net"));
+  assert(termsHtml.includes("/privacy-policy.html"));
 
   // /linked-roles
   const lrRes = await handler(new Request("https://discord.nox-corp.net/linked-roles"));
@@ -560,6 +575,7 @@ Deno.test("dashboard - PWA manifest, Linked Roles via /auth/discord/callback, an
   assert(dashHtml.includes("nox-workspace"));
   assert(dashHtml.includes("nox-sidebar"));
   assert(dashHtml.includes("nox-tab-viewport"));
+  assert(dashHtml.includes("nox-voice-toggle"));
 });
 
 Deno.test("dashboard - ticket management API (claim, close, reopen, lock, and counter reset)", async () => {

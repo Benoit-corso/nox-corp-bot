@@ -319,74 +319,33 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
   },
   {
     name: "voice",
-    description: "Gérer votre salon vocal dynamique (renommer, verrouiller, places, kick, ban)",
+    description: "Gérer votre salon vocal dynamique (rename, status, lock, limit, kick, ban)",
     options: [
       {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "rename",
-        description: "Renommer votre salon vocal",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.String,
-            name: "name",
-            description: "Nouveau nom du salon",
-            required: true,
-          },
+        type: ApplicationCommandOptionTypes.String,
+        name: "action",
+        description: "Action à effectuer sur votre salon vocal",
+        required: true,
+        choices: [
+          { name: "rename — Renommer le salon", value: "rename" },
+          { name: "status — Modifier le statut du salon", value: "status" },
+          { name: "lock — Verrouiller / déverrouiller (valeur: on/off)", value: "lock" },
+          { name: "limit — Limite de places (valeur: 0 à 99)", value: "limit" },
+          { name: "kick — Expulser un membre", value: "kick" },
+          { name: "ban — Bannir un membre du salon", value: "ban" },
         ],
       },
       {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "lock",
-        description: "Verrouiller ou déverrouiller l'accès à votre salon vocal",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.Boolean,
-            name: "locked",
-            description: "true pour verrouiller, false pour déverrouiller",
-            required: true,
-          },
-        ],
+        type: ApplicationCommandOptionTypes.String,
+        name: "valeur",
+        description: "Nom, statut, on/off (lock) ou nombre de places (0-99)",
+        required: false,
       },
       {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "limit",
-        description: "Définir le nombre maximum de places (0 = illimité)",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.Integer,
-            name: "max",
-            description: "Nombre de places (0 à 99)",
-            required: true,
-            minValue: 0,
-            maxValue: 99,
-          },
-        ],
-      },
-      {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "kick",
-        description: "Expulser un membre de votre salon vocal",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.User,
-            name: "user",
-            description: "Membre à expulser",
-            required: true,
-          },
-        ],
-      },
-      {
-        type: ApplicationCommandOptionTypes.SubCommand,
-        name: "ban",
-        description: "Bannir un membre de votre salon vocal (empêche de revenir)",
-        options: [
-          {
-            type: ApplicationCommandOptionTypes.User,
-            name: "user",
-            description: "Membre à bannir du salon",
-            required: true,
-          },
-        ],
+        type: ApplicationCommandOptionTypes.User,
+        name: "membre",
+        description: "Membre ciblé (pour kick ou ban)",
+        required: false,
       },
     ],
   },

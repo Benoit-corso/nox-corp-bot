@@ -536,6 +536,12 @@ export class DiscordenoAdapter implements DiscordAdapter {
     await this.bot.helpers.editChannel(channelId, { name: name.slice(0, 100) });
   }
 
+  async setVoiceChannelStatus(channelId: string, status: string): Promise<void> {
+    await this.bot.rest.put(`/channels/${channelId}/voice-status`, {
+      body: { status: status.slice(0, 500) },
+    });
+  }
+
   async setVoiceChannelLimit(channelId: string, userLimit: number): Promise<void> {
     await this.bot.helpers.editChannel(channelId, {
       userLimit: Math.max(0, Math.min(99, Math.trunc(userLimit))),

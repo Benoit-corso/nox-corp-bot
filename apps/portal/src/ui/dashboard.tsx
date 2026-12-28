@@ -200,13 +200,13 @@ export function renderLandingPage(params: {
             </div>
           </div>
           <div class="nox-grid-3">
-            <a href="/privacy" class="nox-card-elevated" style="display:block;">
+            <a href="/privacy-policy.html" class="nox-card-elevated" style="display:block;">
               <strong style="font-size:0.95rem;">Politique de Confidentialité</strong>
               <p style="margin:0.35rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);line-height:1.5;">
                 Minimisation RGPD, hachage Sybil irréversible et purge automatique des serveurs.
               </p>
             </a>
-            <a href="/terms" class="nox-card-elevated" style="display:block;">
+            <a href="/terms-of-service.html" class="nox-card-elevated" style="display:block;">
               <strong style="font-size:0.95rem;">Conditions d'Utilisation</strong>
               <p style="margin:0.35rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);line-height:1.5;">
                 Règles d'utilisation du bot, modération et responsabilité des administrateurs.
@@ -1307,43 +1307,68 @@ export function renderGuildSettingsPage(params: {
               {/* ONGLET 5 : SALONS VOCAUX DYNAMIQUES */}
               <section class="nox-tab-panel" data-panel="voice">
                 <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
-                  <h2 style="margin:0;font-size:1rem;">Salons Vocaux Dynamiques</h2>
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+                    <h2 style="margin:0;font-size:1rem;">Salons Vocaux Dynamiques</h2>
+                    <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                      <input
+                        type="checkbox"
+                        id="nox-voice-toggle"
+                        name="dynamic_voice_enabled"
+                        value="1"
+                        checked={config.dynamicVoiceEnabled}
+                      />
+                      Activer les salons vocaux dynamiques
+                    </label>
+                  </div>
                   <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
                     Chaque créateur de salon temporaire peut gérer son salon via{" "}
-                    <code class="nox-mono">/voice rename|lock|limit|kick|ban</code>. Assurez-vous
-                    que le rôle du bot possède les permissions <strong>Gérer les salons</strong> et
+                    <code class="nox-mono">/voice &lt;action&gt; [valeur] [membre]</code>{" "}
+                    (<code class="nox-mono">rename</code>, <code class="nox-mono">status</code>,
                     {" "}
+                    <code class="nox-mono">lock</code>, <code class="nox-mono">limit</code>,{" "}
+                    <code class="nox-mono">kick</code>,{" "}
+                    <code class="nox-mono">ban</code>). Assurez-vous que le rôle du bot possède les
+                    permissions <strong>Gérer les salons</strong> et{" "}
                     <strong>Déplacer des membres</strong>.
                   </p>
-                  <div class="nox-grid-2">
-                    <ChannelSelect
-                      name="dynamic_voice_lobby_channel_id"
-                      label="Salon Vocal Déclencheur (Lobby)"
-                      value={config.dynamicVoiceLobbyChannelId}
-                      channels={channels}
-                      allowedTypes={voiceChannels}
-                    />
-                    <ChannelSelect
-                      name="dynamic_voice_category_id"
-                      label="Catégorie de création"
-                      value={config.dynamicVoiceCategoryId}
-                      channels={channels}
-                      allowedTypes={categoryChannels}
-                    />
-                  </div>
-                  <div>
-                    <label class="nox-label">Modèle de nom du salon vocal créé</label>
-                    <input
-                      id="nox-voice-template"
-                      type="text"
-                      name="dynamic_voice_name_template"
-                      value={config.dynamicVoiceNameTemplate}
-                      class="nox-input"
-                    />
-                    <VariableChips
-                      targetSelector="#nox-voice-template"
-                      tokens={["{{username}}", "{{user}}", "{{server}}"]}
-                    />
+                  <div
+                    id="nox-voice-settings-box"
+                    class={config.dynamicVoiceEnabled ? "" : "nox-section-disabled"}
+                    style="display:flex;flex-direction:column;gap:0.85rem;"
+                  >
+                    <div class="nox-grid-2">
+                      <ChannelSelect
+                        name="dynamic_voice_lobby_channel_id"
+                        label="Salon Vocal Déclencheur (Lobby)"
+                        value={config.dynamicVoiceLobbyChannelId}
+                        channels={channels}
+                        allowedTypes={voiceChannels}
+                        disabled={!config.dynamicVoiceEnabled}
+                      />
+                      <ChannelSelect
+                        name="dynamic_voice_category_id"
+                        label="Catégorie de création"
+                        value={config.dynamicVoiceCategoryId}
+                        channels={channels}
+                        allowedTypes={categoryChannels}
+                        disabled={!config.dynamicVoiceEnabled}
+                      />
+                    </div>
+                    <div>
+                      <label class="nox-label">Modèle de nom du salon vocal créé</label>
+                      <input
+                        id="nox-voice-template"
+                        type="text"
+                        name="dynamic_voice_name_template"
+                        value={config.dynamicVoiceNameTemplate}
+                        class="nox-input"
+                        disabled={!config.dynamicVoiceEnabled}
+                      />
+                      <VariableChips
+                        targetSelector="#nox-voice-template"
+                        tokens={["{{username}}", "{{user}}", "{{server}}"]}
+                      />
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1552,6 +1577,7 @@ export function renderGuildSettingsPage(params: {
       ticketWelcomeTemplate: String(fd.get('ticket_welcome_template') || ''),
       linkFixerEnabled: fd.get('link_fixer_enabled') === '1',
       disabledLinkRules: disabledRules,
+      dynamicVoiceEnabled: fd.get('dynamic_voice_enabled') === '1',
       dynamicVoiceLobbyChannelId: String(fd.get('dynamic_voice_lobby_channel_id') || ''),
       dynamicVoiceCategoryId: String(fd.get('dynamic_voice_category_id') || ''),
       dynamicVoiceNameTemplate: String(fd.get('dynamic_voice_name_template') || ''),
@@ -1578,6 +1604,18 @@ export function renderGuildSettingsPage(params: {
       var enabled = pollsToggle.checked;
       pollsBox.classList.toggle('nox-section-disabled', !enabled);
       pollsBox.querySelectorAll('select, input').forEach(function(el) {
+        el.disabled = !enabled;
+      });
+    });
+  }
+
+  var voiceToggle = document.getElementById('nox-voice-toggle');
+  var voiceBox = document.getElementById('nox-voice-settings-box');
+  if (voiceToggle && voiceBox) {
+    voiceToggle.addEventListener('change', function() {
+      var enabled = voiceToggle.checked;
+      voiceBox.classList.toggle('nox-section-disabled', !enabled);
+      voiceBox.querySelectorAll('select, input').forEach(function(el) {
         el.disabled = !enabled;
       });
     });
