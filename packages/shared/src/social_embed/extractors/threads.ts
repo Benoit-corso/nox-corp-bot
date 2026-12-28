@@ -3,6 +3,7 @@ import type { ExtractedMedia, ExtractedSocialPost } from "../types.ts";
 import {
   decodeHtmlEntities,
   extractMetaContent,
+  extractMetaOpenGraphPost,
   parseCompactNumber,
   parseInstagramDescription,
 } from "./meta_og.ts";
@@ -119,7 +120,8 @@ function extractMediaFromEmbedSegment(segment: string): ExtractedMedia[] {
     const tag = m[0];
     const u = decodeHtmlEntities(m[1]);
     if (!u.startsWith("http") || seen.has(u)) continue;
-    // Exclure les avatars (-19/ ou 150x150 dans profil) sauf si class="MediaImage"
+    // Exclure les icônes statiques (favicons, UI rsrc.php) et les avatars (-19/ ou 150x150)
+    if (/static\.cdninstagram\.com|\/rsrc\.php\//i.test(u)) continue;
     const isMediaImgClass = /class="[^"]*MediaImage[^"]*"/i.test(tag);
     const isAvatarUrl = /\/t51\.\d+-19\//i.test(u) || /_s150x150/i.test(u);
     if (isAvatarUrl && !isMediaImgClass) continue;
@@ -163,6 +165,63 @@ function parseEmbedBlock(segment: string): ParsedEmbedBlock {
     text,
     media,
   };
+}
+
+function normalizeIgUrl(rawUrl: string): string | undefined {
+  const m = rawUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+  if (!m) return undefined;
+  const kind = m[1].toLowerCase() === "reels" ? "reel" : m[1].toLowerCase();
+  return `https://www.instagram.com/${kind}/${m[2]}/`;
+}
+
+function extractEmbeddedInstagramUrl(html: string): string | undefined {
+  // 1. Liens redirigés l.facebook.com/l.php?u=... ou l.threads.net/l.php?u=...
+  for (
+    const m of html.matchAll(
+      /https?:\/\/l\.(?:facebook\.com|threads\.net)\/l\.php\?[^"'\s<>]*\bu=([^&"'\s<>]+)/gi,
+    )
+  ) {
+    try {
+      const target = decodeURIComponent(decodeHtmlEntities(m[1]));
+      const normalized = normalizeIgUrl(target);
+      if (normalized) return normalized;
+    } catch {
+      // Paramètre u malformé ignoré
+    }
+  }
+
+  // 2. Lien Instagram direct dans le HTML
+  for (
+    const m of html.matchAll(
+      /https?:\/\/(?:www\.)?instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/gi,
+    )
+  ) {
+    const normalized = normalizeIgUrl(m[0]);
+    if (normalized) return normalized;
+  }
+
+  return undefined;
+}
+
+function extractLinkAttachmentFallback(
+  html: string,
+): { title?: string; imageUrl?: string; url?: string } | undefined {
+  if (!html.includes("LinkAttachment")) return undefined;
+
+  const titleMatch = html.match(/class="LinkAttachmentTitle"[^>]*>([\s\S]*?)<\/div>/i) ??
+    html.match(/class="LinkAttachmentTitle"[^>]*>([\s\S]*?)<\/span>/i);
+  const title = titleMatch?.[1] ? cleanEmbedText(titleMatch[1]) : undefined;
+
+  const bgMatch = html.match(
+    /class="LinkAttachmentImage"[^>]*style="[^"]*background-image:\s*url\((?:&quot;|['"])?(https:[^)"'&]+)(?:&quot;|['"])?\)/i,
+  );
+  const imageUrl = bgMatch?.[1] ? decodeHtmlEntities(bgMatch[1]) : undefined;
+
+  const hrefMatch = html.match(/class="LinkAttachment"[^>]+href="([^"]+)"/i);
+  const url = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : undefined;
+
+  if (!title && !imageUrl) return undefined;
+  return { title, imageUrl, url };
 }
 
 export function parseThreadsEmbedHtml(
@@ -212,7 +271,10 @@ export function parseThreadsEmbedHtml(
   const authorHandle = targetBlock.handle ?? urlHandle;
   const media = targetBlock.media.length > 0 ? targetBlock.media : (parentBlock?.media ?? []);
 
-  if (!targetBlock.text && media.length === 0 && !parentBlock?.text) {
+  const hasLinkAttachment = Boolean(
+    extractEmbeddedInstagramUrl(noScript) || extractLinkAttachmentFallback(noScript),
+  );
+  if (!targetBlock.text && media.length === 0 && !parentBlock?.text && !hasLinkAttachment) {
     return undefined;
   }
 
@@ -456,7 +518,42 @@ export async function extractThreadsPost(
     if (embedRes?.ok && !/\/login\b/i.test(embedRes.url ?? "")) {
       const html = await embedRes.text().catch(() => "");
       const parsed = parseThreadsEmbedHtml(html, effectiveUrl);
-      if (parsed) return parsed;
+      if (parsed) {
+        const embeddedIgUrl = extractEmbeddedInstagramUrl(html);
+        if (embeddedIgUrl) {
+          const igPost = await extractMetaOpenGraphPost("instagram", embeddedIgUrl, fetchFn)
+            .catch(() => undefined);
+          if (igPost) {
+            if (!parsed.quotedPost) {
+              parsed.quotedPost = {
+                authorName: igPost.authorName,
+                authorHandle: igPost.authorHandle,
+                text: igPost.text,
+                url: igPost.canonicalUrl,
+              };
+            }
+            if (parsed.media.length === 0 && igPost.media.length > 0) {
+              parsed.media = igPost.media;
+            }
+            return parsed;
+          }
+        }
+
+        const linkFallback = extractLinkAttachmentFallback(html);
+        if (linkFallback) {
+          if (!parsed.quotedPost && linkFallback.title) {
+            parsed.quotedPost = {
+              authorName: "Instagram",
+              text: linkFallback.title,
+              url: embeddedIgUrl ?? linkFallback.url,
+            };
+          }
+          if (parsed.media.length === 0 && linkFallback.imageUrl) {
+            parsed.media = [{ kind: "image", url: linkFallback.imageUrl }];
+          }
+        }
+        return parsed;
+      }
     }
   }
 

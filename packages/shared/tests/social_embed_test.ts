@@ -1400,3 +1400,103 @@ Deno.test("social_embed - Threads /share/ resolves post video with stats and com
   assert(comment?.statsLine?.includes("💬 3"));
   assert(comment?.statsLine?.includes("🔁 1"));
 });
+
+Deno.test("social_embed - Threads post embedding an Instagram post integrates Instagram content & media and ignores rsrc.php favicons", async () => {
+  const bus = new InMemoryCoordBus();
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://www.threads.com/share/GKg5ex1o_") {
+      const resp = new Response("<html></html>", { status: 200 });
+      Object.defineProperty(resp, "url", {
+        value: "https://www.threads.com/@pocontont/post/DhfcrKKiJDB?xmt=AQG0",
+      });
+      return Promise.resolve(resp);
+    }
+    if (url === "https://www.threads.net/@pocontont/post/DhfcrKKiJDB/embed") {
+      return Promise.resolve(
+        new Response(
+          `<html><body>
+            <div class="Avatar"><img src="https://scontent.cdninstagram.com/v/t51.82787-19/poco_s150x150.jpg" /></div>
+            <div class="AuthorIdentity"><a href="https://www.threads.com/@pocontont"><span>pocontont</span></a></div>
+            <div class="LinkAttachmentOuterContainer">
+              <a class="LinkAttachment" href="https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.instagram.com%2Fp%2FDhfPMLsjDW_%2F&amp;h=ABC">
+                <img class="LinkAttachmentFaviconIcon" src="https://static.cdninstagram.com/rsrc.php/yD/r/9sZTe5RApDR.webp" />
+                <div class="LinkAttachmentTitle">Solidarité avec le peuple cubain</div>
+              </a>
+            </div>
+            <span class="Timestamp">3:57 AM · Dec 28, 2026</span>
+            <div class="ActionBarContainer">
+              <span class="ActionBarIcon"><span class="ActionBarCount">6</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">0</span></span>
+              <span class="ActionBarIcon"><span class="ActionBarCount">2</span></span>
+            </div>
+          </body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url === "https://www.instagram.com/api/graphql") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              xdt_shortcode_media: {
+                owner: { username: "cuba_info", full_name: "Cuba Info" },
+                edge_media_to_caption: {
+                  edges: [{ node: { text: "Solidarité avec le peuple cubain" } }],
+                },
+                edge_sidecar_to_children: {
+                  edges: [
+                    {
+                      node: {
+                        is_video: false,
+                        display_url: "https://scontent.cdninstagram.com/ig1.jpg",
+                      },
+                    },
+                    {
+                      node: {
+                        is_video: false,
+                        display_url: "https://scontent.cdninstagram.com/ig2.jpg",
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg", "content-length": "3" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const res = await service.resolveFromContent("https://www.threads.com/share/GKg5ex1o_");
+  assertEquals(res?.post.platform, "threads");
+  assertEquals(res?.post.authorHandle, "pocontont");
+  assertEquals(res?.post.quotedPost?.authorHandle, "cuba_info");
+  assertEquals(res?.post.quotedPost?.text, "Solidarité avec le peuple cubain");
+  assertEquals(res?.post.quotedPost?.url, "https://www.instagram.com/p/DhfPMLsjDW_/");
+  assertEquals(res?.uploadedFiles.length, 2);
+  assertEquals(res?.post.media.some((m) => m.url.includes("rsrc.php")), false);
+  assertEquals(res?.post.stats, { likes: 6, replies: 0, reposts: 2 });
+  assert(
+    res?.embed.description.includes(
+      "Citation de [Cuba Info (@cuba_info)](https://www.instagram.com/p/DhfPMLsjDW_/)",
+    ),
+  );
+  assert(res?.statsLine?.includes("❤️ 6"));
+  assert(res?.statsLine?.includes("🔁 2"));
+});
