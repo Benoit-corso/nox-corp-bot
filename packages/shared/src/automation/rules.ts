@@ -7,7 +7,10 @@ export type RuleTriggerType =
   | "spam_messages"
   | "spam_repeat_strikes"
   | "mention_flood"
-  | "link_flood";
+  | "link_flood"
+  | "warn_threshold"
+  | "invite_link"
+  | "member_join_suspect";
 
 export type RuleActionType =
   | "delete_warn"
@@ -16,6 +19,13 @@ export type RuleActionType =
   | "kick"
   | "ban"
   | "log_channel";
+
+/**
+ * Indique si une action attend une valeur numérique de durée en secondes.
+ */
+export function actionUsesDuration(action: RuleActionType): boolean {
+  return action === "timeout";
+}
 
 export interface RuleTriggerSpec {
   type: RuleTriggerType;
@@ -47,6 +57,9 @@ const VALID_TRIGGER_TYPES = new Set<RuleTriggerType>([
   "spam_repeat_strikes",
   "mention_flood",
   "link_flood",
+  "warn_threshold",
+  "invite_link",
+  "member_join_suspect",
 ]);
 
 const VALID_ACTION_TYPES = new Set<RuleActionType>([

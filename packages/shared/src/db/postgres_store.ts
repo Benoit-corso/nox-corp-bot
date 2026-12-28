@@ -11,6 +11,8 @@ import {
   type DistributedPollWithResults,
   type GuildConfig,
   type GuildLocale,
+  type ModerationAction,
+  type ModerationCaseRecord,
   type NewsFeedRecord,
   type ScheduledNewsRecord,
   type SentinelStore,
@@ -136,6 +138,7 @@ export class PostgresStore implements SentinelStore {
         link_fixer_enabled, disabled_link_rules, required_oauth_providers,
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
         dynamic_voice_enabled, dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        initial_setup_completed,
         automation_rules, welcome_message_template, ticket_welcome_template,
         distributed_polls_enabled, distributed_polls_channel_id,
         updated_at
@@ -167,6 +170,7 @@ export class PostgresStore implements SentinelStore {
         ${merged.dynamicVoiceLobbyChannelId ?? null},
         ${merged.dynamicVoiceCategoryId ?? null},
         ${merged.dynamicVoiceNameTemplate},
+        ${merged.initialSetupCompleted},
         ${JSON.stringify(merged.automationRules)}::jsonb,
         ${merged.welcomeMessageTemplate},
         ${merged.ticketWelcomeTemplate},
@@ -201,6 +205,7 @@ export class PostgresStore implements SentinelStore {
         dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
         dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
         dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
+        initial_setup_completed = EXCLUDED.initial_setup_completed,
         automation_rules = EXCLUDED.automation_rules,
         welcome_message_template = EXCLUDED.welcome_message_template,
         ticket_welcome_template = EXCLUDED.ticket_welcome_template,
@@ -217,6 +222,7 @@ export class PostgresStore implements SentinelStore {
       const q = tx as unknown as postgres.Sql;
       await q`DELETE FROM scheduled_news WHERE guild_id = ${guildId}`;
       await q`DELETE FROM news_feeds WHERE guild_id = ${guildId}`;
+      await q`DELETE FROM moderation_cases WHERE guild_id = ${guildId}`;
       await q`DELETE FROM tickets WHERE guild_id = ${guildId}`;
       await q`DELETE FROM oauth_identities WHERE guild_id = ${guildId}`;
       await q`DELETE FROM guild_configs WHERE guild_id = ${guildId}`;
@@ -292,7 +298,9 @@ export class PostgresStore implements SentinelStore {
     return rows.map((r) => this.#mapTicket(r));
   }
 
-  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+  async resetGuildTicketCounter(
+    guildId: string,
+  ): Promise<{ ok: boolean; openCount: number; deletedThreadIds: string[] }> {
     return await this.sql.begin(async (tx) => {
       const q = tx as unknown as postgres.Sql;
       const openRows = await q`
@@ -300,13 +308,22 @@ export class PostgresStore implements SentinelStore {
         WHERE guild_id = ${guildId} AND status <> 'closed'
       `;
       const openCount = Number(openRows[0]?.cnt ?? 0);
-      if (openCount > 0) return { ok: false, openCount };
+      if (openCount > 0) return { ok: false, openCount, deletedThreadIds: [] };
+      const closedRows = await q`
+        SELECT thread_id FROM tickets
+        WHERE guild_id = ${guildId} AND status = 'closed'
+      `;
+      const deletedThreadIds = closedRows.map((r) => String(r.thread_id));
+      await q`
+        DELETE FROM tickets
+        WHERE guild_id = ${guildId} AND status = 'closed'
+      `;
       await q`
         INSERT INTO guild_configs (guild_id, next_ticket_number)
         VALUES (${guildId}, 1)
         ON CONFLICT (guild_id) DO UPDATE SET next_ticket_number = 1, updated_at = NOW()
       `;
-      return { ok: true, openCount: 0 };
+      return { ok: true, openCount: 0, deletedThreadIds };
     });
   }
 
@@ -315,8 +332,11 @@ export class PostgresStore implements SentinelStore {
     threadId: string;
     parentChannelId: string;
     authorId: string;
+    authorName?: string;
+    threadName?: string;
     category: string;
     subject: string;
+    attachmentCount?: number;
   }): Promise<TicketRecord> {
     const rows = await this.sql.begin(async (tx) => {
       const q = tx as unknown as postgres.Sql;
@@ -333,10 +353,12 @@ export class PostgresStore implements SentinelStore {
       const ticketNumber = Number(cfgRows[0]?.ticket_number ?? 1);
       return await q`
         INSERT INTO tickets (
-          guild_id, thread_id, parent_channel_id, author_id, category, subject, ticket_number
+          guild_id, thread_id, parent_channel_id, author_id, author_name,
+          thread_name, category, subject, ticket_number, attachment_count
         ) VALUES (
           ${params.guildId}, ${params.threadId}, ${params.parentChannelId},
-          ${params.authorId}, ${params.category}, ${params.subject}, ${ticketNumber}
+          ${params.authorId}, ${params.authorName ?? null}, ${params.threadName ?? null},
+          ${params.category}, ${params.subject}, ${ticketNumber}, ${params.attachmentCount ?? 0}
         )
         RETURNING *
       `;
@@ -349,10 +371,16 @@ export class PostgresStore implements SentinelStore {
     return rows.length > 0 ? this.#mapTicket(rows[0]) : undefined;
   }
 
-  async claimTicket(threadId: string, staffUserId: string): Promise<TicketRecord | undefined> {
+  async claimTicket(
+    threadId: string,
+    staffUserId: string,
+    staffUsername?: string,
+  ): Promise<TicketRecord | undefined> {
     const rows = await this.sql`
       UPDATE tickets
-      SET claimed_by = ${staffUserId}, status = 'claimed'
+      SET claimed_by = ${staffUserId},
+          claimed_by_name = ${staffUsername ?? null},
+          status = 'claimed'
       WHERE thread_id = ${threadId} AND status <> 'closed'
       RETURNING *
     `;
@@ -363,11 +391,13 @@ export class PostgresStore implements SentinelStore {
     threadId: string,
     closedByUserId: string,
     closeReason?: string,
+    closedByName?: string,
   ): Promise<TicketRecord | undefined> {
     const rows = await this.sql`
       UPDATE tickets
       SET status = 'closed',
           closed_by = ${closedByUserId},
+          closed_by_name = ${closedByName ?? null},
           close_reason = ${closeReason ?? null},
           closed_at = NOW()
       WHERE thread_id = ${threadId}
@@ -381,12 +411,109 @@ export class PostgresStore implements SentinelStore {
       UPDATE tickets
       SET status = 'open',
           closed_by = NULL,
+          closed_by_name = NULL,
           close_reason = NULL,
           closed_at = NULL
       WHERE thread_id = ${threadId}
       RETURNING *
     `;
     return rows.length > 0 ? this.#mapTicket(rows[0]) : undefined;
+  }
+
+  async createModerationCase(params: {
+    guildId: string;
+    targetUserId: string;
+    targetUsername: string;
+    moderatorId: string;
+    moderatorUsername: string;
+    action: ModerationAction;
+    reason: string;
+    durationSeconds?: number;
+  }): Promise<ModerationCaseRecord> {
+    const rows = await this.sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      await q`
+        INSERT INTO guild_configs (guild_id) VALUES (${params.guildId})
+        ON CONFLICT (guild_id) DO NOTHING
+      `;
+      const cfgRows = await q`
+        UPDATE guild_configs
+        SET next_case_number = next_case_number + 1
+        WHERE guild_id = ${params.guildId}
+        RETURNING next_case_number - 1 AS case_number
+      `;
+      const caseNumber = Number(cfgRows[0]?.case_number ?? 1);
+      return await q`
+        INSERT INTO moderation_cases (
+          guild_id, case_number, target_user_id, target_username,
+          moderator_id, moderator_username, action, reason, duration_seconds
+        ) VALUES (
+          ${params.guildId}, ${caseNumber}, ${params.targetUserId}, ${params.targetUsername},
+          ${params.moderatorId}, ${params.moderatorUsername}, ${params.action},
+          ${params.reason}, ${params.durationSeconds ?? null}
+        )
+        RETURNING *
+      `;
+    });
+    return this.#mapModerationCase(rows[0]);
+  }
+
+  async listModerationCases(
+    guildId: string,
+    options?: { targetUserId?: string; action?: ModerationAction; limit?: number },
+  ): Promise<ModerationCaseRecord[]> {
+    const limit = Math.max(1, Math.min(200, options?.limit ?? 100));
+    const rows = options?.targetUserId && options?.action
+      ? await this.sql`
+        SELECT * FROM moderation_cases
+        WHERE guild_id = ${guildId}
+          AND target_user_id = ${options.targetUserId}
+          AND action = ${options.action}
+        ORDER BY id DESC
+        LIMIT ${limit}
+      `
+      : options?.targetUserId
+      ? await this.sql`
+        SELECT * FROM moderation_cases
+        WHERE guild_id = ${guildId} AND target_user_id = ${options.targetUserId}
+        ORDER BY id DESC
+        LIMIT ${limit}
+      `
+      : options?.action
+      ? await this.sql`
+        SELECT * FROM moderation_cases
+        WHERE guild_id = ${guildId} AND action = ${options.action}
+        ORDER BY id DESC
+        LIMIT ${limit}
+      `
+      : await this.sql`
+        SELECT * FROM moderation_cases
+        WHERE guild_id = ${guildId}
+        ORDER BY id DESC
+        LIMIT ${limit}
+      `;
+    return rows.map((r) => this.#mapModerationCase(r));
+  }
+
+  async countActiveWarnings(guildId: string, targetUserId: string): Promise<number> {
+    const rows = await this.sql`
+      SELECT COUNT(*)::int AS cnt FROM moderation_cases
+      WHERE guild_id = ${guildId}
+        AND target_user_id = ${targetUserId}
+        AND action = 'warn'
+        AND active = TRUE
+    `;
+    return Number(rows[0]?.cnt ?? 0);
+  }
+
+  async revokeModerationCase(guildId: string, caseId: number): Promise<boolean> {
+    const rows = await this.sql`
+      UPDATE moderation_cases
+      SET active = FALSE
+      WHERE guild_id = ${guildId} AND id = ${caseId}
+      RETURNING id
+    `;
+    return rows.length > 0;
   }
 
   async createNewsFeed(params: {
@@ -731,6 +858,7 @@ export class PostgresStore implements SentinelStore {
       dynamicVoiceNameTemplate: row.dynamic_voice_name_template
         ? String(row.dynamic_voice_name_template)
         : defaults.dynamicVoiceNameTemplate,
+      initialSetupCompleted: Boolean(row.initial_setup_completed ?? false),
       automationRules: parsedRules,
       welcomeMessageTemplate: row.welcome_message_template
         ? String(row.welcome_message_template)
@@ -753,14 +881,38 @@ export class PostgresStore implements SentinelStore {
       threadId: String(row.thread_id),
       parentChannelId: String(row.parent_channel_id),
       authorId: String(row.author_id),
+      authorName: row.author_name ? String(row.author_name) : undefined,
+      threadName: row.thread_name ? String(row.thread_name) : undefined,
       category: String(row.category),
       subject: String(row.subject),
       status: row.status as TicketRecord["status"],
       claimedBy: row.claimed_by ? String(row.claimed_by) : undefined,
+      claimedByName: row.claimed_by_name ? String(row.claimed_by_name) : undefined,
       closedBy: row.closed_by ? String(row.closed_by) : undefined,
+      closedByName: row.closed_by_name ? String(row.closed_by_name) : undefined,
       closeReason: row.close_reason ? String(row.close_reason) : undefined,
+      attachmentCount: Number(row.attachment_count ?? 0),
       createdAtIso: new Date(row.created_at).toISOString(),
       closedAtIso: row.closed_at ? new Date(row.closed_at).toISOString() : undefined,
+    };
+  }
+
+  #mapModerationCase(row: postgres.Row): ModerationCaseRecord {
+    return {
+      id: Number(row.id),
+      guildId: String(row.guild_id),
+      caseNumber: Number(row.case_number),
+      targetUserId: String(row.target_user_id),
+      targetUsername: String(row.target_username),
+      moderatorId: String(row.moderator_id),
+      moderatorUsername: String(row.moderator_username),
+      action: String(row.action) as ModerationAction,
+      reason: String(row.reason),
+      durationSeconds: row.duration_seconds !== null && row.duration_seconds !== undefined
+        ? Number(row.duration_seconds)
+        : undefined,
+      active: Boolean(row.active),
+      createdAtIso: new Date(row.created_at).toISOString(),
     };
   }
 

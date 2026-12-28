@@ -710,8 +710,10 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           overview,
           rawMembers,
           presences,
-          tickets,
+          rawTickets,
           openTicketsCount,
+          moderationCases,
+          roleHierarchyRaw,
         ] = await Promise.all([
           store.getGuildConfig(guildId),
           discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
@@ -725,12 +727,52 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           bus.getGuildPresences(guildId),
           store.listGuildTickets(guildId, 100),
           store.countOpenTicketsByGuild(guildId),
+          store.listModerationCases(guildId, { limit: 100 }),
+          discordApi?.fetchGuildRoleHierarchy && deps.discordClientId
+            ? discordApi.fetchGuildRoleHierarchy(guildId, deps.discordClientId)
+            : Promise.resolve(undefined),
         ]);
 
         const members = rawMembers.map((m) => ({
           ...m,
           status: presences[m.id] ?? m.status ?? "offline",
         }));
+
+        const memberNameMap = new Map(members.map((m) => [m.id, m.displayName]));
+        const channelNameMap = new Map(channels.map((c) => [c.id, c.name]));
+        const tickets = rawTickets.map((t) => ({
+          ...t,
+          authorName: t.authorName ?? memberNameMap.get(t.authorId),
+          threadName: t.threadName ?? channelNameMap.get(t.threadId),
+          claimedByName: t.claimedByName ??
+            (t.claimedBy ? memberNameMap.get(t.claimedBy) : undefined),
+          closedByName: t.closedByName ??
+            (t.closedBy ? memberNameMap.get(t.closedBy) : undefined),
+        }));
+
+        let roleHierarchyStatus:
+          | {
+            checked: boolean;
+            isValid: boolean;
+            botHighestPosition: number;
+            staffRolePosition?: number;
+            staffRoleName?: string;
+          }
+          | undefined;
+        if (roleHierarchyRaw) {
+          const staffRole = config.staffRoleId
+            ? roleHierarchyRaw.roles.find((r) => r.id === config.staffRoleId)
+            : undefined;
+          roleHierarchyStatus = {
+            checked: true,
+            isValid: staffRole
+              ? roleHierarchyRaw.botHighestPosition > (staffRole.position ?? 0)
+              : true,
+            botHighestPosition: roleHierarchyRaw.botHighestPosition,
+            staffRolePosition: staffRole?.position,
+            staffRoleName: staffRole?.name,
+          };
+        }
 
         return renderGuildSettingsPage({
           session,
@@ -742,6 +784,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           members,
           tickets,
           openTicketsCount,
+          moderationCases,
+          roleHierarchyStatus,
           saved: url.searchParams.get("saved") === "1",
         });
       }
@@ -918,7 +962,19 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             { status: 409 },
           );
         }
-        return Response.json({ ok: true, nextTicketNumber: 1 });
+        let deletedThreads = 0;
+        if (discordApi?.deleteChannel && res.deletedThreadIds.length > 0) {
+          for (const tid of res.deletedThreadIds) {
+            const deleted = await discordApi.deleteChannel(tid);
+            if (deleted) deletedThreads++;
+          }
+        }
+        return Response.json({
+          ok: true,
+          nextTicketNumber: 1,
+          purgedTickets: res.deletedThreadIds.length,
+          deletedThreads,
+        });
       }
 
       // 0e-quater. API Dashboard : Gérer un ticket (claim / close / reopen)
@@ -944,9 +1000,14 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           return Response.json({ error: "Ticket introuvable" }, { status: 404 });
         }
         const updated = action === "claim"
-          ? await store.claimTicket(threadId, session.userId)
+          ? await store.claimTicket(threadId, session.userId, session.username)
           : action === "close"
-          ? await store.closeTicket(threadId, session.userId, body.reason?.trim() || undefined)
+          ? await store.closeTicket(
+            threadId,
+            session.userId,
+            body.reason?.trim() || undefined,
+            session.username,
+          )
           : await store.reopenTicket(threadId);
         if (!updated) {
           return Response.json({ error: "Action impossible sur ce ticket" }, { status: 409 });
@@ -961,6 +1022,271 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         });
         const openCount = await store.countOpenTicketsByGuild(guildId);
         return Response.json({ ok: true, ticket: updated, openCount });
+      }
+
+      // 0e-quinquies. API Dashboard : Assistant Première Installation (Hiérarchie + Permissions Salons)
+      const setupServerMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/setup-server$/,
+      );
+      if (req.method === "POST" && setupServerMatch) {
+        const guildId = setupServerMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+
+        const cfg = await store.getGuildConfig(guildId);
+        if (discordApi?.fetchGuildRoleHierarchy && deps.discordClientId) {
+          const hierarchy = await discordApi.fetchGuildRoleHierarchy(
+            guildId,
+            deps.discordClientId,
+          );
+          if (hierarchy && cfg.staffRoleId) {
+            const staffRole = hierarchy.roles.find((r) => r.id === cfg.staffRoleId);
+            if (staffRole && hierarchy.botHighestPosition <= (staffRole.position ?? 0)) {
+              return Response.json(
+                {
+                  error:
+                    `Le rôle du bot doit être strictement au-dessus du rôle de modération (« ${staffRole.name} ») dans Discord avant de lancer l'installation.`,
+                },
+                { status: 409 },
+              );
+            }
+          }
+
+          if (hierarchy && discordApi.reorderGuildRoles) {
+            const roleUpdates: Array<{ id: string; position: number }> = [];
+            const maxAllowed = Math.max(1, hierarchy.botHighestPosition - 1);
+            if (cfg.staffRoleId) {
+              roleUpdates.push({ id: cfg.staffRoleId, position: maxAllowed });
+            }
+            if (cfg.verifiedRoleId && maxAllowed >= 2) {
+              roleUpdates.push({ id: cfg.verifiedRoleId, position: maxAllowed - 1 });
+            }
+            if (cfg.quarantineRoleId && maxAllowed >= 3) {
+              roleUpdates.push({ id: cfg.quarantineRoleId, position: maxAllowed - 2 });
+            }
+            if (roleUpdates.length > 0) {
+              await discordApi.reorderGuildRoles(guildId, roleUpdates);
+            }
+          }
+        }
+
+        const applied: string[] = [];
+        if (discordApi?.putChannelPermissionOverwrite) {
+          const VIEW_CHANNEL = "1024";
+          const READ_ONLY_ALLOW = "66560"; // VIEW_CHANNEL (1024) + READ_MESSAGE_HISTORY (65536)
+          // SEND_MESSAGES (2048) | ADD_REACTIONS (64) | CREATE_PUBLIC_THREADS (34359738368) | CREATE_PRIVATE_THREADS (68719476736)
+          const VERIFY_DENY = (2048n | 64n | 34359738368n | 68719476736n).toString();
+          const STAFF_ALLOW = (1024n | 2048n | 65536n).toString();
+
+          for (const modChannelId of [cfg.modLogChannelId, cfg.ticketLogChannelId]) {
+            if (!modChannelId) continue;
+            await discordApi.putChannelPermissionOverwrite(modChannelId, guildId, {
+              type: 0,
+              allow: "0",
+              deny: VIEW_CHANNEL,
+            });
+            if (cfg.staffRoleId) {
+              await discordApi.putChannelPermissionOverwrite(modChannelId, cfg.staffRoleId, {
+                type: 0,
+                allow: STAFF_ALLOW,
+                deny: "0",
+              });
+            }
+            applied.push(`Modération <#${modChannelId}>`);
+          }
+
+          if (cfg.verificationChannelId) {
+            await discordApi.putChannelPermissionOverwrite(cfg.verificationChannelId, guildId, {
+              type: 0,
+              allow: READ_ONLY_ALLOW,
+              deny: VERIFY_DENY,
+            });
+            if (cfg.staffRoleId) {
+              await discordApi.putChannelPermissionOverwrite(
+                cfg.verificationChannelId,
+                cfg.staffRoleId,
+                {
+                  type: 0,
+                  allow: STAFF_ALLOW,
+                  deny: "0",
+                },
+              );
+            }
+            applied.push(`Vérification <#${cfg.verificationChannelId}>`);
+          }
+        }
+
+        await store.upsertGuildConfig(guildId, { initialSetupCompleted: true });
+        return Response.json({
+          ok: true,
+          applied,
+          message: applied.length > 0
+            ? `Configuration appliquée (${applied.join(", ")}).`
+            : "Installation initiale validée.",
+        });
+      }
+
+      // 0e-sexies. API Dashboard : Envoi d'Embed personnalisé
+      const embedSendMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/embeds\/send$/,
+      );
+      if (req.method === "POST" && embedSendMatch) {
+        const guildId = embedSendMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
+        if (!channelId) {
+          return Response.json({ error: "Salon de destination requis." }, { status: 400 });
+        }
+
+        const embedInput = (body.embed ?? {}) as Record<string, unknown>;
+        const title = typeof embedInput.title === "string"
+          ? embedInput.title.trim().slice(0, 256)
+          : "";
+        const description = typeof embedInput.description === "string"
+          ? embedInput.description.trim().slice(0, 4096)
+          : "";
+        if (!title && !description) {
+          return Response.json(
+            { error: "Renseignez au moins un titre ou une description." },
+            { status: 400 },
+          );
+        }
+
+        const colorHex = typeof embedInput.color === "string"
+          ? embedInput.color.replace(/^#/, "")
+          : "EAB308";
+        const colorNum = Number.parseInt(colorHex, 16);
+        const embedPayload: Record<string, unknown> = {
+          ...(title ? { title } : {}),
+          ...(description ? { description } : {}),
+          ...(typeof embedInput.url === "string" && embedInput.url.trim()
+            ? { url: embedInput.url.trim() }
+            : {}),
+          color: Number.isFinite(colorNum) ? colorNum : 0xeab308,
+        };
+        if (typeof embedInput.authorName === "string" && embedInput.authorName.trim()) {
+          embedPayload.author = {
+            name: embedInput.authorName.trim().slice(0, 256),
+            ...(typeof embedInput.authorIconUrl === "string" && embedInput.authorIconUrl.trim()
+              ? { icon_url: embedInput.authorIconUrl.trim() }
+              : {}),
+          };
+        }
+        if (typeof embedInput.imageUrl === "string" && embedInput.imageUrl.trim()) {
+          embedPayload.image = { url: embedInput.imageUrl.trim() };
+        }
+        if (typeof embedInput.thumbnailUrl === "string" && embedInput.thumbnailUrl.trim()) {
+          embedPayload.thumbnail = { url: embedInput.thumbnailUrl.trim() };
+        }
+        if (typeof embedInput.footerText === "string" && embedInput.footerText.trim()) {
+          embedPayload.footer = {
+            text: embedInput.footerText.trim().slice(0, 2048),
+            ...(typeof embedInput.footerIconUrl === "string" && embedInput.footerIconUrl.trim()
+              ? { icon_url: embedInput.footerIconUrl.trim() }
+              : {}),
+          };
+        }
+        if (embedInput.timestamp) {
+          embedPayload.timestamp = new Date().toISOString();
+        }
+        if (Array.isArray(embedInput.fields)) {
+          const validFields = embedInput.fields
+            .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object"))
+            .map((f) => ({
+              name: String(f.name ?? "").trim().slice(0, 256),
+              value: String(f.value ?? "").trim().slice(0, 1024),
+              inline: Boolean(f.inline),
+            }))
+            .filter((f) => f.name && f.value)
+            .slice(0, 25);
+          if (validFields.length > 0) {
+            embedPayload.fields = validFields;
+          }
+        }
+
+        const components: Array<Record<string, unknown>> = [];
+        if (Array.isArray(body.buttons)) {
+          const linkBtns = body.buttons
+            .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
+            .map((b) => ({
+              type: 2,
+              style: 5,
+              label: String(b.label ?? "").trim().slice(0, 80),
+              url: String(b.url ?? "").trim(),
+            }))
+            .filter((b) => b.label && /^https?:\/\//i.test(b.url))
+            .slice(0, 5);
+          if (linkBtns.length > 0) {
+            components.push({ type: 1, components: linkBtns });
+          }
+        }
+
+        const sent = discordApi?.sendChannelMessage
+          ? await discordApi.sendChannelMessage(channelId, {
+            content: typeof body.content === "string" && body.content.trim()
+              ? body.content.trim().slice(0, 2000)
+              : undefined,
+            embeds: [embedPayload],
+            ...(components.length > 0 ? { components } : {}),
+            allowed_mentions: { parse: [] },
+          })
+          : undefined;
+        if (!sent) {
+          return Response.json(
+            { error: "Impossible d'envoyer l'embed dans ce salon (vérifiez les permissions)." },
+            { status: 502 },
+          );
+        }
+        return Response.json({ ok: true, messageId: sent.id, channelId });
+      }
+
+      // 0e-septies. API Dashboard : Historique & Révocation de Modération
+      const modListMatch = pathname.match(/^\/api\/dashboard\/guilds\/([0-9]+)\/moderation$/);
+      if (req.method === "GET" && modListMatch) {
+        const guildId = modListMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const cases = await store.listModerationCases(guildId, { limit: 150 });
+        return Response.json({ ok: true, cases });
+      }
+
+      const modRevokeMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/moderation\/([0-9]+)\/revoke$/,
+      );
+      if (req.method === "POST" && modRevokeMatch) {
+        const [, guildId, caseIdStr] = modRevokeMatch;
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const ok = await store.revokeModerationCase(guildId, Number(caseIdStr));
+        if (!ok) {
+          return Response.json({ error: "Cas introuvable" }, { status: 404 });
+        }
+        return Response.json({ ok: true });
       }
       // 0f. Carte vidéo OpenGraph auto-hébergée pour vidéos > 10 Mo (GET /m/:cardId)
       const mediaCardMatch = pathname.match(/^\/m\/([A-Za-z0-9_-]+)$/);

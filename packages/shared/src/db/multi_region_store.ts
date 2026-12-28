@@ -10,6 +10,8 @@ import type {
   DistributedPollStatus,
   DistributedPollWithResults,
   GuildConfig,
+  ModerationAction,
+  ModerationCaseRecord,
   NewsFeedRecord,
   ScheduledNewsRecord,
   SentinelStore,
@@ -388,13 +390,16 @@ export class MultiRegionStore implements SentinelStore {
     );
   }
 
-  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+  async resetGuildTicketCounter(
+    guildId: string,
+  ): Promise<{ ok: boolean; openCount: number; deletedThreadIds: string[] }> {
     const res = await this.#primaryState.node.store.resetGuildTicketCounter(guildId);
     if (res.ok) {
       await this.#recordWriteAndFanOut(
         `guild_config:${guildId}`,
         (rep) => rep.resetGuildTicketCounter(guildId),
       );
+      this.#writeFences.set(`tickets_guild:${guildId}`, Date.now() + this.#writeFenceMs);
     }
     return res;
   }
@@ -404,8 +409,11 @@ export class MultiRegionStore implements SentinelStore {
     threadId: string;
     parentChannelId: string;
     authorId: string;
+    authorName?: string;
+    threadName?: string;
     category: string;
     subject: string;
+    attachmentCount?: number;
   }): Promise<TicketRecord> {
     const created = await this.#primaryState.node.store.createTicket(params);
     await this.#recordWriteAndFanOut(
@@ -420,12 +428,20 @@ export class MultiRegionStore implements SentinelStore {
     return await this.#executeRead([`ticket:${threadId}`], (s) => s.getTicketByThreadId(threadId));
   }
 
-  async claimTicket(threadId: string, staffUserId: string): Promise<TicketRecord | undefined> {
-    const updated = await this.#primaryState.node.store.claimTicket(threadId, staffUserId);
+  async claimTicket(
+    threadId: string,
+    staffUserId: string,
+    staffUsername?: string,
+  ): Promise<TicketRecord | undefined> {
+    const updated = await this.#primaryState.node.store.claimTicket(
+      threadId,
+      staffUserId,
+      staffUsername,
+    );
     if (updated) {
       await this.#recordWriteAndFanOut(
         `ticket:${threadId}`,
-        (rep) => rep.claimTicket(threadId, staffUserId),
+        (rep) => rep.claimTicket(threadId, staffUserId, staffUsername),
       );
     }
     return updated;
@@ -435,16 +451,18 @@ export class MultiRegionStore implements SentinelStore {
     threadId: string,
     closedByUserId: string,
     closeReason?: string,
+    closedByName?: string,
   ): Promise<TicketRecord | undefined> {
     const closed = await this.#primaryState.node.store.closeTicket(
       threadId,
       closedByUserId,
       closeReason,
+      closedByName,
     );
     if (closed) {
       await this.#recordWriteAndFanOut(
         `ticket:${threadId}`,
-        (rep) => rep.closeTicket(threadId, closedByUserId, closeReason),
+        (rep) => rep.closeTicket(threadId, closedByUserId, closeReason, closedByName),
       );
       this.#writeFences.set(
         `tickets_author:${closed.guildId}:${closed.authorId}`,
@@ -475,6 +493,52 @@ export class MultiRegionStore implements SentinelStore {
       );
     }
     return reopened;
+  }
+
+  async createModerationCase(params: {
+    guildId: string;
+    targetUserId: string;
+    targetUsername: string;
+    moderatorId: string;
+    moderatorUsername: string;
+    action: ModerationAction;
+    reason: string;
+    durationSeconds?: number;
+  }): Promise<ModerationCaseRecord> {
+    const created = await this.#primaryState.node.store.createModerationCase(params);
+    await this.#recordWriteAndFanOut(
+      `mod:${params.guildId}`,
+      (rep) => rep.createModerationCase(params),
+    );
+    return created;
+  }
+
+  async listModerationCases(
+    guildId: string,
+    options?: { targetUserId?: string; action?: ModerationAction; limit?: number },
+  ): Promise<ModerationCaseRecord[]> {
+    return await this.#executeRead(
+      [`mod:${guildId}`],
+      (s) => s.listModerationCases(guildId, options),
+    );
+  }
+
+  async countActiveWarnings(guildId: string, targetUserId: string): Promise<number> {
+    return await this.#executeRead(
+      [`mod:${guildId}`],
+      (s) => s.countActiveWarnings(guildId, targetUserId),
+    );
+  }
+
+  async revokeModerationCase(guildId: string, caseId: number): Promise<boolean> {
+    const ok = await this.#primaryState.node.store.revokeModerationCase(guildId, caseId);
+    if (ok) {
+      await this.#recordWriteAndFanOut(
+        `mod:${guildId}`,
+        (rep) => rep.revokeModerationCase(guildId, caseId),
+      );
+    }
+    return ok;
   }
 
   async createNewsFeed(params: {

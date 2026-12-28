@@ -124,3 +124,25 @@ consigné conformément au protocole d'apprentissage.
 - Validation complète par 35 tests TDD unitaires et d'intégration (élection RTT dynamique APAC vs
   EU, `WriteFence` sous lag simulé, Fan-Out d'écriture et d'invalidation L1 inter-instances, et
   failover automatique en cas de perte du réplica Réplica).
+
+---
+
+## [2026-12-28T22:55:00+01:00] Cycle PRAR #4 — Tickets v2, Setup Permissions, Embeds, Trigger→Action Material Design & Modération
+
+### 1. Perceive & Reason
+
+- **Modales Discord v2 (`type: 18` Label + `type: 19` FileUpload)** : lors de la soumission
+  `ModalSubmit`, certains payloads Discord/Discordeno conservent `custom_id` et `content_type` en
+  `snake_case` à l'intérieur des composants `type: 18`. Normaliser systématiquement
+  `customId ?? custom_id` et `contentType ?? content_type` évite la perte silencieuse des champs
+  `subject`/`description` à la soumission.
+- **Hiérarchie des rôles Discord** : `fetchGuildRoles` filtrant `!r.managed` masquait le rôle géré
+  du bot. L'ajout de `fetchGuildRoleHierarchy` (non filtré + `/members/{botId}`) permet de vérifier
+  `botHighestPosition > staffRolePosition` avant toute configuration automatique des permissions.
+
+### 2. Act & Refine
+
+- Migration `006_moderation_and_ticket_meta.sql`, commandes `/warn`, `/kick`, `/ban`, `/history`,
+  constructeur d'embeds avec aperçu temps réel, refonte Material Design Outlined + DA Nox Corp du
+  moteur `Trigger → Action`, et validation complète (`81 passed | 0 failed`, `fmt:check`, `lint`,
+  `check` verts).

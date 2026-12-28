@@ -4,6 +4,7 @@ import {
   type DashboardSession,
   type DistributedPollWithResults,
   type GuildConfig,
+  type ModerationCaseRecord,
   TicketRecord,
 } from "@sentinel/shared";
 import type {
@@ -478,11 +479,20 @@ export function renderGuildSettingsPage(params: {
   members?: DiscordGuildMemberSummary[];
   tickets?: TicketRecord[];
   openTicketsCount?: number;
+  moderationCases?: ModerationCaseRecord[];
+  roleHierarchyStatus?: {
+    checked: boolean;
+    isValid: boolean;
+    botHighestPosition: number;
+    staffRolePosition?: number;
+    staffRoleName?: string;
+  };
   saved?: boolean;
 }): Response {
-  const { session, guild, config, channels, roles, overview } = params;
+  const { session, guild, config, channels, roles, overview, roleHierarchyStatus } = params;
   const members = params.members ?? [];
   const tickets = params.tickets ?? [];
+  const moderationCases = params.moderationCases ?? [];
   const openTicketsCount = params.openTicketsCount ??
     tickets.filter((t) => t.status !== "closed").length;
   const textChannels = [0, 5, 15];
@@ -575,27 +585,31 @@ export function renderGuildSettingsPage(params: {
                 type="button"
                 class="nox-tab"
                 data-tab="rules"
-                data-label="Règles & Anti-Spam"
+                data-label="Anti-Spam"
               >
                 <span>🛡️</span>
-                <span>Règles &amp; Anti-Spam</span>
+                <span>Anti-Spam</span>
               </button>
               <button
                 type="button"
                 class="nox-tab"
                 data-tab="raid"
-                data-label="Anti-Raid & OAuth"
+                data-label="Gatekeeper"
               >
                 <span>🔐</span>
-                <span>Anti-Raid &amp; OAuth</span>
+                <span>Gatekeeper</span>
               </button>
               <button type="button" class="nox-tab" data-tab="tickets" data-label="Tickets">
                 <span>🎫</span>
                 <span>Tickets</span>
               </button>
-              <button type="button" class="nox-tab" data-tab="voice" data-label="Salons Vocaux">
-                <span>🔊</span>
-                <span>Salons Vocaux</span>
+              <button type="button" class="nox-tab" data-tab="embeds" data-label="Embeds">
+                <span>✨</span>
+                <span>Embeds</span>
+              </button>
+              <button type="button" class="nox-tab" data-tab="moderation" data-label="Modération">
+                <span>⚖️</span>
+                <span>Modération</span>
               </button>
             </div>
           </div>
@@ -632,6 +646,50 @@ export function renderGuildSettingsPage(params: {
           </div>
 
           <div class="nox-tab-viewport">
+            {roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid && (
+              <div
+                class="nox-card"
+                style="margin-bottom:1rem;border-color:var(--nox-accent-red-border);background:var(--nox-accent-red-soft);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;"
+              >
+                <div style="font-size:0.85rem;">
+                  <strong style="color:var(--nox-accent-red);">
+                    ⚠️ Hiérarchie des rôles insuffisante :
+                  </strong>{" "}
+                  le rôle du bot (position{" "}
+                  {roleHierarchyStatus.botHighestPosition}) doit être strictement au-dessus du rôle
+                  de modération <strong>{roleHierarchyStatus.staffRoleName ?? "Staff"}</strong>{" "}
+                  (position{" "}
+                  {roleHierarchyStatus.staffRolePosition ?? "?"}) dans les paramètres Discord pour
+                  gérer les salons et la modération.
+                </div>
+              </div>
+            )}
+
+            {(!roleHierarchyStatus?.checked || roleHierarchyStatus.isValid) &&
+              !config.initialSetupCompleted && (
+              <div
+                id="nox-initial-setup-banner"
+                class="nox-card"
+                style="margin-bottom:1rem;border-color:var(--nox-accent-amber-border);background:var(--nox-accent-amber-soft);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;"
+              >
+                <div style="font-size:0.85rem;">
+                  <strong style="color:var(--nox-accent-amber);">
+                    🚀 Première installation :
+                  </strong>{" "}
+                  organisez automatiquement la hiérarchie des rôles et verrouillez les permissions
+                  des salons de modération et de vérification.
+                </div>
+                <button
+                  type="button"
+                  id="nox-run-setup-btn"
+                  class="nox-btn nox-btn-primary"
+                  style="padding:0.42rem 0.9rem;font-size:0.8rem;"
+                >
+                  Appliquer la configuration recommandée
+                </button>
+              </div>
+            )}
+
             <form id="nox-guild-form" data-guild-id={guild.id}>
               <input type="hidden" name="csrf_token" value={session.csrfToken} />
 
@@ -927,7 +985,7 @@ export function renderGuildSettingsPage(params: {
                       />
                     </div>
 
-                    <div style="padding-top:0.75rem;border-top:1px solid var(--nox-border);">
+                    <div style="padding-top:0.75rem;border-top:1px solid var(--nox-border);display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
                       <label style="display:flex;align-items:center;gap:0.55rem;font-size:0.875rem;font-weight:600;cursor:pointer;">
                         <input
                           type="checkbox"
@@ -935,9 +993,86 @@ export function renderGuildSettingsPage(params: {
                           value="1"
                           checked={config.linkFixerEnabled}
                         />
-                        Activer la réécriture automatique des liens sociaux (X, Instagram, Threads,
-                        Facebook, TikTok, Reddit, Bluesky)
+                        Activer la réécriture des liens sociaux
                       </label>
+                      <button
+                        type="button"
+                        id="nox-reapply-setup-btn"
+                        class="nox-btn"
+                        style="padding:0.35rem 0.75rem;font-size:0.78rem;"
+                        disabled={Boolean(
+                          roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid,
+                        )}
+                      >
+                        🛡️ Vérifier hiérarchie &amp; permissions salons
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+                      <div>
+                        <h2 style="margin:0;font-size:1.1rem;">Salons Vocaux Dynamiques</h2>
+                        <p style="margin:0.25rem 0 0;font-size:0.83rem;color:var(--nox-text-secondary);">
+                          Chaque créateur peut gérer son salon via{" "}
+                          <code class="nox-mono">/voice &lt;action&gt; [valeur] [membre]</code>{" "}
+                          (<code class="nox-mono">rename</code>,{" "}
+                          <code class="nox-mono">status</code>, <code class="nox-mono">lock</code>,
+                          {" "}
+                          <code class="nox-mono">limit</code>, <code class="nox-mono">kick</code>,
+                          {" "}
+                          <code class="nox-mono">ban</code>).
+                        </p>
+                      </div>
+                      <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                        <input
+                          type="checkbox"
+                          id="nox-voice-toggle"
+                          name="dynamic_voice_enabled"
+                          value="1"
+                          checked={config.dynamicVoiceEnabled}
+                        />
+                        Activer les salons vocaux dynamiques
+                      </label>
+                    </div>
+                    <div
+                      id="nox-voice-settings-box"
+                      class={config.dynamicVoiceEnabled ? "" : "nox-section-disabled"}
+                      style="display:flex;flex-direction:column;gap:0.85rem;"
+                    >
+                      <div class="nox-grid-2">
+                        <ChannelSelect
+                          name="dynamic_voice_lobby_channel_id"
+                          label="Salon Vocal Déclencheur (Lobby)"
+                          value={config.dynamicVoiceLobbyChannelId}
+                          channels={channels}
+                          allowedTypes={voiceChannels}
+                          disabled={!config.dynamicVoiceEnabled}
+                        />
+                        <ChannelSelect
+                          name="dynamic_voice_category_id"
+                          label="Catégorie de création"
+                          value={config.dynamicVoiceCategoryId}
+                          channels={channels}
+                          allowedTypes={categoryChannels}
+                          disabled={!config.dynamicVoiceEnabled}
+                        />
+                      </div>
+                      <div>
+                        <label class="nox-label">Modèle de nom du salon vocal créé</label>
+                        <input
+                          id="nox-voice-template"
+                          type="text"
+                          name="dynamic_voice_name_template"
+                          value={config.dynamicVoiceNameTemplate}
+                          class="nox-input"
+                          disabled={!config.dynamicVoiceEnabled}
+                        />
+                        <VariableChips
+                          targetSelector="#nox-voice-template"
+                          tokens={["{{username}}", "{{user}}", "{{server}}"]}
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1226,13 +1361,17 @@ export function renderGuildSettingsPage(params: {
                           const badgeClass = t.status === "closed"
                             ? "nox-badge-red"
                             : t.status === "claimed"
-                            ? "nox-badge-amber"
-                            : "nox-badge-sage";
+                            ? "nox-badge-sage"
+                            : "nox-badge-orange";
+                          const claimedLabel = t.claimedByName || t.claimedBy || "Modérateur";
+                          const closedLabel = t.closedByName || t.closedBy || "Staff";
                           const statusTxt = t.status === "closed"
-                            ? "Fermé"
+                            ? `Fermé par ${closedLabel}`
                             : t.status === "claimed"
-                            ? "Pris en charge"
-                            : "Ouvert";
+                            ? `Pris en charge · ${claimedLabel}`
+                            : "Ouvert — En attente";
+                          const authorDisplay = t.authorName || t.authorId;
+                          const threadDisplay = t.threadName ? `#${t.threadName}` : t.threadId;
                           return (
                             <div
                               key={t.threadId}
@@ -1250,12 +1389,19 @@ export function renderGuildSettingsPage(params: {
                                     {statusTxt}
                                   </span>
                                   <span class="nox-badge">{t.category}</span>
+                                  {t.attachmentCount > 0 && (
+                                    <span class="nox-badge">
+                                      📎 {t.attachmentCount} pièce{t.attachmentCount > 1 ? "s" : ""}
+                                      {" "}
+                                      jointe{t.attachmentCount > 1 ? "s" : ""}
+                                    </span>
+                                  )}
                                 </div>
                                 <div
                                   class="nox-mono"
                                   style="font-size:0.72rem;color:var(--nox-text-muted);margin-top:0.2rem;"
                                 >
-                                  Auteur : {t.authorId} · Fil : {t.threadId}
+                                  Auteur : {authorDisplay} · Fil : {threadDisplay}
                                 </div>
                               </div>
 
@@ -1304,71 +1450,313 @@ export function renderGuildSettingsPage(params: {
                 </div>
               </section>
 
-              {/* ONGLET 5 : SALONS VOCAUX DYNAMIQUES */}
-              <section class="nox-tab-panel" data-panel="voice">
+              {/* ONGLET 5 : CONSTRUCTEUR D'EMBEDS PERSONNALISÉS */}
+              <section class="nox-tab-panel" data-panel="embeds">
+                <div class="nox-embed-split">
+                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+                      <h2 style="margin:0;font-size:1.05rem;">Constructeur d'Embed Discord</h2>
+                      <button
+                        type="button"
+                        id="nox-embed-send-btn"
+                        class="nox-btn nox-btn-primary"
+                        style="padding:0.42rem 0.9rem;font-size:0.8rem;"
+                      >
+                        📤 Publier dans le salon
+                      </button>
+                    </div>
+
+                    <ChannelSelect
+                      name="embed_target_channel_id"
+                      label="Salon de destination"
+                      value={config.modLogChannelId}
+                      channels={channels}
+                      allowedTypes={textChannels}
+                    />
+
+                    <label class="md-field">
+                      <span class="md-field-label">Message au-dessus de l'embed (optionnel)</span>
+                      <input
+                        type="text"
+                        id="nox-emb-content"
+                        class="md-input"
+                        placeholder="Ex : Nouvelle annonce importante"
+                      />
+                    </label>
+
+                    <div class="nox-grid-2">
+                      <label class="md-field">
+                        <span class="md-field-label">Titre de l'embed</span>
+                        <input
+                          type="text"
+                          id="nox-emb-title"
+                          class="md-input"
+                          placeholder="Titre principal"
+                        />
+                      </label>
+                      <label class="md-field">
+                        <span class="md-field-label">Couleur (Hex)</span>
+                        <input
+                          type="color"
+                          id="nox-emb-color"
+                          class="md-input"
+                          value="#EAB308"
+                          style="height:40px;padding:0.2rem 0.4rem;"
+                        />
+                      </label>
+                    </div>
+
+                    <label class="md-field">
+                      <span class="md-field-label">Description (Markdown supporté)</span>
+                      <textarea
+                        id="nox-emb-desc"
+                        class="md-textarea nox-textarea"
+                        rows={3}
+                        placeholder="Contenu de votre message..."
+                      />
+                    </label>
+
+                    <div class="nox-grid-2">
+                      <label class="md-field">
+                        <span class="md-field-label">Auteur (nom)</span>
+                        <input
+                          type="text"
+                          id="nox-emb-author"
+                          class="md-input"
+                          placeholder="Nox Corp"
+                        />
+                      </label>
+                      <label class="md-field">
+                        <span class="md-field-label">URL du titre (optionnel)</span>
+                        <input
+                          type="url"
+                          id="nox-emb-url"
+                          class="md-input"
+                          placeholder="https://..."
+                        />
+                      </label>
+                      <label class="md-field">
+                        <span class="md-field-label">Image principale (URL)</span>
+                        <input
+                          type="url"
+                          id="nox-emb-image"
+                          class="md-input"
+                          placeholder="https://..."
+                        />
+                      </label>
+                      <label class="md-field">
+                        <span class="md-field-label">Miniature / Thumbnail (URL)</span>
+                        <input
+                          type="url"
+                          id="nox-emb-thumb"
+                          class="md-input"
+                          placeholder="https://..."
+                        />
+                      </label>
+                    </div>
+
+                    <div class="nox-grid-2">
+                      <label class="md-field">
+                        <span class="md-field-label">Pied de page (Footer)</span>
+                        <input
+                          type="text"
+                          id="nox-emb-footer"
+                          class="md-input"
+                          placeholder="Sentinel · Nox Corp"
+                        />
+                      </label>
+                      <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;padding-top:0.65rem;cursor:pointer;">
+                        <input type="checkbox" id="nox-emb-timestamp" checked />
+                        Afficher l'horodatage
+                      </label>
+                    </div>
+
+                    <div style="border-top:1px solid var(--nox-border);padding-top:0.75rem;display:flex;flex-direction:column;gap:0.5rem;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <span class="nox-label" style="margin:0;">Champs (Fields)</span>
+                        <button
+                          type="button"
+                          id="nox-emb-add-field"
+                          class="nox-btn nox-btn-sage"
+                          style="padding:0.25rem 0.65rem;font-size:0.75rem;"
+                        >
+                          + Ajouter un champ
+                        </button>
+                      </div>
+                      <div
+                        id="nox-emb-fields-list"
+                        style="display:flex;flex-direction:column;gap:0.5rem;"
+                      >
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.75rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                      <h2 style="margin:0;font-size:1rem;">Aperçu Discord en direct</h2>
+                      <span class="nox-badge nox-badge-amber">LIVE PREVIEW</span>
+                    </div>
+                    <div class="nox-discord-preview-box">
+                      <div
+                        id="nox-emb-prev-content"
+                        style="font-size:0.88rem;margin-bottom:0.45rem;white-space:pre-wrap;display:none;"
+                      />
+                      <div id="nox-emb-prev-card" class="nox-discord-embed">
+                        <div style="display:flex;justify-content:space-between;gap:0.75rem;align-items:flex-start;">
+                          <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:0.35rem;">
+                            <div
+                              id="nox-emb-prev-author"
+                              style="font-size:0.76rem;font-weight:700;color:#ffffff;display:none;"
+                            />
+                            <div
+                              id="nox-emb-prev-title"
+                              style="font-size:0.96rem;font-weight:700;color:#ffffff;"
+                            >
+                              Titre de l'embed
+                            </div>
+                            <div
+                              id="nox-emb-prev-desc"
+                              style="font-size:0.84rem;color:#dbdee1;white-space:pre-wrap;line-height:1.45;"
+                            >
+                              Aperçu de votre description...
+                            </div>
+                            <div id="nox-emb-prev-fields" class="nox-discord-embed-fields" />
+                          </div>
+                          <img
+                            id="nox-emb-prev-thumb"
+                            alt=""
+                            style="width:64px;height:64px;object-fit:cover;border-radius:6px;display:none;flex-shrink:0;"
+                          />
+                        </div>
+                        <img
+                          id="nox-emb-prev-image"
+                          alt=""
+                          style="width:100%;max-height:240px;object-fit:cover;border-radius:4px;margin-top:0.35rem;display:none;"
+                        />
+                        <div
+                          id="nox-emb-prev-footer"
+                          style="font-size:0.72rem;color:#949ba4;margin-top:0.25rem;"
+                        >
+                          Sentinel · Nox Corp · Aujourd'hui
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* ONGLET 6 : HISTORIQUE DE MODÉRATION */}
+              <section class="nox-tab-panel" data-panel="moderation">
                 <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
                   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
-                    <h2 style="margin:0;font-size:1rem;">Salons Vocaux Dynamiques</h2>
-                    <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
-                      <input
-                        type="checkbox"
-                        id="nox-voice-toggle"
-                        name="dynamic_voice_enabled"
-                        value="1"
-                        checked={config.dynamicVoiceEnabled}
-                      />
-                      Activer les salons vocaux dynamiques
-                    </label>
-                  </div>
-                  <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
-                    Chaque créateur de salon temporaire peut gérer son salon via{" "}
-                    <code class="nox-mono">/voice &lt;action&gt; [valeur] [membre]</code>{" "}
-                    (<code class="nox-mono">rename</code>, <code class="nox-mono">status</code>,
-                    {" "}
-                    <code class="nox-mono">lock</code>, <code class="nox-mono">limit</code>,{" "}
-                    <code class="nox-mono">kick</code>,{" "}
-                    <code class="nox-mono">ban</code>). Assurez-vous que le rôle du bot possède les
-                    permissions <strong>Gérer les salons</strong> et{" "}
-                    <strong>Déplacer des membres</strong>.
-                  </p>
-                  <div
-                    id="nox-voice-settings-box"
-                    class={config.dynamicVoiceEnabled ? "" : "nox-section-disabled"}
-                    style="display:flex;flex-direction:column;gap:0.85rem;"
-                  >
-                    <div class="nox-grid-2">
-                      <ChannelSelect
-                        name="dynamic_voice_lobby_channel_id"
-                        label="Salon Vocal Déclencheur (Lobby)"
-                        value={config.dynamicVoiceLobbyChannelId}
-                        channels={channels}
-                        allowedTypes={voiceChannels}
-                        disabled={!config.dynamicVoiceEnabled}
-                      />
-                      <ChannelSelect
-                        name="dynamic_voice_category_id"
-                        label="Catégorie de création"
-                        value={config.dynamicVoiceCategoryId}
-                        channels={channels}
-                        allowedTypes={categoryChannels}
-                        disabled={!config.dynamicVoiceEnabled}
-                      />
-                    </div>
                     <div>
-                      <label class="nox-label">Modèle de nom du salon vocal créé</label>
-                      <input
-                        id="nox-voice-template"
-                        type="text"
-                        name="dynamic_voice_name_template"
-                        value={config.dynamicVoiceNameTemplate}
-                        class="nox-input"
-                        disabled={!config.dynamicVoiceEnabled}
-                      />
-                      <VariableChips
-                        targetSelector="#nox-voice-template"
-                        tokens={["{{username}}", "{{user}}", "{{server}}"]}
-                      />
+                      <h2 style="margin:0;font-size:1.05rem;">
+                        Historique de Modération ({moderationCases.length})
+                      </h2>
+                      <p style="margin:0.2rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);">
+                        Avertissements (<code class="nox-mono">/warn</code>), expulsions (
+                        <code class="nox-mono">/kick</code>), bannissements (
+                        <code class="nox-mono">/ban</code>) et sanctions automatiques.
+                      </p>
                     </div>
+                    <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                      <button
+                        type="button"
+                        class="nox-chip nox-mod-filter is-active"
+                        data-filter="all"
+                      >
+                        Tous
+                      </button>
+                      <button type="button" class="nox-chip nox-mod-filter" data-filter="warn">
+                        Warn
+                      </button>
+                      <button type="button" class="nox-chip nox-mod-filter" data-filter="timeout">
+                        Timeout
+                      </button>
+                      <button type="button" class="nox-chip nox-mod-filter" data-filter="kick">
+                        Kick
+                      </button>
+                      <button type="button" class="nox-chip nox-mod-filter" data-filter="ban">
+                        Ban
+                      </button>
+                    </div>
+                  </div>
+
+                  <label class="md-field">
+                    <span class="md-field-label">Rechercher (membre, modérateur, motif)</span>
+                    <input
+                      type="search"
+                      id="nox-mod-search"
+                      class="md-input"
+                      placeholder="Filtrer l'historique..."
+                    />
+                  </label>
+
+                  <div id="nox-mod-list" class="nox-scroll-box">
+                    {moderationCases.length === 0
+                      ? (
+                        <div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">
+                          Aucune sanction enregistrée sur ce serveur.
+                        </div>
+                      )
+                      : moderationCases.map((c) => {
+                        const actionBadge = c.action === "ban"
+                          ? "nox-badge-red"
+                          : c.action === "kick"
+                          ? "nox-badge-orange"
+                          : c.action === "timeout"
+                          ? "nox-badge-amber"
+                          : "nox-badge-sage";
+                        const targetDisplay = members.find((m) =>
+                          m.id === c.targetUserId
+                        )?.displayName ??
+                          c.targetUsername;
+                        const modDisplay =
+                          members.find((m) => m.id === c.moderatorId)?.displayName ??
+                            c.moderatorUsername;
+                        return (
+                          <div
+                            key={c.id}
+                            class="nox-ticket-row nox-mod-row"
+                            data-mod-action={c.action}
+                            data-search={`${targetDisplay} ${modDisplay} ${c.reason}`.toLowerCase()}
+                          >
+                            <div style="min-width:0;flex:1;">
+                              <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                                <span class="nox-mono" style="font-size:0.75rem;font-weight:700;">
+                                  #{c.caseNumber}
+                                </span>
+                                <span class={`nox-badge ${actionBadge}`}>
+                                  {c.action.toUpperCase()}
+                                </span>
+                                <strong style="font-size:0.85rem;">{targetDisplay}</strong>
+                                {!c.active && c.action === "warn" && (
+                                  <span class="nox-badge">Révoqué</span>
+                                )}
+                              </div>
+                              <div style="font-size:0.8rem;color:var(--nox-text-secondary);margin-top:0.2rem;">
+                                {c.reason}
+                              </div>
+                              <div
+                                class="nox-mono"
+                                style="font-size:0.71rem;color:var(--nox-text-muted);margin-top:0.15rem;"
+                              >
+                                Par : {modDisplay} · {c.createdAtIso.slice(0, 16).replace("T", " ")}
+                              </div>
+                            </div>
+                            {c.action === "warn" && c.active && (
+                              <button
+                                type="button"
+                                class="nox-btn nox-mod-revoke"
+                                data-case-id={String(c.id)}
+                                style="padding:0.25rem 0.55rem;font-size:0.74rem;"
+                              >
+                                Révoquer
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
               </section>
@@ -1429,7 +1817,15 @@ export function renderGuildSettingsPage(params: {
     });
   });
 
-  // 3. Constructeur interactif de règles Trigger -> Action & Value
+  // 3. Constructeur interactif de règles Trigger -> Action & Value (Material Design + DA Nox Corp)
+  function actionHasDuration(actionType) {
+    return actionType === 'timeout';
+  }
+
+  function triggerUsesWindow(triggerType) {
+    return triggerType !== 'warn_threshold' && triggerType !== 'member_join_suspect';
+  }
+
   function renderRules() {
     var container = document.getElementById('nox-rules-list');
     if (!container) return;
@@ -1437,10 +1833,7 @@ export function renderGuildSettingsPage(params: {
 
     rules.forEach(function(rule, idx) {
       var card = document.createElement('div');
-      card.className = 'nox-card-elevated';
-      card.style.display = 'flex';
-      card.style.flexDirection = 'column';
-      card.style.gap = '0.85rem';
+      card.className = 'md-rule-card';
 
       var parentOptions = '<option value="">Déclencheur direct (racine)</option>';
       rules.forEach(function(other) {
@@ -1450,63 +1843,116 @@ export function renderGuildSettingsPage(params: {
         }
       });
 
+      var hasDur = actionHasDuration(rule.action.type);
+      var hasWin = triggerUsesWindow(rule.trigger.type);
+
       card.innerHTML =
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
           '<div style="display:flex;align-items:center;gap:0.65rem;flex:1;min-width:220px;">' +
             '<input type="checkbox" class="rule-enabled" ' + (rule.enabled ? 'checked' : '') + ' />' +
-            '<input type="text" class="nox-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="max-width:260px;font-weight:600;" />' +
+            '<label class="md-field" style="flex:1;max-width:300px;">' +
+              '<span class="md-field-label">Nom de la règle</span>' +
+              '<input type="text" class="md-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="font-weight:600;" />' +
+            '</label>' +
           '</div>' +
-          (idx > 0 ? '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.25rem 0.65rem;font-size:0.75rem;">Supprimer</button>' : '') +
+          (idx > 0 ? '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.3rem 0.7rem;font-size:0.76rem;">Supprimer</button>' : '') +
         '</div>' +
-        '<div class="nox-grid-3">' +
-          '<label style="display:block;"><span class="nox-label">Déclencheur (Trigger)</span>' +
-            '<select class="nox-select rule-trigger-type">' +
-              '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Rafale de messages</option>' +
-              '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Récidives d\\'une règle parente</option>' +
-              '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Flood de mentions</option>' +
-              '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Flood de liens</option>' +
-            '</select>' +
-          '</label>' +
-          '<label style="display:block;"><span class="nox-label">Seuil (nombre)</span>' +
-            '<input type="number" min="1" max="100" class="nox-input rule-threshold" value="' + rule.trigger.threshold + '" />' +
-          '</label>' +
-          '<label style="display:block;"><span class="nox-label">Fenêtre (secondes)</span>' +
-            '<input type="number" min="1" max="86400" class="nox-input rule-window" value="' + rule.trigger.windowSeconds + '" />' +
-          '</label>' +
+        '<div class="md-rule-stage">' +
+          '<div class="md-rule-stage-head"><span class="md-stage-pill is-when">QUAND</span><span>Déclencheur</span></div>' +
+          '<div class="nox-grid-4">' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Événement</span>' +
+              '<select class="md-select rule-trigger-type">' +
+                '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Rafale de messages</option>' +
+                '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Flood de mentions</option>' +
+                '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Flood de liens</option>' +
+                '<option value="invite_link" ' + (rule.trigger.type === 'invite_link' ? 'selected' : '') + '>Invitation Discord</option>' +
+                '<option value="warn_threshold" ' + (rule.trigger.type === 'warn_threshold' ? 'selected' : '') + '>Seuil d\\'avertissements</option>' +
+                '<option value="member_join_suspect" ' + (rule.trigger.type === 'member_join_suspect' ? 'selected' : '') + '>Arrivée suspecte (Gatekeeper)</option>' +
+                '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Récidives d\\'une règle parente</option>' +
+              '</select>' +
+            '</label>' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Seuil</span>' +
+              '<input type="number" min="1" max="100" class="md-input rule-threshold" value="' + rule.trigger.threshold + '" />' +
+            '</label>' +
+            '<label class="md-field rule-window-wrap ' + (hasWin ? '' : 'is-disabled') + '">' +
+              '<span class="md-field-label">Fenêtre (secondes)</span>' +
+              '<input type="number" min="1" max="86400" class="md-input rule-window" value="' + (hasWin ? rule.trigger.windowSeconds : '') + '" placeholder="' + (hasWin ? '10' : 'Non applicable') + '" ' + (hasWin ? '' : 'disabled') + ' />' +
+            '</label>' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Chaînage</span>' +
+              '<select class="md-select rule-parent">' + parentOptions + '</select>' +
+            '</label>' +
+          '</div>' +
         '</div>' +
-        '<div class="nox-grid-3">' +
-          '<label style="display:block;"><span class="nox-label">Chaînage (optionnel)</span>' +
-            '<select class="nox-select rule-parent">' + parentOptions + '</select>' +
-          '</label>' +
-          '<label style="display:block;"><span class="nox-label">Sanction (Action)</span>' +
-            '<select class="nox-select rule-action-type">' +
-              '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer & Avertir</option>' +
-              '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
-              '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
-              '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
-              '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
-            '</select>' +
-          '</label>' +
-          '<label style="display:block;"><span class="nox-label">Valeur / Durée (secondes)</span>' +
-            '<input type="number" min="0" max="2419200" class="nox-input rule-action-value" value="' + (rule.action.value || 0) + '" />' +
-          '</label>' +
-        '</div>' +
-        '<div>' +
-          '<span class="nox-label">Message personnalisé ({{user}}, {{channel}}, {{duration}}, {{count}}, {{rule}})</span>' +
-          '<input type="text" class="nox-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
+        '<div class="md-rule-stage">' +
+          '<div class="md-rule-stage-head"><span class="md-stage-pill is-then">ALORS</span><span>Action appliquée</span></div>' +
+          '<div class="nox-grid-3">' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Action</span>' +
+              '<select class="md-select rule-action-type">' +
+                '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer &amp; Avertir</option>' +
+                '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
+                '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
+                '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
+                '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
+                '<option value="log_channel" ' + (rule.action.type === 'log_channel' ? 'selected' : '') + '>Journaliser uniquement</option>' +
+              '</select>' +
+            '</label>' +
+            '<label class="md-field rule-value-wrap ' + (hasDur ? '' : 'is-disabled') + '">' +
+              '<span class="md-field-label">Valeur / Durée (secondes)</span>' +
+              '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
+            '</label>' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
+              '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
+            '</label>' +
+          '</div>' +
         '</div>';
+
+      var winWrap = card.querySelector('.rule-window-wrap');
+      var winInput = card.querySelector('.rule-window');
+      var valWrap = card.querySelector('.rule-value-wrap');
+      var valInput = card.querySelector('.rule-action-value');
 
       card.querySelector('.rule-enabled').addEventListener('change', function(e) { rule.enabled = e.target.checked; });
       card.querySelector('.rule-name').addEventListener('input', function(e) { rule.name = e.target.value; });
-      card.querySelector('.rule-trigger-type').addEventListener('change', function(e) { rule.trigger.type = e.target.value; });
+      card.querySelector('.rule-trigger-type').addEventListener('change', function(e) {
+        rule.trigger.type = e.target.value;
+        var w = triggerUsesWindow(rule.trigger.type);
+        winInput.disabled = !w;
+        winWrap.classList.toggle('is-disabled', !w);
+        if (!w) {
+          winInput.value = '';
+          winInput.placeholder = 'Non applicable';
+        } else {
+          winInput.value = String(rule.trigger.windowSeconds || 10);
+          winInput.placeholder = '10';
+        }
+      });
       card.querySelector('.rule-threshold').addEventListener('input', function(e) { rule.trigger.threshold = Number(e.target.value) || 1; });
-      card.querySelector('.rule-window').addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
+      winInput.addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
       card.querySelector('.rule-parent').addEventListener('change', function(e) {
         rule.trigger.parentRuleId = e.target.value || undefined;
         if (rule.trigger.parentRuleId) rule.trigger.type = 'spam_repeat_strikes';
       });
-      card.querySelector('.rule-action-type').addEventListener('change', function(e) { rule.action.type = e.target.value; });
-      card.querySelector('.rule-action-value').addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
+      card.querySelector('.rule-action-type').addEventListener('change', function(e) {
+        rule.action.type = e.target.value;
+        var d = actionHasDuration(rule.action.type);
+        valInput.disabled = !d;
+        valWrap.classList.toggle('is-disabled', !d);
+        if (!d) {
+          rule.action.value = 0;
+          valInput.value = '';
+          valInput.placeholder = 'Non applicable';
+        } else {
+          rule.action.value = rule.action.value || 300;
+          valInput.value = String(rule.action.value);
+          valInput.placeholder = '300';
+        }
+      });
+      valInput.addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
       card.querySelector('.rule-message').addEventListener('input', function(e) { rule.action.messageTemplate = e.target.value; });
 
       var rm = card.querySelector('.rule-remove');
@@ -1686,12 +2132,238 @@ export function renderGuildSettingsPage(params: {
       if (res.ok) {
         var badge = document.getElementById('nox-next-ticket-badge');
         if (badge) badge.textContent = 'Prochain : #1';
-        window.noxToast('Compteur de tickets réinitialisé à #1.');
+        var listBox = document.getElementById('nox-tickets-list');
+        if (listBox) {
+          listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucun ticket enregistré sur ce serveur.</div>';
+        }
+        window.noxToast('Tickets archivés supprimés (Discord & Dashboard) et compteur remis à #1.');
       } else {
         window.noxToast(json.error || 'Impossible de réinitialiser le compteur.', 'error');
       }
     });
   }
+
+  // 7. Assistant Première Installation (Hiérarchie + Permissions Salons)
+  async function runServerSetup() {
+    var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/setup-server', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csrfToken: csrfTokenVal })
+    });
+    var json = await res.json().catch(function() { return {}; });
+    if (res.ok) {
+      var banner = document.getElementById('nox-initial-setup-banner');
+      if (banner) banner.style.display = 'none';
+      window.noxToast(json.message || 'Configuration des rôles et salons appliquée.');
+    } else {
+      window.noxToast(json.error || 'Erreur lors de la configuration des permissions.', 'error');
+    }
+  }
+  var setupBtn = document.getElementById('nox-run-setup-btn');
+  if (setupBtn) setupBtn.addEventListener('click', runServerSetup);
+  var reapplySetupBtn = document.getElementById('nox-reapply-setup-btn');
+  if (reapplySetupBtn) reapplySetupBtn.addEventListener('click', runServerSetup);
+
+  // 8. Constructeur d'Embeds + Aperçu temps réel
+  var embFields = [];
+  function renderEmbedPreview() {
+    var contentVal = (document.getElementById('nox-emb-content') || {}).value || '';
+    var titleVal = (document.getElementById('nox-emb-title') || {}).value || '';
+    var descVal = (document.getElementById('nox-emb-desc') || {}).value || '';
+    var colorVal = (document.getElementById('nox-emb-color') || {}).value || '#EAB308';
+    var authorVal = (document.getElementById('nox-emb-author') || {}).value || '';
+    var imageVal = (document.getElementById('nox-emb-image') || {}).value || '';
+    var thumbVal = (document.getElementById('nox-emb-thumb') || {}).value || '';
+    var footerVal = (document.getElementById('nox-emb-footer') || {}).value || '';
+    var showTs = Boolean((document.getElementById('nox-emb-timestamp') || {}).checked);
+
+    var prevContent = document.getElementById('nox-emb-prev-content');
+    if (prevContent) {
+      prevContent.textContent = contentVal;
+      prevContent.style.display = contentVal.trim() ? 'block' : 'none';
+    }
+    var prevCard = document.getElementById('nox-emb-prev-card');
+    if (prevCard) prevCard.style.borderLeftColor = colorVal;
+
+    var prevAuthor = document.getElementById('nox-emb-prev-author');
+    if (prevAuthor) {
+      prevAuthor.textContent = authorVal;
+      prevAuthor.style.display = authorVal.trim() ? 'block' : 'none';
+    }
+    var prevTitle = document.getElementById('nox-emb-prev-title');
+    if (prevTitle) {
+      prevTitle.textContent = titleVal.trim() || 'Titre de l\\'embed';
+    }
+    var prevDesc = document.getElementById('nox-emb-prev-desc');
+    if (prevDesc) {
+      prevDesc.textContent = descVal.trim() || 'Aperçu de votre description...';
+    }
+    var prevThumb = document.getElementById('nox-emb-prev-thumb');
+    if (prevThumb) {
+      if (thumbVal.trim()) {
+        prevThumb.src = thumbVal.trim();
+        prevThumb.style.display = 'block';
+      } else {
+        prevThumb.style.display = 'none';
+      }
+    }
+    var prevImg = document.getElementById('nox-emb-prev-image');
+    if (prevImg) {
+      if (imageVal.trim()) {
+        prevImg.src = imageVal.trim();
+        prevImg.style.display = 'block';
+      } else {
+        prevImg.style.display = 'none';
+      }
+    }
+    var prevFooter = document.getElementById('nox-emb-prev-footer');
+    if (prevFooter) {
+      var parts = [];
+      if (footerVal.trim()) parts.push(footerVal.trim());
+      if (showTs) parts.push('Aujourd\\'hui');
+      prevFooter.textContent = parts.join(' · ');
+      prevFooter.style.display = parts.length > 0 ? 'block' : 'none';
+    }
+    var prevFieldsBox = document.getElementById('nox-emb-prev-fields');
+    if (prevFieldsBox) {
+      prevFieldsBox.innerHTML = '';
+      embFields.forEach(function(f) {
+        if (!f.name.trim() && !f.value.trim()) return;
+        var item = document.createElement('div');
+        item.className = 'nox-discord-embed-field' + (f.inline ? '' : ' is-full');
+        var n = document.createElement('div');
+        n.style.cssText = 'font-size:0.76rem;font-weight:700;color:#ffffff;';
+        n.textContent = f.name || 'Champ';
+        var v = document.createElement('div');
+        v.style.cssText = 'font-size:0.78rem;color:#dbdee1;white-space:pre-wrap;';
+        v.textContent = f.value || '...';
+        item.appendChild(n);
+        item.appendChild(v);
+        prevFieldsBox.appendChild(item);
+      });
+    }
+  }
+
+  function renderEmbedFieldsEditor() {
+    var box = document.getElementById('nox-emb-fields-list');
+    if (!box) return;
+    box.innerHTML = '';
+    embFields.forEach(function(f, idx) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:grid;grid-template-columns:1fr 1.4fr auto auto;gap:0.45rem;align-items:center;';
+      row.innerHTML =
+        '<input type="text" class="md-input emb-f-name" placeholder="Nom" value="' + f.name.replace(/"/g, '&quot;') + '" />' +
+        '<input type="text" class="md-input emb-f-val" placeholder="Valeur" value="' + f.value.replace(/"/g, '&quot;') + '" />' +
+        '<label style="display:flex;align-items:center;gap:0.3rem;font-size:0.76rem;"><input type="checkbox" class="emb-f-inline" ' + (f.inline ? 'checked' : '') + ' /> Inline</label>' +
+        '<button type="button" class="nox-btn nox-btn-danger emb-f-del" style="padding:0.25rem 0.5rem;font-size:0.74rem;">✕</button>';
+      row.querySelector('.emb-f-name').addEventListener('input', function(e) { f.name = e.target.value; renderEmbedPreview(); });
+      row.querySelector('.emb-f-val').addEventListener('input', function(e) { f.value = e.target.value; renderEmbedPreview(); });
+      row.querySelector('.emb-f-inline').addEventListener('change', function(e) { f.inline = e.target.checked; renderEmbedPreview(); });
+      row.querySelector('.emb-f-del').addEventListener('click', function() {
+        embFields.splice(idx, 1);
+        renderEmbedFieldsEditor();
+        renderEmbedPreview();
+      });
+      box.appendChild(row);
+    });
+  }
+
+  ['nox-emb-content', 'nox-emb-title', 'nox-emb-desc', 'nox-emb-color', 'nox-emb-author', 'nox-emb-url', 'nox-emb-image', 'nox-emb-thumb', 'nox-emb-footer', 'nox-emb-timestamp']
+    .forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', renderEmbedPreview);
+        el.addEventListener('change', renderEmbedPreview);
+      }
+    });
+  var addEmbFieldBtn = document.getElementById('nox-emb-add-field');
+  if (addEmbFieldBtn) {
+    addEmbFieldBtn.addEventListener('click', function() {
+      if (embFields.length >= 10) return;
+      embFields.push({ name: '', value: '', inline: true });
+      renderEmbedFieldsEditor();
+      renderEmbedPreview();
+    });
+  }
+  renderEmbedPreview();
+
+  var sendEmbBtn = document.getElementById('nox-embed-send-btn');
+  if (sendEmbBtn) {
+    sendEmbBtn.addEventListener('click', async function() {
+      var channelSel = document.querySelector('select[name="embed_target_channel_id"]');
+      var channelId = channelSel ? channelSel.value : '';
+      if (!channelId) {
+        window.noxToast('Sélectionnez un salon de destination.', 'error');
+        return;
+      }
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/embeds/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          csrfToken: csrfTokenVal,
+          channelId: channelId,
+          content: (document.getElementById('nox-emb-content') || {}).value || '',
+          embed: {
+            title: (document.getElementById('nox-emb-title') || {}).value || '',
+            description: (document.getElementById('nox-emb-desc') || {}).value || '',
+            color: (document.getElementById('nox-emb-color') || {}).value || '#EAB308',
+            authorName: (document.getElementById('nox-emb-author') || {}).value || '',
+            url: (document.getElementById('nox-emb-url') || {}).value || '',
+            imageUrl: (document.getElementById('nox-emb-image') || {}).value || '',
+            thumbnailUrl: (document.getElementById('nox-emb-thumb') || {}).value || '',
+            footerText: (document.getElementById('nox-emb-footer') || {}).value || '',
+            timestamp: Boolean((document.getElementById('nox-emb-timestamp') || {}).checked),
+            fields: embFields
+          }
+        })
+      });
+      var json = await res.json().catch(function() { return {}; });
+      if (res.ok) {
+        window.noxToast('Embed publié dans le salon sélectionné !');
+      } else {
+        window.noxToast(json.error || 'Erreur lors de la publication de l\\'embed.', 'error');
+      }
+    });
+  }
+
+  // 9. Filtres & Révocation Historique de Modération
+  var modSearch = document.getElementById('nox-mod-search');
+  var activeModFilter = 'all';
+  function applyModFilters() {
+    var q = modSearch ? modSearch.value.trim().toLowerCase() : '';
+    document.querySelectorAll('#nox-mod-list .nox-mod-row').forEach(function(row) {
+      var act = row.getAttribute('data-mod-action') || '';
+      var hay = row.getAttribute('data-search') || '';
+      var ok = (activeModFilter === 'all' || act === activeModFilter) && (!q || hay.indexOf(q) !== -1);
+      row.style.display = ok ? '' : 'none';
+    });
+  }
+  if (modSearch) modSearch.addEventListener('input', applyModFilters);
+  document.querySelectorAll('.nox-mod-filter').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('.nox-mod-filter').forEach(function(b) { b.classList.remove('is-active'); });
+      btn.classList.add('is-active');
+      activeModFilter = btn.getAttribute('data-filter') || 'all';
+      applyModFilters();
+    });
+  });
+  document.querySelectorAll('.nox-mod-revoke').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var caseId = btn.getAttribute('data-case-id');
+      if (!caseId) return;
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/moderation/' + encodeURIComponent(caseId) + '/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csrfToken: csrfTokenVal })
+      });
+      if (res.ok) {
+        window.noxToast('Avertissement révoqué.');
+        setTimeout(function() { location.reload(); }, 400);
+      } else {
+        window.noxToast('Impossible de révoquer ce cas.', 'error');
+      }
+    });
+  });
 
   document.querySelectorAll('.nox-ticket-act').forEach(function(btn) {
     btn.addEventListener('click', async function() {

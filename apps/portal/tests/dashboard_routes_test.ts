@@ -639,19 +639,7 @@ Deno.test("dashboard - ticket management API (claim, close, reopen, lock, and co
   assertEquals(closeJson.ticket.status, "closed");
   assertEquals(closeJson.openCount, 0);
 
-  // 4. Reset counter now that 0 tickets are open -> 200 OK
-  const okReset = await handler(
-    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/reset", {
-      method: "POST",
-      headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
-      body: JSON.stringify({ csrfToken: "csrf_tickets" }),
-    }),
-  );
-  assertEquals(okReset.status, 200);
-  const cfgAfterReset = await store.getGuildConfig("111111");
-  assertEquals(cfgAfterReset.nextTicketNumber, 1);
-
-  // 5. Reopen ticket from dashboard
+  // 4. Reopen ticket from dashboard, then re-close it
   const reopenRes = await handler(
     new Request(
       "https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/th_9001/reopen",
@@ -665,4 +653,181 @@ Deno.test("dashboard - ticket management API (claim, close, reopen, lock, and co
   assertEquals(reopenRes.status, 200);
   const reopenJson = await reopenRes.json();
   assertEquals(reopenJson.ticket.status, "open");
+
+  const recloseRes = await handler(
+    new Request(
+      "https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/th_9001/close",
+      {
+        method: "POST",
+        headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+        body: JSON.stringify({ csrfToken: "csrf_tickets", reason: "Clôture finale" }),
+      },
+    ),
+  );
+  assertEquals(recloseRes.status, 200);
+
+  // 5. Reset counter now that 0 tickets are open -> 200 OK & purges closed tickets
+  const okReset = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/reset", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+      body: JSON.stringify({ csrfToken: "csrf_tickets" }),
+    }),
+  );
+  assertEquals(okReset.status, 200);
+  const resetJson = await okReset.json();
+  assertEquals(resetJson.purgedTickets, 1);
+  const cfgAfterReset = await store.getGuildConfig("111111");
+  assertEquals(cfgAfterReset.nextTicketNumber, 1);
+  const remainingTickets = await store.listGuildTickets("111111");
+  assertEquals(remainingTickets.length, 0);
+});
+
+Deno.test("dashboard - setup-server, embeds/send, and moderation history API", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  await store.upsertGuildConfig("111111", {
+    staffRoleId: "role_staff",
+    modLogChannelId: "chan_mod",
+    ticketLogChannelId: "chan_tlog",
+    verificationChannelId: "chan_verify",
+  });
+  await store.createModerationCase({
+    guildId: "111111",
+    targetUserId: "u_bad",
+    targetUsername: "BadUser",
+    moderatorId: "mod_1",
+    moderatorUsername: "ModOne",
+    action: "warn",
+    reason: "Spam répété",
+  });
+
+  const overwritesApplied: Array<{ channelId: string; overwriteId: string }> = [];
+  let botPosition = 2; // <= staffRole position (5) initially
+
+  const handler = createPortalHandler({
+    store,
+    bus,
+    registry: new OAuthProviderRegistry(),
+    oauthSybilPepper: "test-pepper",
+    newsWebhookSecret: "test-secret",
+    logger: new Logger("test:portal:setup", "error"),
+    discordClientId: "bot_123",
+    discordClientSecret: "secret",
+    discordApi: {
+      exchangeOAuthCode: () => Promise.resolve("tok"),
+      fetchCurrentUser: () => Promise.resolve({ id: "u1", username: "Admin" }),
+      fetchUserGuilds: () => Promise.resolve([]),
+      checkBotInGuild: () => Promise.resolve(true),
+      fetchGuildChannels: () =>
+        Promise.resolve([
+          { id: "chan_mod", name: "logs-mod", type: 0 },
+          { id: "chan_verify", name: "verification", type: 0 },
+        ]),
+      fetchGuildRoles: () =>
+        Promise.resolve([{ id: "role_staff", name: "Modération", managed: false, position: 5 }]),
+      fetchGuildRoleHierarchy: () =>
+        Promise.resolve({
+          botHighestPosition: botPosition,
+          roles: [{ id: "role_staff", name: "Modération", managed: false, position: 5 }],
+        }),
+      putChannelPermissionOverwrite: (channelId: string, overwriteId: string) => {
+        overwritesApplied.push({ channelId, overwriteId });
+        return Promise.resolve(true);
+      },
+      reorderGuildRoles: () => Promise.resolve(true),
+      sendChannelMessage: (_ch: string, _payload: Record<string, unknown>) =>
+        Promise.resolve({ id: "msg_embed_1" }),
+    },
+  });
+
+  await bus.saveDashboardSession("sid_setup", {
+    userId: "u1",
+    username: "Admin",
+    csrfToken: "csrf_setup",
+    guilds: [{ id: "111111", name: "Nox Server", permissions: "8", owner: true }],
+  });
+
+  // 1. Setup blocked when bot role <= staff role
+  const blockedRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/setup-server", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_setup", "content-type": "application/json" },
+      body: JSON.stringify({ csrfToken: "csrf_setup" }),
+    }),
+  );
+  assertEquals(blockedRes.status, 409);
+
+  // 2. Raise bot role above staff -> setup succeeds and sets channel overwrites
+  botPosition = 10;
+  const okSetup = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/setup-server", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_setup", "content-type": "application/json" },
+      body: JSON.stringify({ csrfToken: "csrf_setup" }),
+    }),
+  );
+  assertEquals(okSetup.status, 200);
+  const cfgAfterSetup = await store.getGuildConfig("111111");
+  assertEquals(cfgAfterSetup.initialSetupCompleted, true);
+  assert(overwritesApplied.some((o) => o.channelId === "chan_mod" && o.overwriteId === "111111"));
+  assert(
+    overwritesApplied.some((o) => o.channelId === "chan_verify" && o.overwriteId === "111111"),
+  );
+
+  // 3. Send custom embed
+  const embRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/embeds/send", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_setup", "content-type": "application/json" },
+      body: JSON.stringify({
+        csrfToken: "csrf_setup",
+        channelId: "chan_mod",
+        embed: { title: "Annonce", description: "Bienvenue", color: "#EAB308" },
+      }),
+    }),
+  );
+  assertEquals(embRes.status, 200);
+  const embJson = await embRes.json();
+  assertEquals(embJson.messageId, "msg_embed_1");
+
+  // 4. Moderation history & revoke
+  const modListRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/moderation", {
+      headers: { cookie: "sentinel_sid=sid_setup" },
+    }),
+  );
+  assertEquals(modListRes.status, 200);
+  const modListJson = await modListRes.json();
+  assertEquals(modListJson.cases.length, 1);
+
+  const revokeRes = await handler(
+    new Request(
+      `https://discord.nox-corp.net/api/dashboard/guilds/111111/moderation/${
+        modListJson.cases[0].id
+      }/revoke`,
+      {
+        method: "POST",
+        headers: { cookie: "sentinel_sid=sid_setup", "content-type": "application/json" },
+        body: JSON.stringify({ csrfToken: "csrf_setup" }),
+      },
+    ),
+  );
+  assertEquals(revokeRes.status, 200);
+  assertEquals(await store.countActiveWarnings("111111", "u_bad"), 0);
+
+  // 5. Dashboard HTML contains updated tabs and Material Design Trigger->Action classes
+  const dashHtmlRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_setup" },
+    }),
+  );
+  assertEquals(dashHtmlRes.status, 200);
+  const html = await dashHtmlRes.text();
+  assert(html.includes('data-label="Anti-Spam"'));
+  assert(html.includes('data-label="Gatekeeper"'));
+  assert(html.includes('data-label="Embeds"'));
+  assert(html.includes('data-label="Modération"'));
+  assert(html.includes("Activer la réécriture des liens sociaux"));
+  assert(html.includes("md-rule-card"));
 });

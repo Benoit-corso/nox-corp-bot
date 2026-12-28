@@ -6,6 +6,8 @@ import {
   type DistributedPollStatus,
   type DistributedPollWithResults,
   type GuildConfig,
+  type ModerationAction,
+  type ModerationCaseRecord,
   type NewsFeedRecord,
   type ScheduledNewsRecord,
   type SentinelStore,
@@ -20,6 +22,8 @@ export class InMemoryStore implements SentinelStore {
   readonly #configs = new Map<string, GuildConfig>();
   readonly #identities = new Map<string, string>(); // `${guildId}:${provider}:${accountHash}` -> discordUserId
   readonly #tickets = new Map<string, TicketRecord>(); // threadId -> TicketRecord
+  readonly #moderationCases = new Map<number, ModerationCaseRecord>();
+  readonly #nextCaseByGuild = new Map<string, number>();
   readonly #feeds = new Map<number, NewsFeedRecord>();
   readonly #seenFeedItems = new Set<string>(); // `${feedId}:${itemHash}`
   readonly #scheduledNews = new Map<number, ScheduledNewsRecord>();
@@ -30,6 +34,7 @@ export class InMemoryStore implements SentinelStore {
     Map<string, { optionIndex: number; sourceGuildId?: string }>
   >();
   #nextTicketId = 1;
+  #nextModCaseId = 1;
   #nextFeedId = 1;
   #nextScheduledId = 1;
   #nextDeploymentId = 1;
@@ -125,6 +130,13 @@ export class InMemoryStore implements SentinelStore {
       }
     }
 
+    for (const [id, mc] of Array.from(this.#moderationCases.entries())) {
+      if (mc.guildId === guildId) {
+        this.#moderationCases.delete(id);
+      }
+    }
+    this.#nextCaseByGuild.delete(guildId);
+
     return Promise.resolve();
   }
 
@@ -172,12 +184,21 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve(list);
   }
 
-  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+  async resetGuildTicketCounter(
+    guildId: string,
+  ): Promise<{ ok: boolean; openCount: number; deletedThreadIds: string[] }> {
     const openCount = await this.countOpenTicketsByGuild(guildId);
-    if (openCount > 0) return { ok: false, openCount };
+    if (openCount > 0) return { ok: false, openCount, deletedThreadIds: [] };
+    const deletedThreadIds: string[] = [];
+    for (const [threadId, t] of Array.from(this.#tickets.entries())) {
+      if (t.guildId === guildId && t.status === "closed") {
+        deletedThreadIds.push(threadId);
+        this.#tickets.delete(threadId);
+      }
+    }
     const cfg = await this.getGuildConfig(guildId);
     this.#configs.set(guildId, { ...cfg, nextTicketNumber: 1 });
-    return { ok: true, openCount: 0 };
+    return { ok: true, openCount: 0, deletedThreadIds };
   }
 
   async createTicket(params: {
@@ -185,8 +206,11 @@ export class InMemoryStore implements SentinelStore {
     threadId: string;
     parentChannelId: string;
     authorId: string;
+    authorName?: string;
+    threadName?: string;
     category: string;
     subject: string;
+    attachmentCount?: number;
   }): Promise<TicketRecord> {
     const cfg = await this.getGuildConfig(params.guildId);
     const ticketNumber = cfg.nextTicketNumber || 1;
@@ -199,9 +223,12 @@ export class InMemoryStore implements SentinelStore {
       threadId: params.threadId,
       parentChannelId: params.parentChannelId,
       authorId: params.authorId,
+      authorName: params.authorName,
+      threadName: params.threadName,
       category: params.category,
       subject: params.subject,
       status: "open",
+      attachmentCount: params.attachmentCount ?? 0,
       createdAtIso: new Date().toISOString(),
     };
     this.#tickets.set(params.threadId, record);
@@ -213,10 +240,15 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve(found ? { ...found } : undefined);
   }
 
-  claimTicket(threadId: string, staffUserId: string): Promise<TicketRecord | undefined> {
+  claimTicket(
+    threadId: string,
+    staffUserId: string,
+    staffUsername?: string,
+  ): Promise<TicketRecord | undefined> {
     const found = this.#tickets.get(threadId);
     if (!found || found.status === "closed") return Promise.resolve(undefined);
     found.claimedBy = staffUserId;
+    found.claimedByName = staffUsername ?? found.claimedByName;
     found.status = "claimed";
     return Promise.resolve({ ...found });
   }
@@ -225,11 +257,13 @@ export class InMemoryStore implements SentinelStore {
     threadId: string,
     closedByUserId: string,
     closeReason?: string,
+    closedByName?: string,
   ): Promise<TicketRecord | undefined> {
     const found = this.#tickets.get(threadId);
     if (!found) return Promise.resolve(undefined);
     found.status = "closed";
     found.closedBy = closedByUserId;
+    found.closedByName = closedByName ?? found.closedByName;
     found.closeReason = closeReason;
     found.closedAtIso = new Date().toISOString();
     return Promise.resolve({ ...found });
@@ -240,9 +274,79 @@ export class InMemoryStore implements SentinelStore {
     if (!found) return Promise.resolve(undefined);
     found.status = "open";
     found.closedBy = undefined;
+    found.closedByName = undefined;
     found.closeReason = undefined;
     found.closedAtIso = undefined;
     return Promise.resolve({ ...found });
+  }
+
+  createModerationCase(params: {
+    guildId: string;
+    targetUserId: string;
+    targetUsername: string;
+    moderatorId: string;
+    moderatorUsername: string;
+    action: ModerationAction;
+    reason: string;
+    durationSeconds?: number;
+  }): Promise<ModerationCaseRecord> {
+    const caseNumber = this.#nextCaseByGuild.get(params.guildId) ?? 1;
+    this.#nextCaseByGuild.set(params.guildId, caseNumber + 1);
+    const record: ModerationCaseRecord = {
+      id: this.#nextModCaseId++,
+      guildId: params.guildId,
+      caseNumber,
+      targetUserId: params.targetUserId,
+      targetUsername: params.targetUsername,
+      moderatorId: params.moderatorId,
+      moderatorUsername: params.moderatorUsername,
+      action: params.action,
+      reason: params.reason,
+      durationSeconds: params.durationSeconds,
+      active: true,
+      createdAtIso: new Date().toISOString(),
+    };
+    this.#moderationCases.set(record.id, record);
+    return Promise.resolve({ ...record });
+  }
+
+  listModerationCases(
+    guildId: string,
+    options?: { targetUserId?: string; action?: ModerationAction; limit?: number },
+  ): Promise<ModerationCaseRecord[]> {
+    const limit = Math.max(1, Math.min(200, options?.limit ?? 100));
+    const list = Array.from(this.#moderationCases.values())
+      .filter((c) =>
+        c.guildId === guildId &&
+        (!options?.targetUserId || c.targetUserId === options.targetUserId) &&
+        (!options?.action || c.action === options.action)
+      )
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map((c) => ({ ...c }));
+    return Promise.resolve(list);
+  }
+
+  countActiveWarnings(guildId: string, targetUserId: string): Promise<number> {
+    let count = 0;
+    for (const c of this.#moderationCases.values()) {
+      if (
+        c.guildId === guildId &&
+        c.targetUserId === targetUserId &&
+        c.action === "warn" &&
+        c.active
+      ) {
+        count++;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
+  revokeModerationCase(guildId: string, caseId: number): Promise<boolean> {
+    const found = this.#moderationCases.get(caseId);
+    if (!found || found.guildId !== guildId) return Promise.resolve(false);
+    found.active = false;
+    return Promise.resolve(true);
   }
 
   createNewsFeed(params: {

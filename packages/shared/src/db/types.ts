@@ -34,6 +34,7 @@ export interface GuildConfig {
   dynamicVoiceLobbyChannelId?: string;
   dynamicVoiceCategoryId?: string;
   dynamicVoiceNameTemplate: string;
+  initialSetupCompleted: boolean;
   automationRules: AutomationRule[];
   welcomeMessageTemplate: string;
   ticketWelcomeTemplate: string;
@@ -62,6 +63,7 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     antiSpamAction: "delete_warn",
     dynamicVoiceEnabled: true,
     dynamicVoiceNameTemplate: "🔊 Salon de {{username}}",
+    initialSetupCompleted: false,
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:
       "🛡️ {{user}}, bienvenue sur **{{server}}** ! Merci de vérifier ton compte ici : {{verify_url}}",
@@ -82,14 +84,36 @@ export interface TicketRecord {
   threadId: string;
   parentChannelId: string;
   authorId: string;
+  authorName?: string;
+  threadName?: string;
   category: string;
   subject: string;
   status: "open" | "claimed" | "closed";
   claimedBy?: string;
+  claimedByName?: string;
   closedBy?: string;
+  closedByName?: string;
   closeReason?: string;
+  attachmentCount: number;
   createdAtIso: string;
   closedAtIso?: string;
+}
+
+export type ModerationAction = "warn" | "timeout" | "kick" | "ban" | "unban";
+
+export interface ModerationCaseRecord {
+  id: number;
+  guildId: string;
+  caseNumber: number;
+  targetUserId: string;
+  targetUsername: string;
+  moderatorId: string;
+  moderatorUsername: string;
+  action: ModerationAction;
+  reason: string;
+  durationSeconds?: number;
+  active: boolean;
+  createdAtIso: string;
 }
 
 export interface NewsFeedRecord {
@@ -169,23 +193,50 @@ export interface SentinelStore {
   countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number>;
   countOpenTicketsByGuild(guildId: string): Promise<number>;
   listGuildTickets(guildId: string, limit?: number): Promise<TicketRecord[]>;
-  resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }>;
+  resetGuildTicketCounter(
+    guildId: string,
+  ): Promise<{ ok: boolean; openCount: number; deletedThreadIds: string[] }>;
   createTicket(params: {
     guildId: string;
     threadId: string;
     parentChannelId: string;
     authorId: string;
+    authorName?: string;
+    threadName?: string;
     category: string;
     subject: string;
+    attachmentCount?: number;
   }): Promise<TicketRecord>;
   getTicketByThreadId(threadId: string): Promise<TicketRecord | undefined>;
-  claimTicket(threadId: string, staffUserId: string): Promise<TicketRecord | undefined>;
+  claimTicket(
+    threadId: string,
+    staffUserId: string,
+    staffUsername?: string,
+  ): Promise<TicketRecord | undefined>;
   closeTicket(
     threadId: string,
     closedByUserId: string,
     closeReason?: string,
+    closedByName?: string,
   ): Promise<TicketRecord | undefined>;
   reopenTicket(threadId: string): Promise<TicketRecord | undefined>;
+
+  createModerationCase(params: {
+    guildId: string;
+    targetUserId: string;
+    targetUsername: string;
+    moderatorId: string;
+    moderatorUsername: string;
+    action: ModerationAction;
+    reason: string;
+    durationSeconds?: number;
+  }): Promise<ModerationCaseRecord>;
+  listModerationCases(
+    guildId: string,
+    options?: { targetUserId?: string; action?: ModerationAction; limit?: number },
+  ): Promise<ModerationCaseRecord[]>;
+  countActiveWarnings(guildId: string, targetUserId: string): Promise<number>;
+  revokeModerationCase(guildId: string, caseId: number): Promise<boolean>;
 
   createNewsFeed(params: {
     guildId: string;

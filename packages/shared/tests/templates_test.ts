@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 import {
+  actionUsesDuration,
   createDefaultAutomationRules,
   formatDurationHuman,
   renderTemplate,
@@ -61,4 +62,28 @@ Deno.test("automation - sanitizeAutomationRules validates chained rules and clam
   assertEquals(sanitized[0].action.type, "timeout");
   assertEquals(sanitized[0].action.value, 120);
   assertEquals(sanitized[1].trigger.parentRuleId, "r1_");
+
+  assertEquals(actionUsesDuration("timeout"), true);
+  assertEquals(actionUsesDuration("kick"), false);
+  assertEquals(actionUsesDuration("ban"), false);
+  assertEquals(actionUsesDuration("delete_warn"), false);
+
+  const extended = sanitizeAutomationRules([
+    {
+      id: "w1",
+      name: "Escalade Warns",
+      enabled: true,
+      trigger: { type: "warn_threshold", threshold: 3, windowSeconds: 60 },
+      action: { type: "kick" },
+    },
+    {
+      id: "inv1",
+      name: "Anti-Invite",
+      enabled: true,
+      trigger: { type: "invite_link", threshold: 1, windowSeconds: 10 },
+      action: { type: "delete_warn" },
+    },
+  ]);
+  assertEquals(extended[0].trigger.type, "warn_threshold");
+  assertEquals(extended[1].trigger.type, "invite_link");
 });

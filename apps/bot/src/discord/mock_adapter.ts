@@ -198,6 +198,7 @@ export class MockDiscordAdapter implements DiscordAdapter {
     title: string;
     fields: ModalFieldSpec[];
     fileUpload?: ModalFileUploadSpec;
+    footerNote?: string;
   }): Promise<void> {
     this.openedModals.push({
       customId: params.customId,
@@ -304,8 +305,17 @@ export class MockDiscordAdapter implements DiscordAdapter {
     return Promise.resolve();
   }
 
-  banMember(guildId: string, userId: string, reason?: string): Promise<void> {
+  banMember(
+    guildId: string,
+    userId: string,
+    reason?: string,
+    _deleteMessageSeconds?: number,
+  ): Promise<void> {
     this.bannedMembers.push({ guildId, userId, reason });
+    return Promise.resolve();
+  }
+
+  sendDirectMessage(_userId: string, _content: string): Promise<void> {
     return Promise.resolve();
   }
 

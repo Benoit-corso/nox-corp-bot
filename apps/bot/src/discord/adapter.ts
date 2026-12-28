@@ -119,6 +119,7 @@ export interface DiscordAdapter {
     title: string;
     fields: ModalFieldSpec[];
     fileUpload?: ModalFileUploadSpec;
+    footerNote?: string;
   }): Promise<void>;
 
   createPrivateTicketThread(params: {
@@ -138,7 +139,13 @@ export interface DiscordAdapter {
     reason?: string,
   ): Promise<void>;
   kickMember(guildId: string, userId: string, reason?: string): Promise<void>;
-  banMember(guildId: string, userId: string, reason?: string): Promise<void>;
+  sendDirectMessage(userId: string, content: string): Promise<void>;
+  banMember(
+    guildId: string,
+    userId: string,
+    reason?: string,
+    deleteMessageSeconds?: number,
+  ): Promise<void>;
   editMessage(
     channelId: string,
     messageId: string,

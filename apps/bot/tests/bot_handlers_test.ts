@@ -1164,3 +1164,119 @@ Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban
     userId: "troll_3",
   });
 });
+
+Deno.test("bot/moderation - /warn escalates on warn_threshold and /kick /ban /history record cases", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:bot:mod", "error");
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://auth.example.com",
+    logger,
+  });
+
+  await store.upsertGuildConfig("guild_1", {
+    modLogChannelId: "chan_mod",
+    automationRules: [
+      {
+        id: "warn_esc",
+        name: "Escalade 2 warns",
+        enabled: true,
+        trigger: { type: "warn_threshold", threshold: 2, windowSeconds: 60 },
+        action: { type: "timeout", value: 600 },
+      },
+    ],
+  });
+
+  // 1st warn
+  await engine.handleSlashCommand({
+    interactionId: "i_w1",
+    interactionToken: "t_w1",
+    guildId: "guild_1",
+    channelId: "chan_general",
+    userId: "mod_1",
+    username: "ModOne",
+    isAdminOrStaff: true,
+    commandName: "warn",
+    options: { membre: "bad_user", raison: "Langage inapproprié" },
+  });
+  assertEquals(await store.countActiveWarnings("guild_1", "bad_user"), 1);
+  assertEquals(discord.timedOutMembers.length, 0);
+
+  // 2nd warn -> triggers warn_threshold timeout (600s)
+  await engine.handleSlashCommand({
+    interactionId: "i_w2",
+    interactionToken: "t_w2",
+    guildId: "guild_1",
+    channelId: "chan_general",
+    userId: "mod_1",
+    username: "ModOne",
+    isAdminOrStaff: true,
+    commandName: "warn",
+    options: { membre: "bad_user", raison: "Récidive" },
+  });
+  assertEquals(await store.countActiveWarnings("guild_1", "bad_user"), 2);
+  assertEquals(discord.timedOutMembers.length, 1);
+  assertEquals(discord.timedOutMembers[0].durationMs, 600_000);
+
+  // /kick and /ban
+  await engine.handleSlashCommand({
+    interactionId: "i_k1",
+    interactionToken: "t_k1",
+    guildId: "guild_1",
+    channelId: "chan_general",
+    userId: "mod_1",
+    username: "ModOne",
+    isAdminOrStaff: true,
+    commandName: "kick",
+    options: { membre: "bad_user", raison: "Comportement toxique" },
+  });
+  assertEquals(discord.kickedMembers.length, 1);
+
+  await engine.handleSlashCommand({
+    interactionId: "i_b1",
+    interactionToken: "t_b1",
+    guildId: "guild_1",
+    channelId: "chan_general",
+    userId: "mod_1",
+    username: "ModOne",
+    isAdminOrStaff: true,
+    commandName: "ban",
+    options: { membre: "bad_user", raison: "Raid avéré", jours_suppression: 1 },
+  });
+  assertEquals(discord.bannedMembers.length, 1);
+
+  // /history lists all cases
+  await engine.handleSlashCommand({
+    interactionId: "i_h1",
+    interactionToken: "t_h1",
+    guildId: "guild_1",
+    channelId: "chan_general",
+    userId: "mod_1",
+    username: "ModOne",
+    isAdminOrStaff: true,
+    commandName: "history",
+    options: { membre: "bad_user" },
+  });
+  const histReply = discord.interactionReplies[discord.interactionReplies.length - 1];
+  assertEquals(histReply.ephemeral, true);
+  assert(histReply.embeds?.[0].description.includes("Avertissements actifs : **2**"));
+
+  // Ticket modal has short title "Nouveau Ticket"
+  await engine.handleButtonInteraction({
+    interactionId: "i_tm",
+    interactionToken: "t_tm",
+    guildId: "guild_1",
+    channelId: "chan_panel",
+    userId: "user_99",
+    username: "Alice",
+    isStaff: false,
+    customId: "ticket:category_select",
+    selectedValues: ["support"],
+  });
+  const modal = discord.openedModals[discord.openedModals.length - 1];
+  assertEquals(modal.title, "Nouveau Ticket");
+});

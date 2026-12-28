@@ -4,6 +4,32 @@ Toutes les modifications notables de ce projet sont documentées dans ce fichier
 sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère au
 [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.4.0] - 2026-12-28
+
+### Ajouté
+
+- **Modération Complète & Historique (`/warn`, `/kick`, `/ban`, `/history`)** : migration SQL `006`
+  (`moderation_cases`), traçabilité des sanctions manuelles et automatiques, escalade sur seuil
+  d'avertissements (`warn_threshold`), onglet **Modération** sur la dashboard avec filtres et
+  révocation.
+- **Constructeur d'Embeds Personnalisés (`Embeds`)** : éditeur complet + aperçu Discord en direct et
+  publication directe dans les salons depuis la dashboard.
+- **Vérification de Hiérarchie & Assistant Première Installation** : contrôle `Bot > Modération` et
+  configuration automatique des permissions des salons de modération et de vérification
+  (`/api/dashboard/guilds/:guildId/setup-server`).
+- **Moteur `Trigger → Action` Material Design + DA Nox Corp** : champs dynamiques (désactivation
+  automatique de `Valeur / Durée (secondes)` hors `timeout`), nouveaux déclencheurs
+  (`warn_threshold`, `invite_link`, `member_join_suspect`).
+
+### Modifié
+
+- **Modale & Dashboard Tickets** : titre court `"Nouveau Ticket"`, rappels/erreurs en bas, parsing
+  robuste `type: 18` (`customId ?? custom_id`) + pièces jointes, affichage des noms lisibles
+  (auteur, fil, modérateur, clôture), codes couleurs orange/vert/rouge et reset purgeant aussi les
+  fils archivés Discord & BDD.
+- **Réorganisation Dashboard** : onglets `Anti-Spam` et `Gatekeeper`, intégration des Salons Vocaux
+  Dynamiques dans l'onglet `Général`, libellé simplifié `Activer la réécriture des liens sociaux`.
+
 ## [0.3.0] - 2026-12-28
 
 ### Ajouté

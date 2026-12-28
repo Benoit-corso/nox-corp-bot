@@ -349,4 +349,79 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
       },
     ],
   },
+  {
+    name: "warn",
+    description: "Avertir un membre et enregistrer la raison dans l'historique de modération",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.User,
+        name: "membre",
+        description: "Membre à avertir",
+        required: true,
+      },
+      {
+        type: ApplicationCommandOptionTypes.String,
+        name: "raison",
+        description: "Motif de l'avertissement",
+        required: true,
+      },
+    ],
+  },
+  {
+    name: "kick",
+    description: "Expulser un membre avec enregistrement du motif dans l'historique",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.User,
+        name: "membre",
+        description: "Membre à expulser",
+        required: true,
+      },
+      {
+        type: ApplicationCommandOptionTypes.String,
+        name: "raison",
+        description: "Motif de l'expulsion",
+        required: true,
+      },
+    ],
+  },
+  {
+    name: "ban",
+    description: "Bannir un membre avec enregistrement du motif dans l'historique",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.User,
+        name: "membre",
+        description: "Membre à bannir",
+        required: true,
+      },
+      {
+        type: ApplicationCommandOptionTypes.String,
+        name: "raison",
+        description: "Motif du bannissement",
+        required: true,
+      },
+      {
+        type: ApplicationCommandOptionTypes.Integer,
+        name: "jours_suppression",
+        description: "Nombre de jours de messages à supprimer (0 à 7)",
+        required: false,
+        minValue: 0,
+        maxValue: 7,
+      },
+    ],
+  },
+  {
+    name: "history",
+    description:
+      "Consulter l'historique des avertissements, expulsions et bannissements d'un membre",
+    options: [
+      {
+        type: ApplicationCommandOptionTypes.User,
+        name: "membre",
+        description: "Membre à inspecter",
+        required: true,
+      },
+    ],
+  },
 ];

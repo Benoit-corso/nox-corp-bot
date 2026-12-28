@@ -4,7 +4,7 @@ import type { DashboardSession } from "@sentinel/shared";
 
 export type ActiveNavTab = "home" | "polls" | "dashboard";
 
-export const PORTAL_ASSET_VERSION = "20261228-pwa2";
+export const PORTAL_ASSET_VERSION = "20261228-md1";
 
 export function NoxShell(props: {
   title: string;

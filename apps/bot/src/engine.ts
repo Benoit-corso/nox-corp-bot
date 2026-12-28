@@ -6,6 +6,7 @@ import {
   generateOpaqueToken,
   type GuildConfig,
   type Logger,
+  type ModerationAction,
   parseSyndicationFeed,
   renderTemplate,
   type ResolvedSocialEmbed,
@@ -346,6 +347,37 @@ export class SentinelBotEngine {
         ],
       });
     }
+
+    const suspectRules = (cfg.automationRules ?? []).filter(
+      (r) => r.enabled && r.trigger.type === "member_join_suspect",
+    );
+    for (const rule of suspectRules) {
+      if (rule.action.type === "kick") {
+        await this.#discord.kickMember(
+          event.guildId,
+          event.userId,
+          `Gatekeeper Rule: ${rule.name} (${decision.reasons.join(", ")})`,
+        ).catch(() => {});
+      } else if (rule.action.type === "ban") {
+        await this.#discord.banMember(
+          event.guildId,
+          event.userId,
+          `Gatekeeper Rule: ${rule.name} (${decision.reasons.join(", ")})`,
+        ).catch(() => {});
+      } else if (rule.action.type === "timeout") {
+        const dur = Math.max(5, rule.action.value ?? 300);
+        await this.#discord.timeoutMember(
+          event.guildId,
+          event.userId,
+          dur * 1000,
+          `Gatekeeper Rule: ${rule.name}`,
+        ).catch(() => {});
+      } else if (rule.action.type === "log_channel" && rule.action.targetChannelId) {
+        await this.#discord.sendMessage(rule.action.targetChannelId, {
+          content: `🛡️ Arrivée suspecte : <@${event.userId}> (\`${decision.reasons.join(", ")}\`)`,
+        }).catch(() => {});
+      }
+    }
   }
 
   // ===========================================================================
@@ -647,7 +679,7 @@ export class SentinelBotEngine {
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         customId: `ticket:open_modal:${category}`,
-        title: `Nouveau Ticket (${category})`,
+        title: "Nouveau Ticket",
         fields: [
           {
             customId: "subject",
@@ -671,6 +703,8 @@ export class SentinelBotEngine {
           maxValues: 5,
           required: false,
         },
+        footerNote:
+          "⚠️ Rappel : décrivez clairement votre demande. Les pièces jointes sont optionnelles (max 5 fichiers).",
       });
       return;
     }
@@ -686,7 +720,7 @@ export class SentinelBotEngine {
         });
         return;
       }
-      const updated = await this.#store.claimTicket(event.channelId, event.userId);
+      const updated = await this.#store.claimTicket(event.channelId, event.userId, event.username);
       if (!updated) {
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
@@ -755,8 +789,15 @@ export class SentinelBotEngine {
         if (cfg.ticketsLocked) {
           await this.#discord.editDeferredInteraction({
             interactionToken: event.interactionToken,
-            content:
-              "🔒 L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+            embeds: [
+              {
+                title: "Nouveau Ticket",
+                description: "Votre demande n'a pas pu aboutir pour le moment.",
+                color: 0xf59e0b,
+                footerText:
+                  "⚠️ Avertissement : L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+              },
+            ],
           });
           return;
         }
@@ -765,13 +806,20 @@ export class SentinelBotEngine {
         if (openCount >= cfg.maxOpenTicketsPerUser) {
           await this.#discord.editDeferredInteraction({
             interactionToken: event.interactionToken,
-            content:
-              `Vous avez déjà atteint la limite de **${cfg.maxOpenTicketsPerUser}** ticket(s) ouvert(s).`,
+            embeds: [
+              {
+                title: "Nouveau Ticket",
+                description: "Limite de tickets simultanés atteinte.",
+                color: 0xf59e0b,
+                footerText:
+                  `⚠️ Avertissement : Vous avez déjà ${cfg.maxOpenTicketsPerUser} ticket(s) ouvert(s).`,
+              },
+            ],
           });
           return;
         }
 
-        const subject = (event.fields.subject ?? "Demande").trim().slice(0, 80);
+        const subject = (event.fields.subject ?? "Demande").trim().slice(0, 80) || "Demande";
         const description = (event.fields.description ?? "").trim();
         const safeThreadName = `ticket-${category}-${event.username}`
           .toLowerCase()
@@ -791,8 +839,11 @@ export class SentinelBotEngine {
           threadId,
           parentChannelId: event.channelId,
           authorId: event.userId,
+          authorName: event.username,
+          threadName: safeThreadName,
           category,
           subject,
+          attachmentCount: (event.attachments ?? []).length,
         });
 
         const staffPing = cfg.staffRoleId ? `<@&${cfg.staffRoleId}>` : "";
@@ -851,15 +902,23 @@ export class SentinelBotEngine {
           content: `✅ Votre ticket a été ouvert dans <#${threadId}>.`,
         });
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         this.#logger.error("Failed to create ticket from modal", {
           guildId: event.guildId,
           userId: event.userId,
-          error: err instanceof Error ? err.message : String(err),
+          channelId: event.channelId,
+          error: msg,
         });
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content:
-            "❌ Une erreur est survenue lors de la création du ticket. Vérifiez les permissions du bot et réessayez.",
+          embeds: [
+            {
+              title: "Nouveau Ticket",
+              description: "La création du fil privé n'a pas pu être finalisée.",
+              color: 0xdc3535,
+              footerText: `❌ Erreur : ${msg.slice(0, 180)}`,
+            },
+          ],
         });
       }
       return;
@@ -875,7 +934,12 @@ export class SentinelBotEngine {
 
       try {
         const reason = (event.fields.reason ?? "").trim() || "Résolu";
-        const closed = await this.#store.closeTicket(event.channelId, event.userId, reason);
+        const closed = await this.#store.closeTicket(
+          event.channelId,
+          event.userId,
+          reason,
+          event.username,
+        );
         if (!closed) {
           await this.#discord.editDeferredInteraction({
             interactionToken: event.interactionToken,
@@ -1701,6 +1765,159 @@ export class SentinelBotEngine {
           });
         }
       }
+      return;
+    }
+
+    // Commandes de Modération Staff : /warn, /kick, /ban, /history
+    if (
+      event.commandName === "warn" ||
+      event.commandName === "kick" ||
+      event.commandName === "ban" ||
+      event.commandName === "history"
+    ) {
+      if (!event.isAdminOrStaff) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "⛔ Permission refusée : réservé à l'équipe de modération.",
+        });
+        return;
+      }
+
+      const targetUserId = typeof event.options.membre === "string" ? event.options.membre : "";
+      if (!targetUserId) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Membre cible manquant.",
+        });
+        return;
+      }
+
+      if (event.commandName === "history") {
+        const cases = await this.#store.listModerationCases(event.guildId, {
+          targetUserId,
+          limit: 15,
+        });
+        const activeWarns = await this.#store.countActiveWarnings(event.guildId, targetUserId);
+        const lines = cases.length === 0
+          ? ["Aucun antécédent enregistré pour ce membre."]
+          : cases.map((c) => {
+            const statusTag = c.action === "warn" && !c.active ? " *(révoqué)*" : "";
+            const dateStr = c.createdAtIso.slice(0, 10);
+            return `**#${c.caseNumber}** \`${c.action.toUpperCase()}\`${statusTag} — ${c.reason} · *par <@${c.moderatorId}> (${dateStr})*`;
+          });
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          embeds: [
+            {
+              title: "Historique de Modération",
+              description: `Membre : <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `Avertissements actifs : **${activeWarns}**\n\n` +
+                lines.join("\n").slice(0, 3400),
+              color: 0xeab308,
+              timestampIso: new Date().toISOString(),
+            },
+          ],
+        });
+        return;
+      }
+
+      if (targetUserId === event.userId) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Vous ne pouvez pas vous sanctionner vous-même.",
+        });
+        return;
+      }
+
+      const reason = String(event.options.raison ?? "").trim().slice(0, 400) ||
+        "Aucune raison précisée";
+      const cfg = await this.#store.getGuildConfig(event.guildId);
+      const action = event.commandName as ModerationAction;
+
+      if (action === "kick") {
+        await this.#discord.sendDirectMessage(
+          targetUserId,
+          `⚠️ Vous avez été expulsé du serveur pour le motif suivant : **${reason}**`,
+        ).catch(() => {});
+        await this.#discord.kickMember(
+          event.guildId,
+          targetUserId,
+          `${reason} (par ${event.username})`,
+        );
+      } else if (action === "ban") {
+        const days = Math.max(0, Math.min(7, Number(event.options.jours_suppression ?? 0)));
+        await this.#discord.sendDirectMessage(
+          targetUserId,
+          `⛔ Vous avez été banni du serveur pour le motif suivant : **${reason}**`,
+        ).catch(() => {});
+        await this.#discord.banMember(
+          event.guildId,
+          targetUserId,
+          `${reason} (par ${event.username})`,
+          days * 86400,
+        );
+      } else if (action === "warn") {
+        await this.#discord.sendDirectMessage(
+          targetUserId,
+          `⚠️ Vous avez reçu un avertissement sur le serveur : **${reason}**`,
+        ).catch(() => {});
+      }
+
+      const createdCase = await this.#store.createModerationCase({
+        guildId: event.guildId,
+        targetUserId,
+        targetUsername: targetUserId,
+        moderatorId: event.userId,
+        moderatorUsername: event.username,
+        action,
+        reason,
+      });
+
+      if (cfg.modLogChannelId) {
+        await this.#discord.sendMessage(cfg.modLogChannelId, {
+          embeds: [
+            {
+              title: `Sanction #${createdCase.caseNumber} — ${action.toUpperCase()}`,
+              description: `Membre : <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `Modérateur : <@${event.userId}> (\`${event.username}\`)\n` +
+                `Motif : ${reason}`,
+              color: action === "ban" ? 0xdc3535 : action === "kick" ? 0xf97316 : 0xeab308,
+              timestampIso: createdCase.createdAtIso,
+            },
+          ],
+        }).catch(() => {});
+      }
+
+      let escalationNote = "";
+      if (action === "warn") {
+        const activeWarns = await this.#store.countActiveWarnings(event.guildId, targetUserId);
+        const escalated = await this.#evaluateWarnThresholdRules(
+          event.guildId,
+          targetUserId,
+          activeWarns,
+          cfg,
+        );
+        if (escalated) {
+          escalationNote =
+            `\n⚡ Règle d'escalade déclenchée (${activeWarns} avertissements actifs).`;
+        }
+      }
+
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: false,
+        content:
+          `✅ Cas **#${createdCase.caseNumber}** (\`${action.toUpperCase()}\`) enregistré pour <@${targetUserId}> — Motif : ${reason}${escalationNote}`,
+      });
     }
   }
 
@@ -1712,7 +1929,12 @@ export class SentinelBotEngine {
     cfg: GuildConfig,
   ): Promise<boolean> {
     const enabledRootRules = (cfg.automationRules ?? []).filter(
-      (r) => r.enabled && !r.trigger.parentRuleId && r.trigger.type !== "spam_repeat_strikes",
+      (r) =>
+        r.enabled &&
+        !r.trigger.parentRuleId &&
+        r.trigger.type !== "spam_repeat_strikes" &&
+        r.trigger.type !== "warn_threshold" &&
+        r.trigger.type !== "member_join_suspect",
     );
 
     // Rétrocompatibilité si aucune règle racine active n'est définie
@@ -1770,6 +1992,20 @@ export class SentinelBotEngine {
           event.guildId!,
           event.authorId,
           `links:${rule.id}`,
+          rule.trigger.windowSeconds,
+        );
+      } else if (rule.trigger.type === "invite_link") {
+        if (
+          !/(?:discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[a-zA-Z0-9-]+/i.test(
+            event.content,
+          )
+        ) {
+          continue;
+        }
+        count = await this.#bus.recordRuleTriggerAndCount(
+          event.guildId!,
+          event.authorId,
+          `invites:${rule.id}`,
           rule.trigger.windowSeconds,
         );
       }
@@ -1884,6 +2120,101 @@ export class SentinelBotEngine {
         ],
       }).catch(() => {});
     }
+
+    const mappedAction: ModerationAction | undefined = rule.action.type === "timeout"
+      ? "timeout"
+      : rule.action.type === "kick"
+      ? "kick"
+      : rule.action.type === "ban"
+      ? "ban"
+      : rule.action.type === "delete_warn"
+      ? "warn"
+      : undefined;
+    if (mappedAction) {
+      await this.#store.createModerationCase({
+        guildId,
+        targetUserId: event.authorId,
+        targetUsername: event.authorDisplayName,
+        moderatorId: "sentinel",
+        moderatorUsername: "Sentinel (Auto)",
+        action: mappedAction,
+        reason: `Règle automatique : ${rule.name}`,
+        durationSeconds: mappedAction === "timeout" ? durationSeconds : undefined,
+      }).catch(() => {});
+    }
+  }
+
+  async #evaluateWarnThresholdRules(
+    guildId: string,
+    targetUserId: string,
+    activeWarns: number,
+    cfg: GuildConfig,
+  ): Promise<boolean> {
+    const warnRules = (cfg.automationRules ?? []).filter(
+      (r) => r.enabled && r.trigger.type === "warn_threshold",
+    );
+    let triggered = false;
+    for (const rule of warnRules) {
+      if (activeWarns < rule.trigger.threshold) continue;
+      triggered = true;
+      const durationSeconds = rule.action.value ?? 3600;
+      if (rule.action.type === "timeout") {
+        await this.#discord.timeoutMember(
+          guildId,
+          targetUserId,
+          Math.max(5, durationSeconds) * 1000,
+          `Escalade avertissements (${rule.name})`,
+        ).catch(() => {});
+        await this.#store.createModerationCase({
+          guildId,
+          targetUserId,
+          targetUsername: targetUserId,
+          moderatorId: "sentinel",
+          moderatorUsername: "Sentinel (Auto)",
+          action: "timeout",
+          reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+          durationSeconds,
+        }).catch(() => {});
+      } else if (rule.action.type === "kick") {
+        await this.#discord.kickMember(
+          guildId,
+          targetUserId,
+          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+        ).catch(() => {});
+        await this.#store.createModerationCase({
+          guildId,
+          targetUserId,
+          targetUsername: targetUserId,
+          moderatorId: "sentinel",
+          moderatorUsername: "Sentinel (Auto)",
+          action: "kick",
+          reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+        }).catch(() => {});
+      } else if (rule.action.type === "ban") {
+        await this.#discord.banMember(
+          guildId,
+          targetUserId,
+          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+        ).catch(() => {});
+        await this.#store.createModerationCase({
+          guildId,
+          targetUserId,
+          targetUsername: targetUserId,
+          moderatorId: "sentinel",
+          moderatorUsername: "Sentinel (Auto)",
+          action: "ban",
+          reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+        }).catch(() => {});
+      } else if (rule.action.type === "quarantine" && cfg.quarantineRoleId) {
+        await this.#discord.addRole(
+          guildId,
+          targetUserId,
+          cfg.quarantineRoleId,
+          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
+        ).catch(() => {});
+      }
+    }
+    return triggered;
   }
 
   // ===========================================================================

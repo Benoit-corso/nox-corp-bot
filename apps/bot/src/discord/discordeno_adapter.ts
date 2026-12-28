@@ -358,6 +358,7 @@ export class DiscordenoAdapter implements DiscordAdapter {
     title: string;
     fields: ModalFieldSpec[];
     fileUpload?: ModalFileUploadSpec;
+    footerNote?: string;
   }): Promise<void> {
     if (params.fileUpload) {
       const labelComponents: Array<Record<string, unknown>> = params.fields.map((field) => ({
@@ -368,7 +369,7 @@ export class DiscordenoAdapter implements DiscordAdapter {
           custom_id: field.customId,
           style: field.style === "paragraph" ? TextStyles.Paragraph : TextStyles.Short,
           required: field.required ?? true,
-          placeholder: field.placeholder,
+          ...(field.placeholder ? { placeholder: field.placeholder.slice(0, 100) } : {}),
         },
       }));
 
@@ -387,6 +388,13 @@ export class DiscordenoAdapter implements DiscordAdapter {
         },
       });
 
+      if (params.footerNote) {
+        labelComponents.push({
+          type: 10, // TEXT_DISPLAY en bas de la modale
+          content: params.footerNote.slice(0, 1000),
+        });
+      }
+
       await this.bot.rest.post(
         this.bot.rest.routes.interactions.responses.callback(
           params.interactionId,
@@ -397,7 +405,7 @@ export class DiscordenoAdapter implements DiscordAdapter {
             type: InteractionResponseTypes.Modal,
             data: {
               custom_id: params.customId,
-              title: params.title,
+              title: params.title.slice(0, 45),
               components: labelComponents,
             },
           },
@@ -495,8 +503,25 @@ export class DiscordenoAdapter implements DiscordAdapter {
     await this.bot.helpers.kickMember(guildId, userId, reason);
   }
 
-  async banMember(guildId: string, userId: string, reason?: string): Promise<void> {
-    await this.bot.helpers.banMember(guildId, userId, undefined, reason);
+  async banMember(
+    guildId: string,
+    userId: string,
+    reason?: string,
+    deleteMessageSeconds?: number,
+  ): Promise<void> {
+    await this.bot.helpers.banMember(
+      guildId,
+      userId,
+      deleteMessageSeconds && deleteMessageSeconds > 0
+        ? { deleteMessageSeconds: Math.min(604800, deleteMessageSeconds) }
+        : undefined,
+      reason,
+    );
+  }
+
+  async sendDirectMessage(userId: string, content: string): Promise<void> {
+    const dmChannel = await this.bot.helpers.getDmChannel(userId);
+    await this.bot.helpers.sendMessage(dmChannel.id, { content });
   }
 
   async editMessage(
@@ -912,15 +937,19 @@ export function createSentinelDiscordenoBot(params: {
           if (interaction.type === InteractionTypes.ModalSubmit && interaction.data?.customId) {
             const fields: Record<string, string> = {};
             for (const row of interaction.data.components ?? []) {
-              const singleComp = (row as unknown as {
-                component?: { customId?: string; value?: unknown };
-              }).component;
-              if (singleComp?.customId && typeof singleComp.value === "string") {
-                fields[singleComp.customId] = singleComp.value;
+              const rawRow = row as unknown as {
+                component?: { customId?: string; custom_id?: string; value?: unknown };
+                components?: Array<{ customId?: string; custom_id?: string; value?: unknown }>;
+              };
+              const singleComp = rawRow.component;
+              const singleId = singleComp?.customId ?? singleComp?.custom_id;
+              if (singleId && typeof singleComp?.value === "string") {
+                fields[singleId] = singleComp.value;
               }
-              for (const comp of row.components ?? []) {
-                if (comp.customId && typeof comp.value === "string") {
-                  fields[comp.customId] = comp.value;
+              for (const comp of rawRow.components ?? []) {
+                const compId = comp.customId ?? comp.custom_id;
+                if (compId && typeof comp.value === "string") {
+                  fields[compId] = comp.value;
                 }
               }
             }
@@ -932,12 +961,17 @@ export function createSentinelDiscordenoBot(params: {
                 ? Array.from(resolvedAtts.values())
                 : Object.values(resolvedAtts);
               for (const rawAtt of values) {
-                const att = rawAtt as { url?: string; filename?: string; contentType?: string };
+                const att = rawAtt as {
+                  url?: string;
+                  filename?: string;
+                  contentType?: string;
+                  content_type?: string;
+                };
                 if (att && typeof att.url === "string") {
                   attachments.push({
                     filename: att.filename ?? "fichier",
                     url: att.url,
-                    contentType: att.contentType,
+                    contentType: att.contentType ?? att.content_type,
                   });
                 }
               }

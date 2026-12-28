@@ -39,6 +39,11 @@ export interface DiscordGuildMemberSummary {
   status?: GuildPresenceStatus;
 }
 
+export interface RoleHierarchyInfo {
+  botHighestPosition: number;
+  roles: DiscordGuildRoleSummary[];
+}
+
 export interface PortalDiscordApi {
   exchangeOAuthCode(params: {
     code: string;
@@ -51,6 +56,24 @@ export interface PortalDiscordApi {
   fetchGuildRoles(guildId: string): Promise<DiscordGuildRoleSummary[]>;
   fetchGuildOverview?(guildId: string): Promise<DiscordGuildOverviewStats | undefined>;
   fetchGuildMembers?(guildId: string, limit?: number): Promise<DiscordGuildMemberSummary[]>;
+  fetchGuildRoleHierarchy?(
+    guildId: string,
+    botUserId: string,
+  ): Promise<RoleHierarchyInfo | undefined>;
+  deleteChannel?(channelId: string): Promise<boolean>;
+  putChannelPermissionOverwrite?(
+    channelId: string,
+    overwriteId: string,
+    params: { type: 0 | 1; allow: string; deny: string },
+  ): Promise<boolean>;
+  reorderGuildRoles?(
+    guildId: string,
+    positions: Array<{ id: string; position: number }>,
+  ): Promise<boolean>;
+  sendChannelMessage?(
+    channelId: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ id: string } | undefined>;
   updateUserRoleConnection?(params: {
     userAccessToken: string;
     applicationId: string;
@@ -265,6 +288,112 @@ export class HttpPortalDiscordApi implements PortalDiscordApi {
           joinedAt: m.joined_at,
         };
       });
+  }
+
+  async fetchGuildRoleHierarchy(
+    guildId: string,
+    botUserId: string,
+  ): Promise<RoleHierarchyInfo | undefined> {
+    if (!this.#botToken || !botUserId) return undefined;
+    const [rolesRes, memberRes] = await Promise.all([
+      this.#fetchFn(`https://discord.com/api/v10/guilds/${guildId}/roles`, {
+        headers: { Authorization: `Bot ${this.#botToken}` },
+      }).catch(() => undefined),
+      this.#fetchFn(`https://discord.com/api/v10/guilds/${guildId}/members/${botUserId}`, {
+        headers: { Authorization: `Bot ${this.#botToken}` },
+      }).catch(() => undefined),
+    ]);
+    if (!rolesRes?.ok || !memberRes?.ok) return undefined;
+    const rawRoles = (await rolesRes.json()) as Array<{
+      id: string;
+      name: string;
+      managed: boolean;
+      color?: number;
+      position?: number;
+    }>;
+    const rawMember = (await memberRes.json()) as { roles?: string[] };
+    const botRoleSet = new Set(rawMember.roles ?? []);
+    let botHighestPosition = 0;
+    const mapped: DiscordGuildRoleSummary[] = rawRoles.map((r) => {
+      const pos = r.position ?? 0;
+      if (botRoleSet.has(r.id) && pos > botHighestPosition) {
+        botHighestPosition = pos;
+      }
+      return {
+        id: r.id,
+        name: r.name,
+        managed: r.managed,
+        color: r.color ?? 0,
+        position: pos,
+      };
+    });
+    return {
+      botHighestPosition,
+      roles: mapped.sort((a, b) => (b.position ?? 0) - (a.position ?? 0)),
+    };
+  }
+
+  async deleteChannel(channelId: string): Promise<boolean> {
+    if (!this.#botToken) return false;
+    const res = await this.#fetchFn(`https://discord.com/api/v10/channels/${channelId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bot ${this.#botToken}` },
+    }).catch(() => undefined);
+    return Boolean(res && (res.ok || res.status === 404));
+  }
+
+  async putChannelPermissionOverwrite(
+    channelId: string,
+    overwriteId: string,
+    params: { type: 0 | 1; allow: string; deny: string },
+  ): Promise<boolean> {
+    if (!this.#botToken) return false;
+    const res = await this.#fetchFn(
+      `https://discord.com/api/v10/channels/${channelId}/permissions/${overwriteId}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bot ${this.#botToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(params),
+      },
+    ).catch(() => undefined);
+    return Boolean(res?.ok);
+  }
+
+  async reorderGuildRoles(
+    guildId: string,
+    positions: Array<{ id: string; position: number }>,
+  ): Promise<boolean> {
+    if (!this.#botToken || positions.length === 0) return false;
+    const res = await this.#fetchFn(`https://discord.com/api/v10/guilds/${guildId}/roles`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bot ${this.#botToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(positions),
+    }).catch(() => undefined);
+    return Boolean(res?.ok);
+  }
+
+  async sendChannelMessage(
+    channelId: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ id: string } | undefined> {
+    if (!this.#botToken) return undefined;
+    const res = await this.#fetchFn(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bot ${this.#botToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    }).catch(() => undefined);
+    if (!res?.ok) return undefined;
+    const json = (await res.json()) as { id?: string };
+    return json.id ? { id: json.id } : undefined;
   }
 
   async updateUserRoleConnection(params: {
