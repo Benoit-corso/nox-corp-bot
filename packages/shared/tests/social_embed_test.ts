@@ -641,7 +641,8 @@ Deno.test("social_embed - Instagram extracts stats into statsLine and cleans aut
   const bus = new InMemoryCoordBus();
   const mockFetch: typeof fetch = (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.includes("/embed/captioned/")) {
+    if (url.includes("/api/graphql") || url.includes("/embed/captioned/")) {
+      if (url.includes("/api/graphql")) return Promise.resolve(new Response(null, { status: 404 }));
       return Promise.resolve(new Response(null, { status: 404 }));
     }
     if (url.includes("instagram.com/p/")) {
@@ -741,7 +742,8 @@ Deno.test("social_embed - captionless Instagram extracts statsLine and prefers u
   const downloadedUrls: string[] = [];
   const mockFetch: typeof fetch = (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.includes("/embed/captioned/")) {
+    if (url.includes("/api/graphql") || url.includes("/embed/captioned/")) {
+      if (url.includes("/api/graphql")) return Promise.resolve(new Response(null, { status: 404 }));
       return Promise.resolve(
         new Response(
           `<script>{"display_url":"https://scontent.cdninstagram.com/original_uncropped.jpg"}</script>`,
@@ -860,4 +862,130 @@ Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph oembe
   assertEquals(th?.post.authorName, "Nox Threads");
   assertEquals(th?.post.authorHandle, "nox");
   assertEquals(th?.post.text, "Post officiel Threads API");
+});
+
+Deno.test("social_embed - Threads /share/ URLs and Instagram carousel (edge_sidecar_to_children) extract all slides", async () => {
+  const bus = new InMemoryCoordBus();
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://www.threads.com/share/BpuhVMNqgH") {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="LES 99% (@nous_sommes_les_99) on Threads" />
+            <meta property="og:description" content="Iciiii 👋" />
+            <meta property="og:url" content="https://www.threads.com/@nous_sommes_les_99/post/Dhd7fsilda_?xmt=AQG0" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/threads_img.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url === "https://www.instagram.com/api/graphql") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              xdt_shortcode_media: {
+                owner: { username: "jlmelenchon", full_name: "Jean-Luc Mélenchon" },
+                edge_media_preview_like: { count: 22000 },
+                edge_media_to_comment: { count: 566 },
+                edge_media_to_caption: { edges: [{ node: { text: "Carrousel complet" } }] },
+                edge_sidecar_to_children: {
+                  edges: [
+                    {
+                      node: {
+                        is_video: false,
+                        display_url: "https://scontent.cdninstagram.com/slide1.jpg",
+                      },
+                    },
+                    {
+                      node: {
+                        is_video: false,
+                        display_url: "https://scontent.cdninstagram.com/slide2.jpg",
+                      },
+                    },
+                    {
+                      node: {
+                        is_video: false,
+                        display_url: "https://scontent.cdninstagram.com/slide3.jpg",
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const threadsShare = await service.resolveFromContent("https://www.threads.com/share/BpuhVMNqgH");
+  assertEquals(threadsShare?.post.platform, "threads");
+  assertEquals(threadsShare?.post.authorHandle, "nous_sommes_les_99");
+  assertEquals(threadsShare?.post.text, "Iciiii 👋");
+  assertEquals(
+    threadsShare?.post.canonicalUrl,
+    "https://www.threads.com/@nous_sommes_les_99/post/Dhd7fsilda_",
+  );
+
+  const igCarousel = await service.resolveFromContent("https://www.instagram.com/p/C9carousel/");
+  assertEquals(igCarousel?.post.authorName, "Jean-Luc Mélenchon");
+  assertEquals(igCarousel?.uploadedFiles.length, 3);
+  assert(igCarousel?.statsLine?.includes("❤️ 22K"));
+});
+
+Deno.test("social_embed - Facebook pfbid post extracts multiple og:image carousel slides", async () => {
+  const bus = new InMemoryCoordBus();
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("facebook.com/LesRepliquesOfficiel/posts/pfbid")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Les Répliques" />
+            <meta property="og:description" content="Publication multi-images" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/img1.jpg" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/img2.jpg" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/img3.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const fb = await service.resolveFromContent(
+    "https://www.facebook.com/LesRepliquesOfficiel/posts/pfbid0wk62CUdWFs739Tkyhk7rggM7Yzp4JshxWSCStHEyiwwUdvUJxJQsEar82mm27VWnl",
+  );
+  assertEquals(fb?.post.platform, "facebook");
+  assertEquals(fb?.post.authorName, "Les Répliques");
+  assertEquals(fb?.uploadedFiles.length, 3);
 });

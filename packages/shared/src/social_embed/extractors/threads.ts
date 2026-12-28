@@ -53,11 +53,21 @@ async function extractViaThreadsOEmbed(
   };
 }
 
+function stripXmtParam(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete("xmt");
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 /**
  * Extrait une publication Threads via une chaîne à 3 niveaux :
  * 1. API officielle Threads `graph.threads.net/v1.0/oembed` (si `threadsAppToken` est configuré)
- * 2. Endpoint public `/embed` sur `threads.net`
- * 3. Page canonique avec User-Agent `facebookexternalhit/1.1` + OpenGraph.
+ * 2. Endpoint public `/embed` sur `threads.net` (pour les URLs `/@user/post/id`)
+ * 3. Page canonique (y compris `/share/...` et `/t/...`) avec `facebookexternalhit/1.1` + OpenGraph.
  */
 export async function extractThreadsPost(
   cleanUrl: string,
@@ -66,7 +76,7 @@ export async function extractThreadsPost(
 ): Promise<ExtractedSocialPost | undefined> {
   const normalizedBase = cleanUrl.replace(/threads\.com/i, "threads.net").replace(/\/+$/, "");
 
-  if (options?.threadsAppToken) {
+  if (options?.threadsAppToken && normalizedBase.includes("/post/")) {
     const official = await extractViaThreadsOEmbed(
       normalizedBase,
       options.threadsAppToken,
@@ -75,71 +85,74 @@ export async function extractThreadsPost(
     if (official) return official;
   }
 
-  const embedEndpoint = `${normalizedBase}/embed`;
+  // Niveau 2 : endpoint /embed (uniquement pour les URLs /post/)
+  if (normalizedBase.includes("/post/")) {
+    const embedEndpoint = `${normalizedBase}/embed`;
+    const embedRes = await fetchFn(embedEndpoint, {
+      redirect: "follow",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+      },
+    }).catch(() => undefined);
 
-  // Niveau 2 : endpoint /embed
-  const embedRes = await fetchFn(embedEndpoint, {
-    redirect: "follow",
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml",
-    },
-  }).catch(() => undefined);
+    if (embedRes?.ok) {
+      const html = await embedRes.text().catch(() => "");
+      if (
+        html && !/^(login|log in|se connecter)/i.test(extractMetaContent(html, "og:title") ?? "")
+      ) {
+        const handleMatch = normalizedBase.match(/threads\.net\/@?([A-Za-z0-9_.]+)\/post\//i);
+        const handle = handleMatch?.[1];
+        const textMatch = html.match(/class="BodyTextContainer"[^>]*>([\s\S]*?)<\/div>/i) ??
+          html.match(/<span[^>]*dir="auto"[^>]*>([\s\S]*?)<\/span>/i);
+        const rawText = textMatch?.[1]
+          ? decodeHtmlEntities(textMatch[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))
+            .trim()
+          : undefined;
+        const videoMatch = html.match(/<video[^>]+src="([^"]+)"/i) ??
+          html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
+        const videoUrl = videoMatch?.[1]
+          ? decodeHtmlEntities(videoMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/"))
+          : undefined;
+        const imgMatch = html.match(/class="MediaImage"[^>]+src="([^"]+)"/i) ??
+          html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
+        const imageUrl = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
 
-  if (embedRes?.ok) {
-    const html = await embedRes.text().catch(() => "");
-    if (html && !/^(login|log in|se connecter)/i.test(extractMetaContent(html, "og:title") ?? "")) {
-      const handleMatch = normalizedBase.match(/threads\.net\/@?([A-Za-z0-9_.]+)\/post\//i);
-      const handle = handleMatch?.[1];
-      const textMatch = html.match(/class="BodyTextContainer"[^>]*>([\s\S]*?)<\/div>/i) ??
-        html.match(/<span[^>]*dir="auto"[^>]*>([\s\S]*?)<\/span>/i);
-      const rawText = textMatch?.[1]
-        ? decodeHtmlEntities(textMatch[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))
-          .trim()
-        : undefined;
-      const videoMatch = html.match(/<video[^>]+src="([^"]+)"/i) ??
-        html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
-      const videoUrl = videoMatch?.[1]
-        ? decodeHtmlEntities(videoMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/"))
-        : undefined;
-      const imgMatch = html.match(/class="MediaImage"[^>]+src="([^"]+)"/i) ??
-        html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
-      const imageUrl = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
+        if (rawText || videoUrl || imageUrl) {
+          const media: ExtractedMedia[] = [];
+          if (videoUrl) {
+            media.push({
+              kind: "video",
+              url: videoUrl,
+              thumbnailUrl: imageUrl,
+              mimeType: "video/mp4",
+            });
+          } else if (imageUrl) {
+            media.push({ kind: "image", url: imageUrl });
+          }
 
-      if (rawText || videoUrl || imageUrl) {
-        const media: ExtractedMedia[] = [];
-        if (videoUrl) {
-          media.push({
-            kind: "video",
-            url: videoUrl,
-            thumbnailUrl: imageUrl,
-            mimeType: "video/mp4",
-          });
-        } else if (imageUrl) {
-          media.push({ kind: "image", url: imageUrl });
+          const likesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:likes?|J'aime)/i);
+          const repliesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:replies|réponses?)/i);
+          const likes = likesMatch ? parseCompactNumber(likesMatch[1]) : undefined;
+          const replies = repliesMatch ? parseCompactNumber(repliesMatch[1]) : undefined;
+
+          return {
+            platform: "threads",
+            canonicalUrl: normalizedBase,
+            authorName: handle ?? "Threads",
+            authorHandle: handle,
+            text: rawText ?? "",
+            stats: (likes !== undefined || replies !== undefined) ? { likes, replies } : undefined,
+            media,
+          };
         }
-
-        const likesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:likes?|J'aime)/i);
-        const repliesMatch = html.match(/([0-9.,KMBkmb]+)\s*(?:replies|réponses?)/i);
-        const likes = likesMatch ? parseCompactNumber(likesMatch[1]) : undefined;
-        const replies = repliesMatch ? parseCompactNumber(repliesMatch[1]) : undefined;
-
-        return {
-          platform: "threads",
-          canonicalUrl: normalizedBase,
-          authorName: handle ?? "Threads",
-          authorHandle: handle,
-          text: rawText ?? "",
-          stats: (likes !== undefined || replies !== undefined) ? { likes, replies } : undefined,
-          media,
-        };
       }
     }
   }
 
-  // Niveau 3 : Requête OpenGraph avec facebookexternalhit/1.1
-  const res = await fetchFn(normalizedBase, {
+  // Niveau 3 : Requête OpenGraph avec facebookexternalhit/1.1 (résout aussi /share/ et /t/)
+  const res = await fetchFn(cleanUrl, {
     redirect: "follow",
     headers: {
       "User-Agent": FACEBOOK_UA,
@@ -158,16 +171,19 @@ export async function extractThreadsPost(
   const ogImage = extractMetaContent(html, "og:image");
   const ogVideo = extractMetaContent(html, "og:video:secure_url") ??
     extractMetaContent(html, "og:video");
-  const ogUrl = extractMetaContent(html, "og:url") ?? normalizedBase;
+  const resolvedUrl = stripXmtParam(
+    extractMetaContent(html, "og:url") ?? res.url ?? normalizedBase,
+  );
 
   if (!ogTitle && !ogDesc && !ogImage && !ogVideo) return undefined;
-  if (ogTitle && /^(login|log in|se connecter|threads)/i.test(ogTitle) && !ogDesc) {
+  if (ogTitle && /^(login|log in|se connecter|threads)$/i.test(ogTitle.trim()) && !ogDesc) {
     return undefined;
   }
 
   const parsed = parseInstagramDescription(ogDesc);
-  const handleMatch = ogUrl.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
-  const authorHandle = parsed.handle ?? handleMatch?.[1];
+  const titleHandleMatch = ogTitle?.match(/\(@([A-Za-z0-9_.]+)\)/i);
+  const urlHandleMatch = resolvedUrl.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
+  const authorHandle = parsed.handle ?? titleHandleMatch?.[1] ?? urlHandleMatch?.[1];
   const authorName = ogTitle
     ?.replace(/\s*\(@[^)]+\)\s*on\s*Threads[\s\S]*$/i, "")
     .replace(/\s+on\s+Threads[\s\S]*$/i, "")
@@ -182,7 +198,7 @@ export async function extractThreadsPost(
 
   return {
     platform: "threads",
-    canonicalUrl: ogUrl,
+    canonicalUrl: resolvedUrl,
     authorName,
     authorHandle,
     text: parsed.caption,

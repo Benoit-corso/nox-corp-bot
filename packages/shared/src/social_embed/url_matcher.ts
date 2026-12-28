@@ -38,10 +38,12 @@ const PLATFORM_PATTERNS: PlatformPattern[] = [
   {
     platform: "threads",
     hosts: new Set(["threads.net", "www.threads.net", "threads.com", "www.threads.com"]),
-    matchPath: (pathname) => {
+    matchPath: (pathname): Record<string, string> | undefined => {
       const m = pathname.match(/^\/@?([A-Za-z0-9_.]+)\/post\/([A-Za-z0-9_-]+)/i);
-      if (!m) return undefined;
-      return { handle: m[1], postId: m[2] };
+      if (m) return { handle: m[1], postId: m[2] };
+      const share = pathname.match(/^\/(?:share|t)\/([A-Za-z0-9_-]+)/i);
+      if (share) return { shareId: share[1] };
+      return undefined;
     },
   },
   {

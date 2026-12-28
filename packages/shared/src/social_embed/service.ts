@@ -245,7 +245,7 @@ export class StandaloneSocialEmbedService {
     let largeVideoCardUrl: string | undefined;
 
     let idx = 1;
-    for (const media of post.media.slice(0, 4)) {
+    for (const media of post.media.slice(0, 10)) {
       const candidates = [media.url, ...(media.alternativeUrls ?? [])];
       let uploaded = false;
       for (const candidateUrl of candidates) {

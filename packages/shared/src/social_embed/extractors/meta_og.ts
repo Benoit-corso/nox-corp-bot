@@ -104,13 +104,142 @@ function stripOuterQuotes(text: string): string {
 }
 
 function isCroppedInstagramUrl(url: string): boolean {
-  return /\/c\d+\.\d+\.\d+\.\d+\/|\/s\d+x\d+\//i.test(url);
+  return /\/c\d+\.\d+\.\d+\.\d+\/|\/s\d+x\d+\/|\/t51\.2885-15\/.*stp=dst-jpg_e35_s\d+x\d+/i.test(
+    url,
+  );
+}
+
+function unescapeJsonUrl(raw: string): string {
+  return raw.replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+}
+
+interface IgGraphqlNode {
+  is_video?: boolean;
+  video_url?: string;
+  display_url?: string;
+  edge_sidecar_to_children?: {
+    edges?: Array<{ node?: IgGraphqlNode }>;
+  };
+  edge_media_to_caption?: {
+    edges?: Array<{ node?: { text?: string } }>;
+  };
+  edge_media_preview_like?: { count?: number };
+  edge_media_to_comment?: { count?: number };
+  owner?: {
+    username?: string;
+    full_name?: string;
+    profile_pic_url?: string;
+  };
+  taken_at_timestamp?: number;
+}
+
+function extractMediaFromGraphqlNode(node: IgGraphqlNode): ExtractedMedia[] {
+  const sidecar = node.edge_sidecar_to_children?.edges;
+  if (sidecar && sidecar.length > 0) {
+    const items: ExtractedMedia[] = [];
+    for (const edge of sidecar.slice(0, 10)) {
+      const child = edge.node;
+      if (!child) continue;
+      if (child.is_video && child.video_url) {
+        items.push({
+          kind: "video",
+          url: child.video_url,
+          thumbnailUrl: child.display_url,
+          mimeType: "video/mp4",
+        });
+      } else if (child.display_url) {
+        items.push({ kind: "image", url: child.display_url });
+      }
+    }
+    if (items.length > 0) return items;
+  }
+
+  if (node.is_video && node.video_url) {
+    return [{
+      kind: "video",
+      url: node.video_url,
+      thumbnailUrl: node.display_url,
+      mimeType: "video/mp4",
+    }];
+  }
+  if (node.display_url) {
+    return [{ kind: "image", url: node.display_url }];
+  }
+  return [];
+}
+
+async function tryInstagramGraphql(
+  shortcode: string,
+  cleanUrl: string,
+  fetchFn: typeof fetch,
+): Promise<ExtractedSocialPost | undefined> {
+  const body = new URLSearchParams({
+    lsd: "AVqbxe3J_YA",
+    variables: JSON.stringify({
+      shortcode,
+      fetch_comment_count: 0,
+      fetch_related_profile_media_count: 0,
+      parent_comment_count: 0,
+      child_comment_count: 0,
+      fetch_like_count: 10,
+      fetch_tagged_user_count: null,
+      fetch_preview_comment_count: 0,
+      has_threaded_comments: false,
+      hoisted_comment_id: null,
+      hoisted_reply_id: null,
+    }),
+    doc_id: "8845758582119845",
+  });
+
+  const res = await fetchFn("https://www.instagram.com/api/graphql", {
+    method: "POST",
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Content-Type": "application/x-www-form-urlencoded",
+      "X-IG-App-ID": "936619743392459",
+      "X-FB-LSD": "AVqbxe3J_YA",
+      "Sec-Fetch-Site": "same-origin",
+    },
+    body: body.toString(),
+  }).catch(() => undefined);
+
+  if (!res?.ok) return undefined;
+  const json = (await res.json().catch(() => undefined)) as {
+    data?: { xdt_shortcode_media?: IgGraphqlNode };
+  } | undefined;
+  const node = json?.data?.xdt_shortcode_media;
+  if (!node) return undefined;
+
+  const media = extractMediaFromGraphqlNode(node);
+  if (media.length === 0) return undefined;
+
+  const handle = node.owner?.username;
+  const authorName = node.owner?.full_name || handle || "Instagram";
+  const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text?.trim() ?? "";
+
+  return {
+    platform: "instagram",
+    canonicalUrl: cleanUrl,
+    authorName,
+    authorHandle: handle,
+    authorAvatarUrl: node.owner?.profile_pic_url,
+    text: caption,
+    stats: {
+      likes: node.edge_media_preview_like?.count,
+      replies: node.edge_media_to_comment?.count,
+    },
+    media,
+    createdAtIso: node.taken_at_timestamp
+      ? new Date(node.taken_at_timestamp * 1000).toISOString()
+      : undefined,
+  };
 }
 
 async function tryInstagramCaptionedEmbed(
   cleanUrl: string,
   fetchFn: typeof fetch,
-): Promise<{ videoUrl?: string; imageUrl?: string; avatarUrl?: string } | undefined> {
+): Promise<{ media: ExtractedMedia[]; avatarUrl?: string } | undefined> {
   const match = cleanUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
   if (!match) return undefined;
   const kind = match[1].toLowerCase() === "reels" ? "reel" : match[1].toLowerCase();
@@ -130,25 +259,37 @@ async function tryInstagramCaptionedEmbed(
   const html = await res.text().catch(() => "");
   if (!html) return undefined;
 
-  const videoMatch = html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
-  const videoUrl = videoMatch?.[1]
-    ? videoMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/")
-    : undefined;
+  const media: ExtractedMedia[] = [];
+  const seen = new Set<string>();
 
-  const displayMatch = html.match(/"display_url"\s*:\s*"(https:[^"]+)"/);
-  const displayUrl = displayMatch?.[1]
-    ? displayMatch[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/")
-    : undefined;
+  for (const m of html.matchAll(/"video_url"\s*:\s*"(https:[^"]+)"/g)) {
+    const u = unescapeJsonUrl(m[1]);
+    if (!seen.has(u)) {
+      seen.add(u);
+      media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+    }
+  }
 
-  const imgMatch = html.match(/class="EmbeddedMediaImage"[^>]+src="([^"]+)"/i);
-  const embeddedImg = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : undefined;
-  const imageUrl = displayUrl ?? embeddedImg;
+  for (const m of html.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)) {
+    const u = unescapeJsonUrl(m[1]);
+    if (!seen.has(u) && !isCroppedInstagramUrl(u)) {
+      seen.add(u);
+      media.push({ kind: "image", url: u });
+    }
+  }
+
+  if (media.length === 0) {
+    const imgMatch = html.match(/class="EmbeddedMediaImage"[^>]+src="([^"]+)"/i);
+    if (imgMatch?.[1]) {
+      media.push({ kind: "image", url: decodeHtmlEntities(imgMatch[1]) });
+    }
+  }
 
   const avatarMatch = html.match(/class="Avatar[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
   const avatarUrl = avatarMatch?.[1] ? decodeHtmlEntities(avatarMatch[1]) : undefined;
 
-  if (!videoUrl && !imageUrl && !avatarUrl) return undefined;
-  return { videoUrl, imageUrl, avatarUrl };
+  if (media.length === 0 && !avatarUrl) return undefined;
+  return { media: media.slice(0, 10), avatarUrl };
 }
 
 async function tryInstagramMediaEndpoint(
@@ -207,8 +348,8 @@ async function tryInstagramOEmbed(
 }
 
 /**
- * Extrait une publication publique Instagram avec image non recadrée d'origine,
- * stats extraites en barre inférieure et repli officiel `instagram_oembed` si configuré.
+ * Extrait une publication publique Instagram avec support carrousel complet (jusqu'à 10 médias),
+ * images non recadrées d'origine et stats en barre inférieure.
  */
 export async function extractMetaOpenGraphPost(
   platform: "instagram" | "threads",
@@ -216,6 +357,15 @@ export async function extractMetaOpenGraphPost(
   fetchFn: typeof fetch = fetch,
   options?: { metaAppToken?: string },
 ): Promise<ExtractedSocialPost | undefined> {
+  const igMatch = platform === "instagram"
+    ? cleanUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i)
+    : null;
+
+  if (igMatch?.[2]) {
+    const gqlPost = await tryInstagramGraphql(igMatch[2], cleanUrl, fetchFn);
+    if (gqlPost) return gqlPost;
+  }
+
   const [res, igEmbed] = await Promise.all([
     fetchFn(cleanUrl, {
       redirect: "follow",
@@ -264,29 +414,16 @@ export async function extractMetaOpenGraphPost(
 
   const parsed = parseInstagramDescription(ogDesc);
 
-  let finalImage = igEmbed?.imageUrl;
-  if (!finalImage && ogImage) {
-    if (platform === "instagram" && isCroppedInstagramUrl(ogImage)) {
-      finalImage = (await tryInstagramMediaEndpoint(cleanUrl, fetchFn)) ?? ogImage;
-    } else {
-      finalImage = ogImage;
+  let media: ExtractedMedia[] = igEmbed?.media ? [...igEmbed.media] : [];
+  if (media.length === 0) {
+    if (ogVideo) {
+      media = [{ kind: "video", url: ogVideo, thumbnailUrl: ogImage, mimeType: "video/mp4" }];
+    } else if (ogImage) {
+      const uncropped = platform === "instagram" && isCroppedInstagramUrl(ogImage)
+        ? (await tryInstagramMediaEndpoint(cleanUrl, fetchFn)) ?? ogImage
+        : ogImage;
+      media = [{ kind: "image", url: uncropped }];
     }
-  }
-
-  const media: ExtractedMedia[] = [];
-  const finalVideo = igEmbed?.videoUrl ?? ogVideo;
-  if (finalVideo) {
-    media.push({
-      kind: "video",
-      url: finalVideo,
-      thumbnailUrl: finalImage,
-      mimeType: "video/mp4",
-    });
-  } else if (finalImage) {
-    media.push({
-      kind: "image",
-      url: finalImage,
-    });
   }
 
   const authorName = ogTitle
