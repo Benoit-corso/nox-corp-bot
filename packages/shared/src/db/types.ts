@@ -21,6 +21,8 @@ export interface GuildConfig {
   verificationChannelId?: string;
   ticketLogChannelId?: string;
   maxOpenTicketsPerUser: number;
+  ticketsLocked: boolean;
+  nextTicketNumber: number;
   linkFixerEnabled: boolean;
   disabledLinkRules: LinkFixRuleId[];
   requiredOauthProviders: OAuthProviderId[];
@@ -48,6 +50,8 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     raidThresholdCount: 10,
     raidWindowSeconds: 30,
     maxOpenTicketsPerUser: 2,
+    ticketsLocked: false,
+    nextTicketNumber: 1,
     linkFixerEnabled: true,
     disabledLinkRules: [],
     requiredOauthProviders: ["x"],
@@ -71,6 +75,7 @@ export type SybilCheckResult =
 
 export interface TicketRecord {
   id: number;
+  ticketNumber: number;
   guildId: string;
   threadId: string;
   parentChannelId: string;
@@ -160,6 +165,9 @@ export interface SentinelStore {
   }): Promise<SybilCheckResult>;
 
   countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number>;
+  countOpenTicketsByGuild(guildId: string): Promise<number>;
+  listGuildTickets(guildId: string, limit?: number): Promise<TicketRecord[]>;
+  resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }>;
   createTicket(params: {
     guildId: string;
     threadId: string;
@@ -175,6 +183,7 @@ export interface SentinelStore {
     closedByUserId: string,
     closeReason?: string,
   ): Promise<TicketRecord | undefined>;
+  reopenTicket(threadId: string): Promise<TicketRecord | undefined>;
 
   createNewsFeed(params: {
     guildId: string;

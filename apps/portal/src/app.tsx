@@ -114,7 +114,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     if (discordInviteUrl) return discordInviteUrl;
     if (!discordClientId) return "";
     const redirectBack = encodeURIComponent(`${baseUrl}/dashboard`);
-    return `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413195217926&integration_type=0&scope=bot+applications.commands&response_type=code&redirect_uri=${redirectBack}`;
+    return `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413213043734&integration_type=0&scope=bot+applications.commands&response_type=code&redirect_uri=${redirectBack}`;
   };
 
   const getActiveSession = async (req: Request): Promise<DashboardSession | undefined> => {
@@ -689,7 +689,16 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           );
         }
 
-        const [config, channels, roles, overview, rawMembers, presences] = await Promise.all([
+        const [
+          config,
+          channels,
+          roles,
+          overview,
+          rawMembers,
+          presences,
+          tickets,
+          openTicketsCount,
+        ] = await Promise.all([
           store.getGuildConfig(guildId),
           discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
           discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
@@ -700,6 +709,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             ? discordApi.fetchGuildMembers(guildId, 250)
             : Promise.resolve([]),
           bus.getGuildPresences(guildId),
+          store.listGuildTickets(guildId, 100),
+          store.countOpenTicketsByGuild(guildId),
         ]);
 
         const members = rawMembers.map((m) => ({
@@ -715,6 +726,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           roles,
           overview,
           members,
+          tickets,
+          openTicketsCount,
           saved: url.searchParams.get("saved") === "1",
         });
       }
@@ -846,6 +859,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           automationRules: sanitizeAutomationRules(body.automationRules),
           ticketLogChannelId: optJsonStr(body.ticketLogChannelId),
           maxOpenTicketsPerUser: clampInt(String(body.maxOpenTicketsPerUser ?? ""), 1, 50, 2),
+          ticketsLocked: Boolean(body.ticketsLocked),
           ticketWelcomeTemplate: optJsonStr(body.ticketWelcomeTemplate) ??
             currentCfg.ticketWelcomeTemplate,
           linkFixerEnabled: Boolean(body.linkFixerEnabled),
@@ -859,6 +873,76 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         });
 
         return Response.json({ ok: true, config: updated });
+      }
+
+      // 0e-ter. API Dashboard : Réinitialiser le compteur de tickets (uniquement si aucun ticket ouvert)
+      const ticketResetMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/tickets\/reset$/,
+      );
+      if (req.method === "POST" && ticketResetMatch) {
+        const guildId = ticketResetMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const res = await store.resetGuildTicketCounter(guildId);
+        if (!res.ok) {
+          return Response.json(
+            {
+              error: `Impossible de réinitialiser : ${res.openCount} ticket(s) encore ouvert(s).`,
+              openCount: res.openCount,
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json({ ok: true, nextTicketNumber: 1 });
+      }
+
+      // 0e-quater. API Dashboard : Gérer un ticket (claim / close / reopen)
+      const ticketActionMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/tickets\/([0-9A-Za-z_-]+)\/(claim|close|reopen)$/,
+      );
+      if (req.method === "POST" && ticketActionMatch) {
+        const [, guildId, threadId, action] = ticketActionMatch;
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const body = (await req.json().catch(() => null)) as {
+          csrfToken?: string;
+          reason?: string;
+        } | null;
+        if (!body || body.csrfToken !== session.csrfToken) {
+          return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
+        }
+        const existing = await store.getTicketByThreadId(threadId);
+        if (!existing || existing.guildId !== guildId) {
+          return Response.json({ error: "Ticket introuvable" }, { status: 404 });
+        }
+        const updated = action === "claim"
+          ? await store.claimTicket(threadId, session.userId)
+          : action === "close"
+          ? await store.closeTicket(threadId, session.userId, body.reason?.trim() || undefined)
+          : await store.reopenTicket(threadId);
+        if (!updated) {
+          return Response.json({ error: "Action impossible sur ce ticket" }, { status: 409 });
+        }
+        await bus.publishEvent({
+          type: "ticket.action",
+          guildId,
+          threadId,
+          action: action as "claim" | "close" | "reopen",
+          actorUserId: session.userId,
+          reason: body.reason?.trim() || undefined,
+        });
+        const openCount = await store.countOpenTicketsByGuild(guildId);
+        return Response.json({ ok: true, ticket: updated, openCount });
       }
       // 0f. Carte vidéo OpenGraph auto-hébergée pour vidéos > 10 Mo (GET /m/:cardId)
       const mediaCardMatch = pathname.match(/^\/m\/([A-Za-z0-9_-]+)$/);

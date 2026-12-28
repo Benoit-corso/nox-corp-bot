@@ -4,6 +4,7 @@ import {
   type DashboardSession,
   type DistributedPollWithResults,
   type GuildConfig,
+  TicketRecord,
 } from "@sentinel/shared";
 import type {
   DiscordGuildChannelSummary,
@@ -475,10 +476,15 @@ export function renderGuildSettingsPage(params: {
   roles: DiscordGuildRoleSummary[];
   overview?: DiscordGuildOverviewStats;
   members?: DiscordGuildMemberSummary[];
+  tickets?: TicketRecord[];
+  openTicketsCount?: number;
   saved?: boolean;
 }): Response {
   const { session, guild, config, channels, roles, overview } = params;
   const members = params.members ?? [];
+  const tickets = params.tickets ?? [];
+  const openTicketsCount = params.openTicketsCount ??
+    tickets.filter((t) => t.status !== "closed").length;
   const textChannels = [0, 5, 15];
   const voiceChannels = [2, 13];
   const categoryChannels = [4];
@@ -598,9 +604,6 @@ export function renderGuildSettingsPage(params: {
             <a href="/dashboard" style="color:var(--nox-text-secondary);font-weight:600;">
               ← Changer de serveur
             </a>
-            <span class="nox-mono" style="font-size:0.68rem;">
-              Sync Redis Temps Réel
-            </span>
           </div>
         </aside>
 
@@ -679,10 +682,10 @@ export function renderGuildSettingsPage(params: {
                   </div>
 
                   <div class="nox-overview-split">
-                    {/* Colonne gauche : Catégories & Canaux */}
-                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    {/* Colonne gauche : Canaux */}
+                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.65rem;">
                       <div style="display:flex;align-items:center;justify-content:space-between;">
-                        <h2 style="margin:0;font-size:1.05rem;">Catégories &amp; Canaux</h2>
+                        <h2 style="margin:0;font-size:0.98rem;">Canaux</h2>
                         <span
                           class="nox-mono"
                           style="font-size:0.75rem;color:var(--nox-text-muted);"
@@ -757,10 +760,10 @@ export function renderGuildSettingsPage(params: {
                       </div>
                     </div>
 
-                    {/* Colonne droite : Membres, Statuts & Rôles */}
-                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.85rem;">
+                    {/* Colonne droite : Membres */}
+                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.65rem;">
                       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                        <h2 style="margin:0;font-size:1.05rem;">Membres &amp; Rôles</h2>
+                        <h2 style="margin:0;font-size:0.98rem;">Membres</h2>
                         <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
                           <button
                             type="button"
@@ -1102,59 +1105,215 @@ export function renderGuildSettingsPage(params: {
 
               {/* ONGLET 4 : TICKETS */}
               <section class="nox-tab-panel" data-panel="tickets">
-                <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
-                  <h2 style="margin:0;font-size:1.1rem;">Tickets en Fils Privés</h2>
-                  <div class="nox-grid-2">
-                    <ChannelSelect
-                      name="ticket_log_channel_id"
-                      label="Salon d'archivage des Tickets"
-                      value={config.ticketLogChannelId}
-                      channels={channels}
-                      allowedTypes={textChannels}
-                    />
-                    <label style="display:block;">
-                      <span class="nox-label">Tickets max simultanés par membre (1–50)</span>
-                      <input
-                        type="number"
-                        name="max_open_tickets_per_user"
-                        min="1"
-                        max="50"
-                        value={config.maxOpenTicketsPerUser}
-                        class="nox-input"
+                <div style="display:flex;flex-direction:column;gap:1.1rem;">
+                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+                      <h2 style="margin:0;font-size:1rem;">Configuration des Tickets</h2>
+                      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                        <span
+                          id="nox-next-ticket-badge"
+                          class="nox-badge nox-badge-sage"
+                        >
+                          Prochain : #{config.nextTicketNumber}
+                        </span>
+                        <button
+                          type="button"
+                          id="nox-reset-tickets-btn"
+                          class="nox-btn"
+                          disabled={openTicketsCount > 0}
+                          title={openTicketsCount > 0
+                            ? "Fermez tous les tickets ouverts avant de réinitialiser le compteur"
+                            : "Remettre le compteur à #1"}
+                          style="padding:0.32rem 0.7rem;font-size:0.76rem;"
+                        >
+                          ↺ Reset compteur (#1)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="nox-grid-2">
+                      <ChannelSelect
+                        name="ticket_log_channel_id"
+                        label="Salon d'archivage des Tickets"
+                        value={config.ticketLogChannelId}
+                        channels={channels}
+                        allowedTypes={textChannels}
                       />
+                      <label style="display:block;">
+                        <span class="nox-label">Tickets max simultanés par membre (1–50)</span>
+                        <input
+                          type="number"
+                          name="max_open_tickets_per_user"
+                          min="1"
+                          max="50"
+                          value={config.maxOpenTicketsPerUser}
+                          class="nox-input"
+                        />
+                      </label>
+                    </div>
+
+                    <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                      <input
+                        type="checkbox"
+                        name="tickets_locked"
+                        value="1"
+                        checked={config.ticketsLocked}
+                      />
+                      🔒 Verrouiller l'ouverture de nouveaux tickets sur le serveur
                     </label>
+
+                    <div>
+                      <label class="nox-label">Message d'ouverture de ticket</label>
+                      <textarea
+                        id="nox-ticket-template"
+                        name="ticket_welcome_template"
+                        rows={2}
+                        class="nox-textarea"
+                      >
+                        {config.ticketWelcomeTemplate}
+                      </textarea>
+                      <VariableChips
+                        targetSelector="#nox-ticket-template"
+                        tokens={[
+                          "{{user}}",
+                          "{{username}}",
+                          "{{channel}}",
+                          "{{category}}",
+                          "{{subject}}",
+                        ]}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label class="nox-label">Message d'ouverture de ticket</label>
-                    <textarea
-                      id="nox-ticket-template"
-                      name="ticket_welcome_template"
-                      rows={2}
-                      class="nox-textarea"
-                    >
-                      {config.ticketWelcomeTemplate}
-                    </textarea>
-                    <VariableChips
-                      targetSelector="#nox-ticket-template"
-                      tokens={[
-                        "{{user}}",
-                        "{{username}}",
-                        "{{channel}}",
-                        "{{category}}",
-                        "{{subject}}",
-                      ]}
-                    />
+
+                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.75rem;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+                      <h2 style="margin:0;font-size:1rem;">
+                        Tickets du serveur ({tickets.length})
+                      </h2>
+                      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                        <button
+                          type="button"
+                          class="nox-chip nox-ticket-filter is-active"
+                          data-filter="all"
+                        >
+                          Tous ({tickets.length})
+                        </button>
+                        <button
+                          type="button"
+                          class="nox-chip nox-ticket-filter"
+                          data-filter="open"
+                        >
+                          Ouverts (<span id="nox-open-tickets-count">{openTicketsCount}</span>)
+                        </button>
+                        <button
+                          type="button"
+                          class="nox-chip nox-ticket-filter"
+                          data-filter="closed"
+                        >
+                          Fermés ({tickets.length - openTicketsCount})
+                        </button>
+                      </div>
+                    </div>
+
+                    <div id="nox-tickets-list" class="nox-scroll-box">
+                      {tickets.length === 0
+                        ? (
+                          <div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">
+                            Aucun ticket enregistré sur ce serveur.
+                          </div>
+                        )
+                        : tickets.map((t) => {
+                          const badgeClass = t.status === "closed"
+                            ? "nox-badge-red"
+                            : t.status === "claimed"
+                            ? "nox-badge-amber"
+                            : "nox-badge-sage";
+                          const statusTxt = t.status === "closed"
+                            ? "Fermé"
+                            : t.status === "claimed"
+                            ? "Pris en charge"
+                            : "Ouvert";
+                          return (
+                            <div
+                              key={t.threadId}
+                              class="nox-ticket-row"
+                              data-thread-id={t.threadId}
+                              data-ticket-status={t.status === "closed" ? "closed" : "open"}
+                            >
+                              <div style="min-width:0;flex:1;">
+                                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                                  <span class="nox-mono" style="font-size:0.75rem;font-weight:700;">
+                                    #{t.ticketNumber}
+                                  </span>
+                                  <strong style="font-size:0.85rem;">{t.subject}</strong>
+                                  <span class={`nox-badge ${badgeClass} nox-ticket-status-badge`}>
+                                    {statusTxt}
+                                  </span>
+                                  <span class="nox-badge">{t.category}</span>
+                                </div>
+                                <div
+                                  class="nox-mono"
+                                  style="font-size:0.72rem;color:var(--nox-text-muted);margin-top:0.2rem;"
+                                >
+                                  Auteur : {t.authorId} · Fil : {t.threadId}
+                                </div>
+                              </div>
+
+                              <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                                {t.status !== "closed" && (
+                                  <>
+                                    {t.status === "open" && (
+                                      <button
+                                        type="button"
+                                        class="nox-btn nox-ticket-act"
+                                        data-action="claim"
+                                        data-thread={t.threadId}
+                                        style="padding:0.25rem 0.55rem;font-size:0.74rem;"
+                                      >
+                                        Claim
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      class="nox-btn nox-btn-danger nox-ticket-act"
+                                      data-action="close"
+                                      data-thread={t.threadId}
+                                      style="padding:0.25rem 0.55rem;font-size:0.74rem;"
+                                    >
+                                      Fermer
+                                    </button>
+                                  </>
+                                )}
+                                {t.status === "closed" && (
+                                  <button
+                                    type="button"
+                                    class="nox-btn nox-btn-sage nox-ticket-act"
+                                    data-action="reopen"
+                                    data-thread={t.threadId}
+                                    style="padding:0.25rem 0.55rem;font-size:0.74rem;"
+                                  >
+                                    Rouvrir
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
                   </div>
                 </div>
               </section>
 
               {/* ONGLET 5 : SALONS VOCAUX DYNAMIQUES */}
               <section class="nox-tab-panel" data-panel="voice">
-                <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
-                  <h2 style="margin:0;font-size:1.1rem;">Salons Vocaux Dynamiques</h2>
-                  <p style="margin:0;font-size:0.85rem;color:var(--nox-text-secondary);">
+                <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
+                  <h2 style="margin:0;font-size:1rem;">Salons Vocaux Dynamiques</h2>
+                  <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
                     Chaque créateur de salon temporaire peut gérer son salon via{" "}
-                    <code class="nox-mono">/voice rename|lock|limit|kick|ban</code>.
+                    <code class="nox-mono">/voice rename|lock|limit|kick|ban</code>. Assurez-vous
+                    que le rôle du bot possède les permissions <strong>Gérer les salons</strong> et
+                    {" "}
+                    <strong>Déplacer des membres</strong>.
                   </p>
                   <div class="nox-grid-2">
                     <ChannelSelect
@@ -1389,6 +1548,7 @@ export function renderGuildSettingsPage(params: {
       automationRules: rules,
       ticketLogChannelId: String(fd.get('ticket_log_channel_id') || ''),
       maxOpenTicketsPerUser: Number(fd.get('max_open_tickets_per_user') || 2),
+      ticketsLocked: fd.get('tickets_locked') === '1',
       ticketWelcomeTemplate: String(fd.get('ticket_welcome_template') || ''),
       linkFixerEnabled: fd.get('link_fixer_enabled') === '1',
       disabledLinkRules: disabledRules,
@@ -1455,6 +1615,62 @@ export function renderGuildSettingsPage(params: {
       btn.classList.add('is-active');
       activeMemberFilter = btn.getAttribute('data-filter') || 'all';
       applyMemberFilters();
+    });
+  });
+
+  // 6. Gestion interactive des Tickets (Filtres, Claim/Fermer/Rouvrir, Reset compteur)
+  var csrfEl = document.querySelector('input[name="csrf_token"]');
+  var csrfTokenVal = csrfEl ? csrfEl.value : '';
+
+  document.querySelectorAll('.nox-ticket-filter').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('.nox-ticket-filter').forEach(function(b) {
+        b.classList.remove('is-active');
+      });
+      btn.classList.add('is-active');
+      var f = btn.getAttribute('data-filter') || 'all';
+      document.querySelectorAll('#nox-tickets-list .nox-ticket-row').forEach(function(row) {
+        var st = row.getAttribute('data-ticket-status') || 'open';
+        row.style.display = (f === 'all' || f === st) ? '' : 'none';
+      });
+    });
+  });
+
+  var resetTicketsBtn = document.getElementById('nox-reset-tickets-btn');
+  if (resetTicketsBtn) {
+    resetTicketsBtn.addEventListener('click', async function() {
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/tickets/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csrfToken: csrfTokenVal })
+      });
+      var json = await res.json().catch(function() { return {}; });
+      if (res.ok) {
+        var badge = document.getElementById('nox-next-ticket-badge');
+        if (badge) badge.textContent = 'Prochain : #1';
+        window.noxToast('Compteur de tickets réinitialisé à #1.');
+      } else {
+        window.noxToast(json.error || 'Impossible de réinitialiser le compteur.', 'error');
+      }
+    });
+  }
+
+  document.querySelectorAll('.nox-ticket-act').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var threadId = btn.getAttribute('data-thread');
+      var action = btn.getAttribute('data-action');
+      if (!threadId || !action) return;
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/tickets/' + encodeURIComponent(threadId) + '/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csrfToken: csrfTokenVal })
+      });
+      if (res.ok) {
+        window.noxToast('Ticket mis à jour.');
+        setTimeout(function() { location.reload(); }, 450);
+      } else {
+        window.noxToast('Action impossible sur ce ticket.', 'error');
+      }
     });
   });
 

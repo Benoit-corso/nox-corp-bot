@@ -268,7 +268,25 @@ Deno.test("bot/link_fixer - extracts standalone embed + uploads binary media via
 });
 
 Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, and closes with MD/HTML transcripts", async () => {
-  const { discord, engine } = await setupEngine();
+  const { store, discord, engine } = await setupEngine();
+
+  // Locked tickets blocks opening modal
+  await store.upsertGuildConfig("guild_1", { ticketsLocked: true });
+  await engine.handleButtonInteraction({
+    interactionId: "btn_locked",
+    interactionToken: "btok_locked",
+    guildId: "guild_1",
+    channelId: "chan_support",
+    userId: "user_55",
+    username: "Alice",
+    isStaff: false,
+    customId: "ticket:open:support",
+  });
+  assertEquals(discord.openedModals.length, 0);
+  assert(
+    discord.interactionReplies.some((r) => r.content?.includes("verrouillée")),
+  );
+  await store.upsertGuildConfig("guild_1", { ticketsLocked: false });
 
   // Open ticket modal includes optional fileUpload
   await engine.handleButtonInteraction({

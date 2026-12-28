@@ -94,7 +94,7 @@ export function loadConfig(
   const discordClientSecret = env.DISCORD_CLIENT_SECRET ?? "";
   const discordInviteUrl = env.DISCORD_INVITE_URL ||
     (discordClientId
-      ? `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413195217926&integration_type=0&scope=bot+applications.commands`
+      ? `https://discord.com/oauth2/authorize?client_id=${discordClientId}&permissions=564413213043734&integration_type=0&scope=bot+applications.commands`
       : "");
   if (options.requireBotSecrets && (!discordBotToken || !discordApplicationId)) {
     throw new Error("DISCORD_BOT_TOKEN and DISCORD_APPLICATION_ID are required to start the bot.");

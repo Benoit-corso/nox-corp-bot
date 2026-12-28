@@ -374,6 +374,31 @@ export class MultiRegionStore implements SentinelStore {
     );
   }
 
+  async countOpenTicketsByGuild(guildId: string): Promise<number> {
+    return await this.#executeRead(
+      [`tickets_guild:${guildId}`],
+      (s) => s.countOpenTicketsByGuild(guildId),
+    );
+  }
+
+  async listGuildTickets(guildId: string, limit = 100): Promise<TicketRecord[]> {
+    return await this.#executeRead(
+      [`tickets_guild:${guildId}`],
+      (s) => s.listGuildTickets(guildId, limit),
+    );
+  }
+
+  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+    const res = await this.#primaryState.node.store.resetGuildTicketCounter(guildId);
+    if (res.ok) {
+      await this.#recordWriteAndFanOut(
+        `guild_config:${guildId}`,
+        (rep) => rep.resetGuildTicketCounter(guildId),
+      );
+    }
+    return res;
+  }
+
   async createTicket(params: {
     guildId: string;
     threadId: string;
@@ -425,8 +450,31 @@ export class MultiRegionStore implements SentinelStore {
         `tickets_author:${closed.guildId}:${closed.authorId}`,
         Date.now() + this.#writeFenceMs,
       );
+      this.#writeFences.set(
+        `tickets_guild:${closed.guildId}`,
+        Date.now() + this.#writeFenceMs,
+      );
     }
     return closed;
+  }
+
+  async reopenTicket(threadId: string): Promise<TicketRecord | undefined> {
+    const reopened = await this.#primaryState.node.store.reopenTicket(threadId);
+    if (reopened) {
+      await this.#recordWriteAndFanOut(
+        `ticket:${threadId}`,
+        (rep) => rep.reopenTicket(threadId),
+      );
+      this.#writeFences.set(
+        `tickets_author:${reopened.guildId}:${reopened.authorId}`,
+        Date.now() + this.#writeFenceMs,
+      );
+      this.#writeFences.set(
+        `tickets_guild:${reopened.guildId}`,
+        Date.now() + this.#writeFenceMs,
+      );
+    }
+    return reopened;
   }
 
   async createNewsFeed(params: {

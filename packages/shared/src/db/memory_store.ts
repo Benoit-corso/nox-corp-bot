@@ -153,7 +153,34 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve(count);
   }
 
-  createTicket(params: {
+  countOpenTicketsByGuild(guildId: string): Promise<number> {
+    let count = 0;
+    for (const t of this.#tickets.values()) {
+      if (t.guildId === guildId && t.status !== "closed") {
+        count++;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
+  listGuildTickets(guildId: string, limit = 100): Promise<TicketRecord[]> {
+    const list = Array.from(this.#tickets.values())
+      .filter((t) => t.guildId === guildId)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map((t) => ({ ...t }));
+    return Promise.resolve(list);
+  }
+
+  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+    const openCount = await this.countOpenTicketsByGuild(guildId);
+    if (openCount > 0) return { ok: false, openCount };
+    const cfg = await this.getGuildConfig(guildId);
+    this.#configs.set(guildId, { ...cfg, nextTicketNumber: 1 });
+    return { ok: true, openCount: 0 };
+  }
+
+  async createTicket(params: {
     guildId: string;
     threadId: string;
     parentChannelId: string;
@@ -161,8 +188,13 @@ export class InMemoryStore implements SentinelStore {
     category: string;
     subject: string;
   }): Promise<TicketRecord> {
+    const cfg = await this.getGuildConfig(params.guildId);
+    const ticketNumber = cfg.nextTicketNumber || 1;
+    this.#configs.set(params.guildId, { ...cfg, nextTicketNumber: ticketNumber + 1 });
+
     const record: TicketRecord = {
       id: this.#nextTicketId++,
+      ticketNumber,
       guildId: params.guildId,
       threadId: params.threadId,
       parentChannelId: params.parentChannelId,
@@ -173,7 +205,7 @@ export class InMemoryStore implements SentinelStore {
       createdAtIso: new Date().toISOString(),
     };
     this.#tickets.set(params.threadId, record);
-    return Promise.resolve({ ...record });
+    return { ...record };
   }
 
   getTicketByThreadId(threadId: string): Promise<TicketRecord | undefined> {
@@ -200,6 +232,16 @@ export class InMemoryStore implements SentinelStore {
     found.closedBy = closedByUserId;
     found.closeReason = closeReason;
     found.closedAtIso = new Date().toISOString();
+    return Promise.resolve({ ...found });
+  }
+
+  reopenTicket(threadId: string): Promise<TicketRecord | undefined> {
+    const found = this.#tickets.get(threadId);
+    if (!found) return Promise.resolve(undefined);
+    found.status = "open";
+    found.closedBy = undefined;
+    found.closeReason = undefined;
+    found.closedAtIso = undefined;
     return Promise.resolve({ ...found });
   }
 

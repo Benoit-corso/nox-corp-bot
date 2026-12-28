@@ -368,6 +368,11 @@ Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing li
   assert(homeHtml.includes("/linked-roles"));
   assert(homeHtml.includes("Salons Vocaux Dynamiques"));
   assert(homeHtml.includes("Gatekeeper &amp; Anti-Raid"));
+  const footerStart = homeHtml.indexOf('<footer class="nox-footer">');
+  assert(footerStart !== -1);
+  const footerHtml = homeHtml.slice(footerStart);
+  assert(!footerHtml.includes("Console Serveurs"));
+  assert(!footerHtml.includes('href="/polls"'));
 
   // /privacy
   const privRes = await handler(new Request("https://discord.nox-corp.net/privacy"));
@@ -406,8 +411,9 @@ Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing li
   assertEquals(dashRes.status, 200);
   const dashHtml = await dashRes.text();
   assert(dashHtml.includes('data-tab="overview"'));
-  assert(dashHtml.includes("Catégories &amp; Canaux"));
-  assert(dashHtml.includes("Membres &amp; Rôles"));
+  assert(dashHtml.includes(">Canaux<"));
+  assert(dashHtml.includes(">Membres<"));
+  assert(!dashHtml.includes("Sync Redis Temps Réel"));
   assert(dashHtml.includes("@nox_one"));
   assert(dashHtml.includes("@alice"));
   assert(dashHtml.includes("is-online"));
@@ -554,4 +560,93 @@ Deno.test("dashboard - PWA manifest, Linked Roles via /auth/discord/callback, an
   assert(dashHtml.includes("nox-workspace"));
   assert(dashHtml.includes("nox-sidebar"));
   assert(dashHtml.includes("nox-tab-viewport"));
+});
+
+Deno.test("dashboard - ticket management API (claim, close, reopen, lock, and counter reset)", async () => {
+  const { store, bus, handler } = setupDashboardPortal();
+
+  await bus.saveDashboardSession("sid_tickets", {
+    userId: "user_admin_1",
+    username: "Nox",
+    csrfToken: "csrf_tickets",
+    guilds: [{ id: "111111", name: "Nox Corporation", permissions: "8", owner: true }],
+  });
+
+  const ticket = await store.createTicket({
+    guildId: "111111",
+    threadId: "th_9001",
+    parentChannelId: "ch_log",
+    authorId: "u1",
+    category: "support",
+    subject: "Aide vocaux",
+  });
+  assertEquals(ticket.ticketNumber, 1);
+
+  // 1. Reset counter while ticket is open -> 409 Conflict
+  const badReset = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/reset", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+      body: JSON.stringify({ csrfToken: "csrf_tickets" }),
+    }),
+  );
+  assertEquals(badReset.status, 409);
+
+  // 2. Claim ticket from dashboard
+  const claimRes = await handler(
+    new Request(
+      "https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/th_9001/claim",
+      {
+        method: "POST",
+        headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+        body: JSON.stringify({ csrfToken: "csrf_tickets" }),
+      },
+    ),
+  );
+  assertEquals(claimRes.status, 200);
+  const claimJson = await claimRes.json();
+  assertEquals(claimJson.ticket.status, "claimed");
+
+  // 3. Close ticket from dashboard
+  const closeRes = await handler(
+    new Request(
+      "https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/th_9001/close",
+      {
+        method: "POST",
+        headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+        body: JSON.stringify({ csrfToken: "csrf_tickets", reason: "Résolu" }),
+      },
+    ),
+  );
+  assertEquals(closeRes.status, 200);
+  const closeJson = await closeRes.json();
+  assertEquals(closeJson.ticket.status, "closed");
+  assertEquals(closeJson.openCount, 0);
+
+  // 4. Reset counter now that 0 tickets are open -> 200 OK
+  const okReset = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/reset", {
+      method: "POST",
+      headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+      body: JSON.stringify({ csrfToken: "csrf_tickets" }),
+    }),
+  );
+  assertEquals(okReset.status, 200);
+  const cfgAfterReset = await store.getGuildConfig("111111");
+  assertEquals(cfgAfterReset.nextTicketNumber, 1);
+
+  // 5. Reopen ticket from dashboard
+  const reopenRes = await handler(
+    new Request(
+      "https://discord.nox-corp.net/api/dashboard/guilds/111111/tickets/th_9001/reopen",
+      {
+        method: "POST",
+        headers: { cookie: "sentinel_sid=sid_tickets", "content-type": "application/json" },
+        body: JSON.stringify({ csrfToken: "csrf_tickets" }),
+      },
+    ),
+  );
+  assertEquals(reopenRes.status, 200);
+  const reopenJson = await reopenRes.json();
+  assertEquals(reopenJson.ticket.status, "open");
 });

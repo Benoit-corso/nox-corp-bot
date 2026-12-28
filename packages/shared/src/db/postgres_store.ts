@@ -75,6 +75,7 @@ export class PostgresStore implements SentinelStore {
         "001_initial_schema.sql",
         "002_dashboard_settings.sql",
         "003_automation_rules_and_polls.sql",
+        "004_ticket_management.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
@@ -130,6 +131,7 @@ export class PostgresStore implements SentinelStore {
         raid_threshold_count, raid_window_seconds, quarantine_role_id,
         verified_role_id, staff_role_id, mod_log_channel_id,
         verification_channel_id, ticket_log_channel_id, max_open_tickets_per_user,
+        tickets_locked, next_ticket_number,
         link_fixer_enabled, disabled_link_rules, required_oauth_providers,
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
         dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
@@ -151,6 +153,8 @@ export class PostgresStore implements SentinelStore {
         ${merged.verificationChannelId ?? null},
         ${merged.ticketLogChannelId ?? null},
         ${merged.maxOpenTicketsPerUser},
+        ${merged.ticketsLocked},
+        ${merged.nextTicketNumber},
         ${merged.linkFixerEnabled},
         ${merged.disabledLinkRules},
         ${merged.requiredOauthProviders},
@@ -182,6 +186,8 @@ export class PostgresStore implements SentinelStore {
         verification_channel_id = EXCLUDED.verification_channel_id,
         ticket_log_channel_id = EXCLUDED.ticket_log_channel_id,
         max_open_tickets_per_user = EXCLUDED.max_open_tickets_per_user,
+        tickets_locked = EXCLUDED.tickets_locked,
+        next_ticket_number = EXCLUDED.next_ticket_number,
         link_fixer_enabled = EXCLUDED.link_fixer_enabled,
         disabled_link_rules = EXCLUDED.disabled_link_rules,
         required_oauth_providers = EXCLUDED.required_oauth_providers,
@@ -265,6 +271,42 @@ export class PostgresStore implements SentinelStore {
     return Number(rows[0]?.cnt ?? 0);
   }
 
+  async countOpenTicketsByGuild(guildId: string): Promise<number> {
+    const rows = await this.sql`
+      SELECT COUNT(*)::int AS cnt FROM tickets
+      WHERE guild_id = ${guildId} AND status <> 'closed'
+    `;
+    return Number(rows[0]?.cnt ?? 0);
+  }
+
+  async listGuildTickets(guildId: string, limit = 100): Promise<TicketRecord[]> {
+    const rows = await this.sql`
+      SELECT * FROM tickets
+      WHERE guild_id = ${guildId}
+      ORDER BY id DESC
+      LIMIT ${limit}
+    `;
+    return rows.map((r) => this.#mapTicket(r));
+  }
+
+  async resetGuildTicketCounter(guildId: string): Promise<{ ok: boolean; openCount: number }> {
+    return await this.sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      const openRows = await q`
+        SELECT COUNT(*)::int AS cnt FROM tickets
+        WHERE guild_id = ${guildId} AND status <> 'closed'
+      `;
+      const openCount = Number(openRows[0]?.cnt ?? 0);
+      if (openCount > 0) return { ok: false, openCount };
+      await q`
+        INSERT INTO guild_configs (guild_id, next_ticket_number)
+        VALUES (${guildId}, 1)
+        ON CONFLICT (guild_id) DO UPDATE SET next_ticket_number = 1, updated_at = NOW()
+      `;
+      return { ok: true, openCount: 0 };
+    });
+  }
+
   async createTicket(params: {
     guildId: string;
     threadId: string;
@@ -273,14 +315,29 @@ export class PostgresStore implements SentinelStore {
     category: string;
     subject: string;
   }): Promise<TicketRecord> {
-    const rows = await this.sql`
-      INSERT INTO tickets (guild_id, thread_id, parent_channel_id, author_id, category, subject)
-      VALUES (
-        ${params.guildId}, ${params.threadId}, ${params.parentChannelId},
-        ${params.authorId}, ${params.category}, ${params.subject}
-      )
-      RETURNING *
-    `;
+    const rows = await this.sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      await q`
+        INSERT INTO guild_configs (guild_id) VALUES (${params.guildId})
+        ON CONFLICT (guild_id) DO NOTHING
+      `;
+      const cfgRows = await q`
+        UPDATE guild_configs
+        SET next_ticket_number = next_ticket_number + 1
+        WHERE guild_id = ${params.guildId}
+        RETURNING next_ticket_number - 1 AS ticket_number
+      `;
+      const ticketNumber = Number(cfgRows[0]?.ticket_number ?? 1);
+      return await q`
+        INSERT INTO tickets (
+          guild_id, thread_id, parent_channel_id, author_id, category, subject, ticket_number
+        ) VALUES (
+          ${params.guildId}, ${params.threadId}, ${params.parentChannelId},
+          ${params.authorId}, ${params.category}, ${params.subject}, ${ticketNumber}
+        )
+        RETURNING *
+      `;
+    });
     return this.#mapTicket(rows[0]);
   }
 
@@ -310,6 +367,19 @@ export class PostgresStore implements SentinelStore {
           closed_by = ${closedByUserId},
           close_reason = ${closeReason ?? null},
           closed_at = NOW()
+      WHERE thread_id = ${threadId}
+      RETURNING *
+    `;
+    return rows.length > 0 ? this.#mapTicket(rows[0]) : undefined;
+  }
+
+  async reopenTicket(threadId: string): Promise<TicketRecord | undefined> {
+    const rows = await this.sql`
+      UPDATE tickets
+      SET status = 'open',
+          closed_by = NULL,
+          close_reason = NULL,
+          closed_at = NULL
       WHERE thread_id = ${threadId}
       RETURNING *
     `;
@@ -638,6 +708,8 @@ export class PostgresStore implements SentinelStore {
         : undefined,
       ticketLogChannelId: row.ticket_log_channel_id ? String(row.ticket_log_channel_id) : undefined,
       maxOpenTicketsPerUser: Number(row.max_open_tickets_per_user),
+      ticketsLocked: Boolean(row.tickets_locked ?? false),
+      nextTicketNumber: Number(row.next_ticket_number ?? 1),
       linkFixerEnabled: Boolean(row.link_fixer_enabled),
       disabledLinkRules: (row.disabled_link_rules ?? []) as LinkFixRuleId[],
       requiredOauthProviders: (row.required_oauth_providers ?? ["x"]) as OAuthProviderId[],
@@ -672,6 +744,7 @@ export class PostgresStore implements SentinelStore {
   #mapTicket(row: postgres.Row): TicketRecord {
     return {
       id: Number(row.id),
+      ticketNumber: Number(row.ticket_number ?? row.id),
       guildId: String(row.guild_id),
       threadId: String(row.thread_id),
       parentChannelId: String(row.parent_channel_id),

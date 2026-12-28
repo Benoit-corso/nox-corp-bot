@@ -92,6 +92,14 @@ export type SentinelEvent =
   | {
     type: "poll.closed";
     pollId: string;
+  }
+  | {
+    type: "ticket.action";
+    guildId: string;
+    threadId: string;
+    action: "claim" | "close" | "reopen";
+    actorUserId: string;
+    reason?: string;
   };
 
 /**

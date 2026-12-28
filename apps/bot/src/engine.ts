@@ -195,6 +195,26 @@ export class SentinelBotEngine {
       return;
     }
 
+    if (event.type === "ticket.action") {
+      if (event.action === "claim") {
+        await this.#discord.sendMessage(event.threadId, {
+          content: `🙋 Ce ticket est pris en charge par <@${event.actorUserId}> (via console web).`,
+        }).catch(() => {});
+      } else if (event.action === "close") {
+        await this.#discord.sendMessage(event.threadId, {
+          content: `🔒 Ticket fermé par <@${event.actorUserId}> via la console web.${
+            event.reason ? ` Motif : ${event.reason}` : ""
+          }`,
+        }).catch(() => {});
+        await this.#discord.archiveAndLockThread(event.threadId).catch(() => {});
+      } else if (event.action === "reopen") {
+        await this.#discord.sendMessage(event.threadId, {
+          content: `🔓 Ticket rouvert par <@${event.actorUserId}> via la console web.`,
+        }).catch(() => {});
+      }
+      return;
+    }
+
     if (event.type === "news.webhook_received") {
       await this.publishNews({
         guildId: event.guildId,
@@ -459,25 +479,43 @@ export class SentinelBotEngine {
         cfg.dynamicVoiceLobbyChannelId &&
         event.newChannelId === cfg.dynamicVoiceLobbyChannelId
       ) {
-        const channelName = renderTemplate(
-          cfg.dynamicVoiceNameTemplate || "🔊 Salon de {{username}}",
-          {
-            user: event.username,
-            username: event.username,
-            channel: event.newChannelId,
-            server: event.guildId,
-          },
-        ).slice(0, 90);
-
-        const createdId = await this.#discord.createVoiceChannel({
+        this.#logger.info("Member joined dynamic voice lobby", {
           guildId: event.guildId,
-          name: channelName,
-          parentCategoryId: cfg.dynamicVoiceCategoryId,
+          userId: event.userId,
+          lobbyChannelId: event.newChannelId,
+          categoryId: cfg.dynamicVoiceCategoryId,
         });
+        try {
+          const channelName = renderTemplate(
+            cfg.dynamicVoiceNameTemplate || "🔊 Salon de {{username}}",
+            {
+              user: event.username,
+              username: event.username,
+              channel: event.newChannelId,
+              server: event.guildId,
+            },
+          ).slice(0, 90);
 
-        await this.#bus.registerDynamicVoiceChannel(createdId, event.guildId, event.userId);
-        await this.#bus.trackDynamicVoiceJoin(createdId, event.userId);
-        await this.#discord.moveMemberVoiceChannel(event.guildId, event.userId, createdId);
+          const createdId = await this.#discord.createVoiceChannel({
+            guildId: event.guildId,
+            name: channelName,
+            parentCategoryId: cfg.dynamicVoiceCategoryId,
+          });
+
+          await this.#bus.registerDynamicVoiceChannel(createdId, event.guildId, event.userId);
+          await this.#bus.trackDynamicVoiceJoin(createdId, event.userId);
+          await this.#discord.moveMemberVoiceChannel(event.guildId, event.userId, createdId);
+        } catch (err) {
+          this.#logger.error(
+            "Failed to create or move member into dynamic voice channel (check Manage Channels & Move Members permissions)",
+            {
+              guildId: event.guildId,
+              userId: event.userId,
+              lobbyChannelId: event.newChannelId,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          );
+        }
       }
     }
   }
@@ -589,6 +627,18 @@ export class SentinelBotEngine {
 
     // 3. Ouverture d'une modale de Ticket depuis le panneau
     if (event.customId === "ticket:category_select" || event.customId.startsWith("ticket:open:")) {
+      const cfg = await this.#store.getGuildConfig(event.guildId);
+      if (cfg.ticketsLocked) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content:
+            "🔒 L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+        });
+        return;
+      }
+
       const category = event.selectedValues?.[0] ??
         event.customId.split(":")[2] ??
         "support";
@@ -701,6 +751,14 @@ export class SentinelBotEngine {
       try {
         const category = event.customId.slice("ticket:open_modal:".length) || "support";
         const cfg = await this.#store.getGuildConfig(event.guildId);
+        if (cfg.ticketsLocked) {
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content:
+              "🔒 L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+          });
+          return;
+        }
         const openCount = await this.#store.countOpenTicketsByAuthor(event.guildId, event.userId);
 
         if (openCount >= cfg.maxOpenTicketsPerUser) {
@@ -761,7 +819,7 @@ export class SentinelBotEngine {
           allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
           embeds: [
             {
-              title: `Ticket #${ticket.id} — ${subject}`,
+              title: `Ticket #${ticket.ticketNumber} — ${subject}`,
               description:
                 `${ticketIntro}\n\n**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>${
                   description ? `\n\n${description}` : ""
