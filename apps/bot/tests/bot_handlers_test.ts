@@ -554,6 +554,72 @@ Deno.test("bot/commands - enforces staff permissions and executes /raid, /panel,
   assertEquals(socialIgReply.embeds?.length, 1);
   assert(socialIgReply.embeds![0].description.includes("Traduction (FR)"));
   assertEquals(socialIgReply.files?.length, 1);
+
+  // /social with 12-image carousel batches 10 files in interaction reply + 2 in follow-up sendMessage
+  const batchBus = new InMemoryCoordBus();
+  const batchDiscord = new MockDiscordAdapter();
+  const batchStore = new InMemoryStore();
+  const batchLogger = new Logger("test:bot:batch", "error");
+  const edges12 = Array.from({ length: 12 }, (_, idx) => ({
+    node: {
+      is_video: false,
+      display_url: `https://scontent.cdninstagram.com/v/t51.82787-15/item_${idx + 1}.jpg`,
+    },
+  }));
+  const batchEngine = new SentinelBotEngine({
+    store: batchStore,
+    bus: batchBus,
+    discord: batchDiscord,
+    portalBaseUrl: "https://auth.example.com",
+    logger: batchLogger,
+    socialEmbedService: new StandaloneSocialEmbedService({
+      bus: batchBus,
+      portalBaseUrl: "https://auth.example.com",
+      fetchFn: (input) => {
+        const url = String(input);
+        if (url === "https://www.instagram.com/api/graphql") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: {
+                  xdt_shortcode_media: {
+                    owner: { username: "c.pgrn", full_name: "Cyril Podgorny" },
+                    edge_sidecar_to_children: { edges: edges12 },
+                  },
+                },
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(new Uint8Array([1, 2, 3]), {
+            status: 200,
+            headers: { "content-type": "image/jpeg", "content-length": "3" },
+          }),
+        );
+      },
+    }),
+  });
+
+  await batchEngine.handleSlashCommand({
+    interactionId: "cmd_social_batch",
+    interactionToken: "tok_social_batch",
+    guildId: "guild_1",
+    channelId: "chan_chat",
+    userId: "regular_user",
+    username: "Bob",
+    isAdminOrStaff: false,
+    commandName: "social",
+    options: { link: "https://www.instagram.com/p/DhQTtcKCpr5/" },
+  });
+
+  assertEquals(batchDiscord.interactionReplies[0].files?.length, 10);
+  assertEquals(batchDiscord.sentMessages.length, 1);
+  assertEquals(batchDiscord.sentMessages[0].channelId, "chan_chat");
+  assertEquals(batchDiscord.sentMessages[0].files?.length, 2);
+  assertEquals(batchDiscord.sentMessages[0].files?.[0].name, "media_11.jpg");
+  assertEquals(batchDiscord.sentMessages[0].files?.[1].name, "media_12.jpg");
 });
 
 Deno.test("bot/antispam - deletes burst spam, applies timeout_5m action, and exempts staff", async () => {

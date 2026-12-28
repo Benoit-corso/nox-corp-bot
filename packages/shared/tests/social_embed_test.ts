@@ -1215,3 +1215,89 @@ Deno.test("social_embed - Instagram /embed/captioned/ double-escaped sidecar ext
   assert(gallery?.embeds[1].imageUrl?.includes("slide2.jpg"));
   assert(gallery?.embeds[2].imageUrl?.includes("slide3.jpg"));
 });
+
+Deno.test("social_embed - Instagram embed/captioned parses contextJSON up to 20 slides when /api/graphql is rate-limited", async () => {
+  const bus = new InMemoryCoordBus();
+
+  const edges = Array.from({ length: 15 }, (_, idx) => ({
+    node: {
+      is_video: false,
+      display_url: `https://scontent.cdninstagram.com/v/t51.82787-15/slide_${idx + 1}.jpg`,
+    },
+  }));
+  const ctxPayload = JSON.stringify({
+    context: {},
+    gql_data: {
+      shortcode_media: {
+        owner: {
+          username: "c.pgrn",
+          profile_pic_url: "https://scontent.cdninstagram.com/avatar.jpg",
+        },
+        edge_sidecar_to_children: { edges },
+      },
+    },
+  });
+  // Double-escaped as Instagram embeds contextJSON inside a JS string literal
+  const serializedCtx = JSON.stringify(ctxPayload).slice(1, -1);
+
+  const mockFetch: typeof fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://www.instagram.com/api/graphql") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            errors: [{ message: "Rate limit exceeded", severity: "CRITICAL", code: 1675004 }],
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("/embed/captioned/")) {
+      const headers = new Headers(init?.headers);
+      if (headers.get("Sec-Fetch-Dest") !== "iframe") {
+        return Promise.resolve(
+          new Response("<html><body>Empty shell</body></html>", { status: 200 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          `<html><head><title>Instagram</title></head><body><script>{"contextJSON":"${serializedCtx}"}</script></body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("instagram.com/p/DhQTtcKCpr5/")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Cyril Podgorny on Instagram" />
+            <meta property="og:description" content="751 likes, 24 comments - c.pgrn on December 22, 2026: &quot;Street View&quot;" />
+            <meta property="og:image" content="https://scontent.cdninstagram.com/v/t51.82787-15/slide_1.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const res = await service.resolveFromContent(
+    "https://www.instagram.com/p/DhQTtcKCpr5/?utm_source=ig_web_copy_link",
+  );
+  assertEquals(res?.post.media.length, 15);
+  assertEquals(res?.uploadedFiles.length, 15);
+  assertEquals(res?.uploadedFiles[0].name, "media_1.jpg");
+  assertEquals(res?.uploadedFiles[14].name, "media_15.jpg");
+  assertEquals(res?.post.authorAvatarUrl, "https://scontent.cdninstagram.com/avatar.jpg");
+});

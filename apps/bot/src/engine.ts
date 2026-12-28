@@ -361,16 +361,28 @@ export class SentinelBotEngine {
     const contentParts = [commentary, resolved.largeVideoCardUrl].filter((s) => Boolean(s));
     const finalContent = contentParts.join("\n") || undefined;
 
+    const MAX_DISCORD_FILES_PER_MESSAGE = 10;
+    const firstBatch = files.slice(0, MAX_DISCORD_FILES_PER_MESSAGE);
+
     // Cas particulier : message contenant un fichier uploadé -> conserver le message et supprimer uniquement l'embed cassé
     if (event.hasAttachments) {
       await this.#discord.suppressMessageEmbeds(event.channelId, event.messageId);
       await this.#discord.sendMessage(event.channelId, {
         content: resolved.largeVideoCardUrl,
         embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
-        files: files.length > 0 ? files : undefined,
+        files: firstBatch.length > 0 ? firstBatch : undefined,
         buttons: this.#buildSocialFooterButtons(resolved, false),
         replyToMessageId: event.messageId,
       });
+      for (
+        let offset = MAX_DISCORD_FILES_PER_MESSAGE;
+        offset < files.length;
+        offset += MAX_DISCORD_FILES_PER_MESSAGE
+      ) {
+        await this.#discord.sendMessage(event.channelId, {
+          files: files.slice(offset, offset + MAX_DISCORD_FILES_PER_MESSAGE),
+        });
+      }
       return;
     }
 
@@ -391,9 +403,23 @@ export class SentinelBotEngine {
       avatarUrl: event.authorAvatarUrl,
       content: finalContent,
       embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
-      files: files.length > 0 ? files : undefined,
+      files: firstBatch.length > 0 ? firstBatch : undefined,
       buttons: this.#buildSocialFooterButtons(resolved, true),
     });
+
+    for (
+      let offset = MAX_DISCORD_FILES_PER_MESSAGE;
+      offset < files.length;
+      offset += MAX_DISCORD_FILES_PER_MESSAGE
+    ) {
+      await this.#discord.executeRepostWebhook({
+        webhook: cached,
+        threadId: event.isThread ? event.channelId : undefined,
+        username: event.authorDisplayName,
+        avatarUrl: event.authorAvatarUrl,
+        files: files.slice(offset, offset + MAX_DISCORD_FILES_PER_MESSAGE),
+      });
+    }
 
     await this.#bus.recordRepostOwner(repostId, {
       authorId: event.authorId,
@@ -1143,13 +1169,23 @@ export class SentinelBotEngine {
           contentType: f.contentType,
         }));
 
+        const MAX_DISCORD_FILES_PER_MESSAGE = 10;
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
           content: resolved.largeVideoCardUrl,
           embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
-          files: files.length > 0 ? files : undefined,
+          files: files.length > 0 ? files.slice(0, MAX_DISCORD_FILES_PER_MESSAGE) : undefined,
           buttons: this.#buildSocialFooterButtons(resolved, false),
         });
+        for (
+          let offset = MAX_DISCORD_FILES_PER_MESSAGE;
+          offset < files.length;
+          offset += MAX_DISCORD_FILES_PER_MESSAGE
+        ) {
+          await this.#discord.sendMessage(event.channelId, {
+            files: files.slice(offset, offset + MAX_DISCORD_FILES_PER_MESSAGE),
+          });
+        }
       } catch (err) {
         this.#logger.error("Failed to process /social command", {
           error: err instanceof Error ? err.message : String(err),

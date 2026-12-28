@@ -146,7 +146,7 @@ function extractMediaFromGraphqlNode(node: IgGraphqlNode): ExtractedMedia[] {
   const sidecar = node.edge_sidecar_to_children?.edges;
   if (sidecar && sidecar.length > 0) {
     const items: ExtractedMedia[] = [];
-    for (const edge of sidecar.slice(0, 10)) {
+    for (const edge of sidecar.slice(0, 20)) {
       const child = edge.node;
       if (!child) continue;
       if (child.is_video && child.video_url) {
@@ -165,7 +165,7 @@ function extractMediaFromGraphqlNode(node: IgGraphqlNode): ExtractedMedia[] {
 
   if (node.carousel_media && node.carousel_media.length > 0) {
     const items: ExtractedMedia[] = [];
-    for (const item of node.carousel_media.slice(0, 10)) {
+    for (const item of node.carousel_media.slice(0, 20)) {
       const videoUrl = item.video_versions?.[0]?.url;
       const imageUrl = item.image_versions2?.candidates?.[0]?.url;
       if (videoUrl) {
@@ -265,6 +265,60 @@ async function tryInstagramGraphql(
   };
 }
 
+async function fetchCaptionedEmbedHtml(
+  embedUrl: string,
+  fetchFn: typeof fetch,
+): Promise<string | undefined> {
+  const attempts: Array<Record<string, string>> = [
+    {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Sec-Fetch-Dest": "iframe",
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Site": "cross-site",
+    },
+    {
+      "User-Agent": "curl/8.5.0",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  ];
+
+  let fallbackHtml: string | undefined;
+  for (const headers of attempts) {
+    const res = await fetchFn(embedUrl, {
+      redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
+      headers,
+    }).catch(() => undefined);
+    if (!res || !res.ok) continue;
+
+    const html = await res.text().catch(() => "");
+    if (!html) continue;
+    if (html.includes("contextJSON") || html.includes("EmbeddedMediaImage")) {
+      return html;
+    }
+    fallbackHtml ??= html;
+  }
+  return fallbackHtml;
+}
+
+function parseContextJsonNode(html: string): IgGraphqlNode | undefined {
+  const ctxMatch = html.match(/"contextJSON"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (!ctxMatch?.[1]) return undefined;
+  try {
+    const unescaped = JSON.parse(`"${ctxMatch[1]}"`) as string;
+    const ctx = JSON.parse(unescaped) as {
+      gql_data?: { shortcode_media?: IgGraphqlNode };
+    };
+    return ctx?.gql_data?.shortcode_media;
+  } catch {
+    return undefined;
+  }
+}
+
 async function tryInstagramCaptionedEmbed(
   cleanUrl: string,
   fetchFn: typeof fetch,
@@ -275,19 +329,22 @@ async function tryInstagramCaptionedEmbed(
   const shortcode = match[2];
   const embedUrl = `https://www.instagram.com/${kind}/${shortcode}/embed/captioned/`;
 
-  const res = await fetchFn(embedUrl, {
-    redirect: "follow",
-    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml",
-    },
-  }).catch(() => undefined);
-  if (!res || !res.ok) return undefined;
-
-  const html = await res.text().catch(() => "");
+  const html = await fetchCaptionedEmbedHtml(embedUrl, fetchFn);
   if (!html) return undefined;
+
+  const avatarMatch = html.match(/class="Avatar[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
+  const htmlAvatarUrl = avatarMatch?.[1] ? decodeHtmlEntities(avatarMatch[1]) : undefined;
+
+  const ctxNode = parseContextJsonNode(html);
+  if (ctxNode) {
+    const ctxMedia = extractMediaFromGraphqlNode(ctxNode);
+    if (ctxMedia.length > 0) {
+      return {
+        media: ctxMedia.slice(0, 20),
+        avatarUrl: ctxNode.owner?.profile_pic_url ?? htmlAvatarUrl,
+      };
+    }
+  }
 
   const normalizedHtml = html
     .replace(/\\"/g, '"')
@@ -359,11 +416,8 @@ async function tryInstagramCaptionedEmbed(
     }
   }
 
-  const avatarMatch = html.match(/class="Avatar[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
-  const avatarUrl = avatarMatch?.[1] ? decodeHtmlEntities(avatarMatch[1]) : undefined;
-
-  if (media.length === 0 && !avatarUrl) return undefined;
-  return { media: media.slice(0, 10), avatarUrl };
+  if (media.length === 0 && !htmlAvatarUrl) return undefined;
+  return { media: media.slice(0, 20), avatarUrl: htmlAvatarUrl };
 }
 
 async function tryInstagramMediaEndpoint(

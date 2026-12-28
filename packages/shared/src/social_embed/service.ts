@@ -268,26 +268,39 @@ export class StandaloneSocialEmbedService {
     const fallbackImageUrls: string[] = [];
     let largeVideoCardUrl: string | undefined;
 
-    let idx = 1;
-    for (const media of post.media.slice(0, 10)) {
-      const candidates = [media.url, ...(media.alternativeUrls ?? [])];
-      let uploaded = false;
-      for (const candidateUrl of candidates) {
-        const dl = await downloadMediaWithLimit(
-          candidateUrl,
-          this.#maxUploadBytes,
-          this.#fetchFn,
-          idx,
-        );
-        if (dl.ok) {
-          uploadedFiles.push(dl.file);
-          idx++;
-          uploaded = true;
-          break;
-        }
-      }
-      if (uploaded) continue;
+    const mediaSlice = post.media.slice(0, 20);
+    const downloadedSlots: Array<UploadedMediaFile | undefined> = new Array(mediaSlice.length);
 
+    for (let batchStart = 0; batchStart < mediaSlice.length; batchStart += 5) {
+      const batch = mediaSlice.slice(batchStart, batchStart + 5);
+      await Promise.all(
+        batch.map(async (media, offset) => {
+          const mediaIndex = batchStart + offset + 1;
+          const candidates = [media.url, ...(media.alternativeUrls ?? [])];
+          for (const candidateUrl of candidates) {
+            const dl = await downloadMediaWithLimit(
+              candidateUrl,
+              this.#maxUploadBytes,
+              this.#fetchFn,
+              mediaIndex,
+            );
+            if (dl.ok) {
+              downloadedSlots[batchStart + offset] = dl.file;
+              return;
+            }
+          }
+        }),
+      );
+    }
+
+    for (let i = 0; i < mediaSlice.length; i++) {
+      const file = downloadedSlots[i];
+      if (file) {
+        uploadedFiles.push(file);
+        continue;
+      }
+
+      const media = mediaSlice[i];
       // Média > limite Discord ou téléchargement refusé : on utilise le média hébergé par la plateforme
       if (media.kind === "image" && fallbackImageUrls.length < 4) {
         fallbackImageUrls.push(media.url);
