@@ -126,6 +126,7 @@ Read-Heavy automatique au plus proche par latence RTT** :
      - `/news publish|schedule|feed_add|feed_list|feed_remove` — Publier et agréger des actualités.
      - `/social link:<url> [langue]` — Extraire une publication sociale avec média et traduction.
      - `/poll create|list|close` — Créer, lister ou clôturer un sondage distribué multi-serveurs.
+     - `/voice rename|lock|limit|kick|ban` — Gérer son propre salon vocal dynamique.
      - `/clear [amount] [channel] [include_pinned]` — Nettoyer un salon.
 
 ---

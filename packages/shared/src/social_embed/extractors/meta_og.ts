@@ -193,6 +193,7 @@ async function tryInstagramGraphql(
 
   const res = await fetchFn("https://www.instagram.com/api/graphql", {
     method: "POST",
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -248,6 +249,7 @@ async function tryInstagramCaptionedEmbed(
 
   const res = await fetchFn(embedUrl, {
     redirect: "follow",
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -305,6 +307,7 @@ async function tryInstagramMediaEndpoint(
   const res = await fetchFn(mediaUrl, {
     method: "HEAD",
     redirect: "follow",
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -327,6 +330,7 @@ async function tryInstagramOEmbed(
     encodeURIComponent(cleanUrl)
   }&access_token=${encodeURIComponent(metaAppToken)}`;
   const res = await fetchFn(endpoint, {
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: { Accept: "application/json" },
   }).catch(() => undefined);
   if (!res?.ok) return undefined;
@@ -369,6 +373,7 @@ export async function extractMetaOpenGraphPost(
   const [res, igEmbed] = await Promise.all([
     fetchFn(cleanUrl, {
       redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
         Accept: "text/html,application/xhtml+xml",

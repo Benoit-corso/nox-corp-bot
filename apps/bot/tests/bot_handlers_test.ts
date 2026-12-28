@@ -144,7 +144,10 @@ Deno.test("bot/gatekeeper - quarantines young member, issues OAuth link, and unl
 
   const reply = discord.interactionReplies[0];
   assertEquals(reply.ephemeral, true);
-  assert(reply.content.includes("https://auth.example.com/verify?token="));
+  assertEquals(reply.embeds?.length, 1);
+  assertEquals(reply.buttons?.length, 1);
+  assertEquals(reply.buttons![0].style, "link");
+  assert(reply.buttons![0].url?.includes("https://auth.example.com/verify?token="));
 
   // Simulate Portal completing OAuth X verification
   await bus.publishEvent({
@@ -267,7 +270,21 @@ Deno.test("bot/link_fixer - extracts standalone embed + uploads binary media via
 Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, and closes with MD/HTML transcripts", async () => {
   const { discord, engine } = await setupEngine();
 
-  // Open ticket via modal submit
+  // Open ticket modal includes optional fileUpload
+  await engine.handleButtonInteraction({
+    interactionId: "btn_open_1",
+    interactionToken: "btok_1",
+    guildId: "guild_1",
+    channelId: "chan_support",
+    userId: "user_55",
+    username: "Alice",
+    isStaff: false,
+    customId: "ticket:open:support",
+  });
+  assertEquals(discord.openedModals.length, 1);
+  assertEquals(discord.openedModals[0].fileUpload?.customId, "attachments");
+
+  // Open ticket via modal submit with attachment
   await engine.handleModalSubmit({
     interactionId: "mod_1",
     interactionToken: "mtok_1",
@@ -281,10 +298,23 @@ Deno.test("bot/tickets - opens private thread, enforces per-user limit, claims, 
       subject: "Besoin d'aide OAuth",
       description: "Mon compte X affiche une erreur.",
     },
+    attachments: [
+      {
+        filename: "capture.png",
+        url: "https://cdn.discordapp.com/attachments/1/2/capture.png",
+        contentType: "image/png",
+      },
+    ],
   });
 
   assertEquals(discord.createdPrivateThreads.length, 1);
   const threadId = discord.createdPrivateThreads[0].threadId;
+  const threadInitMsg = discord.sentMessages.find((m) => m.channelId === threadId);
+  assert(threadInitMsg?.embeds?.[0].description.includes("capture.png"));
+  assertEquals(
+    threadInitMsg?.embeds?.[0].imageUrl,
+    "https://cdn.discordapp.com/attachments/1/2/capture.png",
+  );
 
   // Second ticket attempt while maxOpenTicketsPerUser === 1 -> rejected ephemerally
   await engine.handleModalSubmit({
@@ -896,4 +926,133 @@ Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and 
 
   assertEquals(discord.editedMessages.length, 2);
   assert(discord.editedMessages[0].embeds?.[0].description.includes("100%"));
+});
+
+Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban from /voice", async () => {
+  const { store, discord, engine } = await setupEngine();
+
+  await store.upsertGuildConfig("guild_1", {
+    dynamicVoiceLobbyChannelId: "vc_lobby",
+    dynamicVoiceCategoryId: "cat_voice",
+  });
+
+  // Owner joins lobby -> creates dynamic channel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_1",
+    userId: "owner_1",
+    username: "NoxOwner",
+    newChannelId: "vc_lobby",
+  });
+
+  const createdChannelId = discord.createdVoiceChannels[0].channelId;
+
+  // Non-owner cannot manage owner_1's channel
+  await engine.handleSlashCommand({
+    interactionId: "v_denied",
+    interactionToken: "tok_v_denied",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "stranger_2",
+    username: "Stranger",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "rename",
+    options: { name: "Hijack" },
+  });
+  assert(
+    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
+      "propriétaire",
+    ),
+  );
+
+  // Owner executes rename, lock, limit, kick, ban
+  await engine.handleSlashCommand({
+    interactionId: "v_ren",
+    interactionToken: "tok_v_ren",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "rename",
+    options: { name: "Salon Chill" },
+  });
+  await engine.handleSlashCommand({
+    interactionId: "v_lock",
+    interactionToken: "tok_v_lock",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "lock",
+    options: { locked: true },
+  });
+  await engine.handleSlashCommand({
+    interactionId: "v_lim",
+    interactionToken: "tok_v_lim",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "limit",
+    options: { max: 5 },
+  });
+  await engine.handleSlashCommand({
+    interactionId: "v_kick",
+    interactionToken: "tok_v_kick",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "kick",
+    options: { user: "troll_3" },
+  });
+  await engine.handleSlashCommand({
+    interactionId: "v_ban",
+    interactionToken: "tok_v_ban",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "owner_1",
+    username: "NoxOwner",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    subcommand: "ban",
+    options: { user: "troll_3" },
+  });
+
+  assertEquals(discord.voiceUpdates.length, 5);
+  assertEquals(discord.voiceUpdates[0], {
+    kind: "rename",
+    channelId: createdChannelId,
+    name: "Salon Chill",
+  });
+  assertEquals(discord.voiceUpdates[1], {
+    kind: "lock",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    locked: true,
+  });
+  assertEquals(discord.voiceUpdates[2], {
+    kind: "limit",
+    channelId: createdChannelId,
+    userLimit: 5,
+  });
+  assertEquals(discord.voiceUpdates[3], {
+    kind: "kick",
+    guildId: "guild_1",
+    userId: "troll_3",
+  });
+  assertEquals(discord.voiceUpdates[4], {
+    kind: "ban",
+    guildId: "guild_1",
+    channelId: createdChannelId,
+    userId: "troll_3",
+  });
 });

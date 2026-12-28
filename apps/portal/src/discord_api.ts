@@ -11,6 +11,7 @@ export interface DiscordGuildChannelSummary {
   id: string;
   name: string;
   type: number; // 0 = text, 2 = voice, 4 = category, 5 = announcement
+  parentId?: string | null;
 }
 
 export interface DiscordGuildRoleSummary {
@@ -144,10 +145,11 @@ export class HttpPortalDiscordApi implements PortalDiscordApi {
       name: string;
       type: number;
       position?: number;
+      parent_id?: string | null;
     }>;
     return raw
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-      .map((c) => ({ id: c.id, name: c.name, type: c.type }));
+      .map((c) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id ?? null }));
   }
 
   async fetchGuildRoles(guildId: string): Promise<DiscordGuildRoleSummary[]> {

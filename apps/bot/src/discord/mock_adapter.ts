@@ -1,5 +1,10 @@
 import type { CachedChannelWebhook, TranscriptMessage } from "@sentinel/shared";
-import type { DiscordAdapter, ModalFieldSpec, SendChannelMessageOptions } from "./adapter.ts";
+import type {
+  DiscordAdapter,
+  ModalFieldSpec,
+  ModalFileUploadSpec,
+  SendChannelMessageOptions,
+} from "./adapter.ts";
 
 /**
  * Adaptateur Discord déterministe en mémoire pour les tests unitaires et d'intégration TDD.
@@ -30,7 +35,12 @@ export class MockDiscordAdapter implements DiscordAdapter {
     buttons?: SendChannelMessageOptions["buttons"];
   }> = [];
   readonly deferredInteractions: Array<{ ephemeral: boolean }> = [];
-  readonly openedModals: Array<{ customId: string; title: string; fields: ModalFieldSpec[] }> = [];
+  readonly openedModals: Array<{
+    customId: string;
+    title: string;
+    fields: ModalFieldSpec[];
+    fileUpload?: ModalFileUploadSpec;
+  }> = [];
   readonly createdPrivateThreads: Array<
     { parentChannelId: string; threadId: string; name: string }
   > = [];
@@ -126,15 +136,27 @@ export class MockDiscordAdapter implements DiscordAdapter {
     return Promise.resolve(returnedMessageId);
   }
 
+  readonly voiceUpdates: Array<
+    | { kind: "rename"; channelId: string; name: string }
+    | { kind: "limit"; channelId: string; userLimit: number }
+    | { kind: "lock"; guildId: string; channelId: string; locked: boolean }
+    | { kind: "kick"; guildId: string; userId: string }
+    | { kind: "ban"; guildId: string; channelId: string; userId: string }
+  > = [];
+
   replyInteraction(params: {
     interactionId: string;
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    buttons?: SendChannelMessageOptions["buttons"];
     ephemeral?: boolean;
   }): Promise<void> {
     this.interactionReplies.push({
-      content: params.content,
+      content: params.content ?? "",
       ephemeral: Boolean(params.ephemeral),
+      embeds: params.embeds,
+      buttons: params.buttons,
     });
     return Promise.resolve();
   }
@@ -174,11 +196,13 @@ export class MockDiscordAdapter implements DiscordAdapter {
     customId: string;
     title: string;
     fields: ModalFieldSpec[];
+    fileUpload?: ModalFileUploadSpec;
   }): Promise<void> {
     this.openedModals.push({
       customId: params.customId,
       title: params.title,
       fields: params.fields,
+      fileUpload: params.fileUpload,
     });
     return Promise.resolve();
   }
@@ -232,6 +256,31 @@ export class MockDiscordAdapter implements DiscordAdapter {
 
   moveMemberVoiceChannel(guildId: string, userId: string, channelId: string): Promise<void> {
     this.movedVoiceMembers.push({ guildId, userId, channelId });
+    return Promise.resolve();
+  }
+
+  renameVoiceChannel(channelId: string, name: string): Promise<void> {
+    this.voiceUpdates.push({ kind: "rename", channelId, name });
+    return Promise.resolve();
+  }
+
+  setVoiceChannelLimit(channelId: string, userLimit: number): Promise<void> {
+    this.voiceUpdates.push({ kind: "limit", channelId, userLimit });
+    return Promise.resolve();
+  }
+
+  setVoiceChannelLocked(guildId: string, channelId: string, locked: boolean): Promise<void> {
+    this.voiceUpdates.push({ kind: "lock", guildId, channelId, locked });
+    return Promise.resolve();
+  }
+
+  disconnectVoiceMember(guildId: string, userId: string): Promise<void> {
+    this.voiceUpdates.push({ kind: "kick", guildId, userId });
+    return Promise.resolve();
+  }
+
+  banMemberFromVoiceChannel(guildId: string, channelId: string, userId: string): Promise<void> {
+    this.voiceUpdates.push({ kind: "ban", guildId, channelId, userId });
     return Promise.resolve();
   }
 

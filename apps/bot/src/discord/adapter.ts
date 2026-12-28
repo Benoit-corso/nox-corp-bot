@@ -60,6 +60,14 @@ export interface ModalFieldSpec {
   placeholder?: string;
 }
 
+export interface ModalFileUploadSpec {
+  customId: string;
+  label: string;
+  description?: string;
+  maxValues?: number;
+  required?: boolean;
+}
+
 export interface DiscordAdapter {
   addRole(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
   removeRole(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
@@ -84,7 +92,9 @@ export interface DiscordAdapter {
   replyInteraction(params: {
     interactionId: string;
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: BotEmbed[];
+    buttons?: BotButtonSpec[];
     ephemeral?: boolean;
   }): Promise<void>;
 
@@ -108,6 +118,7 @@ export interface DiscordAdapter {
     customId: string;
     title: string;
     fields: ModalFieldSpec[];
+    fileUpload?: ModalFileUploadSpec;
   }): Promise<void>;
 
   createPrivateTicketThread(params: {
@@ -139,6 +150,11 @@ export interface DiscordAdapter {
     parentCategoryId?: string;
   }): Promise<string>;
   moveMemberVoiceChannel(guildId: string, userId: string, channelId: string): Promise<void>;
+  renameVoiceChannel(channelId: string, name: string): Promise<void>;
+  setVoiceChannelLimit(channelId: string, userLimit: number): Promise<void>;
+  setVoiceChannelLocked(guildId: string, channelId: string, locked: boolean): Promise<void>;
+  disconnectVoiceMember(guildId: string, userId: string): Promise<void>;
+  banMemberFromVoiceChannel(guildId: string, channelId: string, userId: string): Promise<void>;
   deleteChannel(channelId: string, reason?: string): Promise<void>;
   findWelcomeChannelId(guildId: string, systemChannelId?: string): Promise<string | undefined>;
   purgeChannelMessages(params: {

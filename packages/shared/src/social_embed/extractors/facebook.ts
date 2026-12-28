@@ -26,6 +26,7 @@ async function extractViaMetaGraphOEmbed(
   }&omitscript=true&access_token=${encodeURIComponent(metaAppToken)}`;
 
   const res = await fetchFn(endpoint, {
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: { Accept: "application/json" },
   }).catch(() => undefined);
   if (!res?.ok) return undefined;
@@ -169,6 +170,7 @@ export async function extractFacebookPost(
   for (const ua of [DISCORDBOT_UA, FACEBOOK_UA]) {
     const res = await fetchFn(cleanUrl, {
       redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
       headers: {
         "User-Agent": ua,
         Accept: "text/html,application/xhtml+xml",

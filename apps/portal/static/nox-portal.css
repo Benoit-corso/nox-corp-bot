@@ -284,6 +284,13 @@ a {
   transition: border-color 0.15s;
 }
 
+.nox-textarea {
+  resize: vertical;
+  min-height: 72px;
+  overflow-y: hidden;
+  line-height: 1.5;
+}
+
 .nox-input:focus,
 .nox-select:focus,
 .nox-textarea:focus {
@@ -419,4 +426,27 @@ a {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 1rem;
+}
+
+/* Dashboard Fixed Header + Independent Scrollable Tab Content */
+.nox-dashboard-shell {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 110px);
+  overflow: hidden;
+}
+
+.nox-tab-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+  padding-bottom: 2.5rem;
+}
+
+.nox-section-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+  filter: grayscale(0.4);
+  transition: opacity 0.2s ease;
 }

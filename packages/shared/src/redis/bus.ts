@@ -153,6 +153,8 @@ export interface RuntimeCoordBus {
 
   registerDynamicVoiceChannel(channelId: string, guildId: string, ownerId: string): Promise<void>;
   isDynamicVoiceChannel(channelId: string): Promise<boolean>;
+  getDynamicVoiceOwner(channelId: string): Promise<string | undefined>;
+  findDynamicVoiceChannelByOwner(guildId: string, ownerId: string): Promise<string | undefined>;
   trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number>;
   trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number>;
   unregisterDynamicVoiceChannel(channelId: string): Promise<void>;
@@ -185,7 +187,10 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   readonly #dashboardSessions = new Map<string, { data: DashboardSession; exp: number }>();
   readonly #dashboardStates = new Map<string, { redirectTo: string; exp: number }>();
   readonly #spamBuckets = new Map<string, number[]>();
-  readonly #dynamicVoiceChannels = new Map<string, { guildId: string; members: Set<string> }>();
+  readonly #dynamicVoiceChannels = new Map<
+    string,
+    { guildId: string; ownerId: string; members: Set<string> }
+  >();
   readonly #mediaCards = new Map<string, { data: SocialCardPayload; exp: number }>();
   #xApiTokenState?: XApiTokenState;
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
@@ -351,14 +356,27 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   registerDynamicVoiceChannel(
     channelId: string,
     guildId: string,
-    _ownerId: string,
+    ownerId: string,
   ): Promise<void> {
-    this.#dynamicVoiceChannels.set(channelId, { guildId, members: new Set() });
+    this.#dynamicVoiceChannels.set(channelId, { guildId, ownerId, members: new Set() });
     return Promise.resolve();
   }
 
   isDynamicVoiceChannel(channelId: string): Promise<boolean> {
     return Promise.resolve(this.#dynamicVoiceChannels.has(channelId));
+  }
+
+  getDynamicVoiceOwner(channelId: string): Promise<string | undefined> {
+    return Promise.resolve(this.#dynamicVoiceChannels.get(channelId)?.ownerId);
+  }
+
+  findDynamicVoiceChannelByOwner(guildId: string, ownerId: string): Promise<string | undefined> {
+    for (const [channelId, entry] of this.#dynamicVoiceChannels.entries()) {
+      if (entry.guildId === guildId && entry.ownerId === ownerId) {
+        return Promise.resolve(channelId);
+      }
+    }
+    return Promise.resolve(undefined);
   }
 
   trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
@@ -638,11 +656,33 @@ export class RedisCoordBus implements RuntimeCoordBus {
       "EX",
       86400,
     );
+    await this.#cmd.set(`sentinel:dyn_voice_owner:${guildId}:${ownerId}`, channelId, "EX", 86400);
   }
 
   async isDynamicVoiceChannel(channelId: string): Promise<boolean> {
     const exists = await this.#cmd.exists(`sentinel:dyn_voice:${channelId}`);
     return exists === 1;
+  }
+
+  async getDynamicVoiceOwner(channelId: string): Promise<string | undefined> {
+    const raw = await this.#cmd.get(`sentinel:dyn_voice:${channelId}`);
+    if (!raw) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as { ownerId?: string };
+      return parsed.ownerId;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async findDynamicVoiceChannelByOwner(
+    guildId: string,
+    ownerId: string,
+  ): Promise<string | undefined> {
+    const channelId = await this.#cmd.get(`sentinel:dyn_voice_owner:${guildId}:${ownerId}`);
+    if (!channelId) return undefined;
+    const stillExists = await this.isDynamicVoiceChannel(channelId);
+    return stillExists ? channelId : undefined;
   }
 
   async trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
@@ -659,6 +699,17 @@ export class RedisCoordBus implements RuntimeCoordBus {
   }
 
   async unregisterDynamicVoiceChannel(channelId: string): Promise<void> {
+    const raw = await this.#cmd.get(`sentinel:dyn_voice:${channelId}`);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { guildId?: string; ownerId?: string };
+        if (parsed.guildId && parsed.ownerId) {
+          await this.#cmd.del(`sentinel:dyn_voice_owner:${parsed.guildId}:${parsed.ownerId}`);
+        }
+      } catch {
+        // ignore
+      }
+    }
     await this.#cmd.del(
       `sentinel:dyn_voice:${channelId}`,
       `sentinel:dyn_voice_members:${channelId}`,

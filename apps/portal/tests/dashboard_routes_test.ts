@@ -24,8 +24,9 @@ function setupDashboardPortal() {
     checkBotInGuild: (guildId) => Promise.resolve(guildId === "111111"),
     fetchGuildChannels: () =>
       Promise.resolve([
-        { id: "ch_log", name: "mod-logs", type: 0 },
-        { id: "vc_lobby", name: "Créer un salon", type: 2 },
+        { id: "cat_mod", name: "Modération", type: 4 },
+        { id: "ch_log", name: "mod-logs", type: 0, parentId: "cat_mod" },
+        { id: "vc_lobby", name: "Créer un salon", type: 2, parentId: "cat_voice" },
         { id: "cat_voice", name: "Vocaux", type: 4 },
       ]),
     fetchGuildRoles: () =>
@@ -205,6 +206,7 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(cssRes.status, 200);
   const cssText = await cssRes.text();
   assert(cssText.includes("--nox-bg-void: #0B0B0C"));
+  assert(cssText.includes("resize: vertical"));
 
   const svgRes = await handler(
     new Request("https://discord.nox-corp.net/static/brand/nox-logo-mark.svg"),
@@ -229,6 +231,11 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assert(!dashHtml.includes("ID actuel :"));
   assert(dashHtml.includes("#mod-logs"));
   assert(dashHtml.includes("@Staff"));
+  assert(dashHtml.includes('<optgroup label="📁 Modération">'));
+  assert(dashHtml.includes("nox-tab-viewport"));
+  assert(dashHtml.includes("nox-section-disabled"));
+  assert(dashHtml.includes("autoResizeTextarea"));
+  assert(!dashHtml.includes('data-tab="social"'));
 
   // JSON SPA config save
   const apiSave = await handler(

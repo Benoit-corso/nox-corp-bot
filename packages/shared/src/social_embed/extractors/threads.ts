@@ -7,6 +7,7 @@ import {
 } from "./meta_og.ts";
 
 const FACEBOOK_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+const DISCORDBOT_UA = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 
 interface ThreadsOEmbedResponse {
   author_name?: string;
@@ -24,6 +25,7 @@ async function extractViaThreadsOEmbed(
     encodeURIComponent(cleanUrl)
   }&access_token=${encodeURIComponent(threadsAppToken)}`;
   const res = await fetchFn(endpoint, {
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: { Accept: "application/json" },
   }).catch(() => undefined);
   if (!res?.ok) return undefined;
@@ -90,6 +92,7 @@ export async function extractThreadsPost(
     const embedEndpoint = `${normalizedBase}/embed`;
     const embedRes = await fetchFn(embedEndpoint, {
       redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -151,61 +154,66 @@ export async function extractThreadsPost(
     }
   }
 
-  // Niveau 3 : Requête OpenGraph avec facebookexternalhit/1.1 (résout aussi /share/ et /t/)
-  const res = await fetchFn(cleanUrl, {
-    redirect: "follow",
-    headers: {
-      "User-Agent": FACEBOOK_UA,
-      Accept: "text/html,application/xhtml+xml",
-    },
-  }).catch(() => undefined);
+  // Niveau 3 : Requête OpenGraph avec facebookexternalhit/1.1 puis Discordbot/2.0 (résout aussi /share/ et /t/)
+  for (const ua of [FACEBOOK_UA, DISCORDBOT_UA]) {
+    const res = await fetchFn(cleanUrl, {
+      redirect: "follow",
+      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
+      headers: {
+        "User-Agent": ua,
+        Accept: "text/html,application/xhtml+xml",
+      },
+    }).catch(() => undefined);
 
-  if (!res || !res.ok) return undefined;
-  const html = await res.text().catch(() => "");
-  if (!html) return undefined;
+    if (!res || !res.ok) continue;
+    const html = await res.text().catch(() => "");
+    if (!html) continue;
 
-  const ogTitle = extractMetaContent(html, "og:title") ??
-    extractMetaContent(html, "twitter:title");
-  const ogDesc = extractMetaContent(html, "og:description") ??
-    extractMetaContent(html, "description") ?? "";
-  const ogImage = extractMetaContent(html, "og:image");
-  const ogVideo = extractMetaContent(html, "og:video:secure_url") ??
-    extractMetaContent(html, "og:video");
-  const resolvedUrl = stripXmtParam(
-    extractMetaContent(html, "og:url") ?? res.url ?? normalizedBase,
-  );
+    const ogTitle = extractMetaContent(html, "og:title") ??
+      extractMetaContent(html, "twitter:title");
+    const ogDesc = extractMetaContent(html, "og:description") ??
+      extractMetaContent(html, "description") ?? "";
+    const ogImage = extractMetaContent(html, "og:image");
+    const ogVideo = extractMetaContent(html, "og:video:secure_url") ??
+      extractMetaContent(html, "og:video");
+    const resolvedUrl = stripXmtParam(
+      extractMetaContent(html, "og:url") ?? res.url ?? normalizedBase,
+    );
 
-  if (!ogTitle && !ogDesc && !ogImage && !ogVideo) return undefined;
-  if (ogTitle && /^(login|log in|se connecter|threads)$/i.test(ogTitle.trim()) && !ogDesc) {
-    return undefined;
+    if (!ogTitle && !ogDesc && !ogImage && !ogVideo) continue;
+    if (ogTitle && /^(login|log in|se connecter|threads)$/i.test(ogTitle.trim()) && !ogDesc) {
+      continue;
+    }
+
+    const parsed = parseInstagramDescription(ogDesc);
+    const titleHandleMatch = ogTitle?.match(/\(@([A-Za-z0-9_.]+)\)/i);
+    const urlHandleMatch = resolvedUrl.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
+    const authorHandle = parsed.handle ?? titleHandleMatch?.[1] ?? urlHandleMatch?.[1];
+    const authorName = ogTitle
+      ?.replace(/\s*\(@[^)]+\)\s*on\s*Threads[\s\S]*$/i, "")
+      .replace(/\s+on\s+Threads[\s\S]*$/i, "")
+      .trim() || authorHandle || "Threads";
+
+    const media: ExtractedMedia[] = [];
+    if (ogVideo) {
+      media.push({ kind: "video", url: ogVideo, thumbnailUrl: ogImage, mimeType: "video/mp4" });
+    } else if (ogImage) {
+      media.push({ kind: "image", url: ogImage });
+    }
+
+    return {
+      platform: "threads",
+      canonicalUrl: resolvedUrl,
+      authorName,
+      authorHandle,
+      text: parsed.caption,
+      stats: (parsed.likes !== undefined || parsed.comments !== undefined)
+        ? { likes: parsed.likes, replies: parsed.comments }
+        : undefined,
+      media,
+      createdAtIso: parsed.createdAtIso,
+    };
   }
 
-  const parsed = parseInstagramDescription(ogDesc);
-  const titleHandleMatch = ogTitle?.match(/\(@([A-Za-z0-9_.]+)\)/i);
-  const urlHandleMatch = resolvedUrl.match(/threads\.(?:net|com)\/@?([A-Za-z0-9_.]+)/i);
-  const authorHandle = parsed.handle ?? titleHandleMatch?.[1] ?? urlHandleMatch?.[1];
-  const authorName = ogTitle
-    ?.replace(/\s*\(@[^)]+\)\s*on\s*Threads[\s\S]*$/i, "")
-    .replace(/\s+on\s+Threads[\s\S]*$/i, "")
-    .trim() || authorHandle || "Threads";
-
-  const media: ExtractedMedia[] = [];
-  if (ogVideo) {
-    media.push({ kind: "video", url: ogVideo, thumbnailUrl: ogImage, mimeType: "video/mp4" });
-  } else if (ogImage) {
-    media.push({ kind: "image", url: ogImage });
-  }
-
-  return {
-    platform: "threads",
-    canonicalUrl: resolvedUrl,
-    authorName,
-    authorHandle,
-    text: parsed.caption,
-    stats: (parsed.likes !== undefined || parsed.comments !== undefined)
-      ? { likes: parsed.likes, replies: parsed.comments }
-      : undefined,
-    media,
-    createdAtIso: parsed.createdAtIso,
-  };
+  return undefined;
 }

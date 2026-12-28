@@ -71,6 +71,7 @@ export async function downloadMediaWithLimit(
   let res: Response;
   try {
     res = await fetchFn(url, {
+      signal: fetchFn === fetch ? AbortSignal.timeout(15_000) : undefined,
       headers: { "User-Agent": "SentinelDiscordBot/1.0" },
     });
   } catch {

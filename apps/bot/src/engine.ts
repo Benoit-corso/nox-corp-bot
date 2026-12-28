@@ -87,6 +87,7 @@ export interface ModalSubmitInteractionEvent {
   isStaff: boolean;
   customId: string;
   fields: Record<string, string>;
+  attachments?: Array<{ filename: string; url: string; contentType?: string }>;
 }
 
 export interface SlashCommandInteractionEvent {
@@ -515,9 +516,25 @@ export class SentinelBotEngine {
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         ephemeral: true,
-        content:
-          `🔐 **Lien personnel de vérification OAuth** (valable 10 minutes, usage unique) :\n` +
-          `${verifyUrl}`,
+        embeds: [
+          {
+            title: "🔐 Vérification de votre compte",
+            description:
+              "Cliquez sur le bouton ci-dessous pour confirmer votre identité via notre portail sécurisé.\n\n" +
+              "• **Validité :** 10 minutes (usage unique)\n" +
+              "• **Confidentialité :** aucun jeton tiers n'est conservé.",
+            color: 0xeab308,
+            footerText: "Sentinel Gatekeeper · Nox Corp",
+          },
+        ],
+        buttons: [
+          {
+            label: "Vérifier mon compte",
+            style: "link",
+            url: verifyUrl,
+            emojiName: "🔗",
+          },
+        ],
       });
       return;
     }
@@ -570,6 +587,13 @@ export class SentinelBotEngine {
             placeholder: "Expliquez votre situation afin que l'équipe puisse vous aider.",
           },
         ],
+        fileUpload: {
+          customId: "attachments",
+          label: "Pièces jointes (optionnel)",
+          description: "Captures d'écran ou fichiers utiles (max 5)",
+          maxValues: 5,
+          required: false,
+        },
       });
       return;
     }
@@ -698,6 +722,14 @@ export class SentinelBotEngine {
             subject,
           },
         );
+        const attachmentLines = (event.attachments ?? []).map((a) => `- [${a.filename}](${a.url})`);
+        const firstImageAtt = (event.attachments ?? []).find((a) =>
+          a.contentType?.startsWith("image/") || /\.(png|jpe?g|gif|webp)(\?|$)/i.test(a.url)
+        );
+        const attachmentBlock = attachmentLines.length > 0
+          ? `\n\n📎 **Pièces jointes :**\n${attachmentLines.join("\n")}`
+          : "";
+
         await this.#discord.sendMessage(threadId, {
           content: `<@${event.userId}> ${staffPing}`.trim(),
           allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
@@ -707,8 +739,9 @@ export class SentinelBotEngine {
               description:
                 `${ticketIntro}\n\n**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>${
                   description ? `\n\n${description}` : ""
-                }`,
+                }${attachmentBlock}`,
               color: 0xeab308,
+              imageUrl: firstImageAtt?.url,
               timestampIso: ticket.createdAtIso,
             },
           ],
@@ -963,10 +996,120 @@ export class SentinelBotEngine {
   }
 
   // ===========================================================================
-  // Commandes Slash (/panel, /raid, /ticket, /news, /social, /clear)
+  // Commandes Slash (/panel, /raid, /ticket, /news, /social, /clear, /poll, /voice)
   // ===========================================================================
   async handleSlashCommand(event: SlashCommandInteractionEvent): Promise<void> {
     if (!event.guildId) return;
+
+    // 00. /voice <rename|lock|limit|kick|ban> — réservé au propriétaire du salon vocal dynamique
+    if (event.commandName === "voice") {
+      const targetChannelId = await this.#bus.findDynamicVoiceChannelByOwner(
+        event.guildId,
+        event.userId,
+      );
+      if (!targetChannelId) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content:
+            "⛔ Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice`.",
+        });
+        return;
+      }
+
+      if (event.subcommand === "rename") {
+        const nextName = String(event.options.name ?? "").trim().slice(0, 90);
+        if (!nextName) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Veuillez fournir un nom valide.",
+          });
+          return;
+        }
+        await this.#discord.renameVoiceChannel(targetChannelId, nextName);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: `🔊 Salon renommé en **${nextName}**.`,
+        });
+        return;
+      }
+
+      if (event.subcommand === "lock") {
+        const locked = Boolean(event.options.locked);
+        await this.#discord.setVoiceChannelLocked(event.guildId, targetChannelId, locked);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: locked
+            ? "🔒 Votre salon vocal est désormais **verrouillé**."
+            : "🔓 Votre salon vocal est désormais **ouvert**.",
+        });
+        return;
+      }
+
+      if (event.subcommand === "limit") {
+        const max = Math.max(0, Math.min(99, Math.trunc(Number(event.options.max ?? 0))));
+        await this.#discord.setVoiceChannelLimit(targetChannelId, max);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: max === 0
+            ? "👥 Limite de places supprimée (**illimité**)."
+            : `👥 Limite fixée à **${max}** place(s).`,
+        });
+        return;
+      }
+
+      if (event.subcommand === "kick") {
+        const targetUser = String(event.options.user ?? "").trim();
+        if (!targetUser || targetUser === event.userId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Sélectionnez un autre membre valide à expulser.",
+          });
+          return;
+        }
+        await this.#discord.disconnectVoiceMember(event.guildId, targetUser);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: `👢 <@${targetUser}> a été expulsé de votre salon vocal.`,
+        });
+        return;
+      }
+
+      if (event.subcommand === "ban") {
+        const targetUser = String(event.options.user ?? "").trim();
+        if (!targetUser || targetUser === event.userId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Sélectionnez un autre membre valide à bannir du salon.",
+          });
+          return;
+        }
+        await this.#discord.banMemberFromVoiceChannel(event.guildId, targetChannelId, targetUser);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: `🔨 <@${targetUser}> a été banni de votre salon vocal.`,
+        });
+        return;
+      }
+      return;
+    }
 
     // 0. /social <link> [langue] — accessible à tous les membres du serveur
     if (event.commandName === "social") {

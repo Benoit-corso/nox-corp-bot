@@ -12,6 +12,7 @@ import {
   type MessageComponents,
   MessageComponentTypes,
   MessageFlags,
+  OverwriteTypes,
   TextStyles,
 } from "@discordeno/bot";
 import type {
@@ -26,6 +27,7 @@ import type {
   BotButtonSpec,
   DiscordAdapter,
   ModalFieldSpec,
+  ModalFileUploadSpec,
   SendChannelMessageOptions,
 } from "./adapter.ts";
 
@@ -302,13 +304,17 @@ export class DiscordenoAdapter implements DiscordAdapter {
   async replyInteraction(params: {
     interactionId: string;
     interactionToken: string;
-    content: string;
+    content?: string;
+    embeds?: SendChannelMessageOptions["embeds"];
+    buttons?: BotButtonSpec[];
     ephemeral?: boolean;
   }): Promise<void> {
     await this.bot.helpers.sendInteractionResponse(params.interactionId, params.interactionToken, {
       type: InteractionResponseTypes.ChannelMessageWithSource,
       data: {
         content: params.content,
+        embeds: this.#mapEmbeds(params.embeds),
+        components: buildComponents({ buttons: params.buttons }),
         flags: params.ephemeral ? MessageFlags.Ephemeral : undefined,
       },
     });
@@ -348,7 +354,55 @@ export class DiscordenoAdapter implements DiscordAdapter {
     customId: string;
     title: string;
     fields: ModalFieldSpec[];
+    fileUpload?: ModalFileUploadSpec;
   }): Promise<void> {
+    if (params.fileUpload) {
+      const labelComponents: Array<Record<string, unknown>> = params.fields.map((field) => ({
+        type: 18, // LABEL
+        label: field.label.slice(0, 45),
+        component: {
+          type: MessageComponentTypes.InputText,
+          custom_id: field.customId,
+          style: field.style === "paragraph" ? TextStyles.Paragraph : TextStyles.Short,
+          required: field.required ?? true,
+          placeholder: field.placeholder,
+        },
+      }));
+
+      labelComponents.push({
+        type: 18, // LABEL
+        label: params.fileUpload.label.slice(0, 45),
+        ...(params.fileUpload.description
+          ? { description: params.fileUpload.description.slice(0, 100) }
+          : {}),
+        component: {
+          type: 19, // FILE_UPLOAD
+          custom_id: params.fileUpload.customId,
+          min_values: params.fileUpload.required ? 1 : 0,
+          max_values: params.fileUpload.maxValues ?? 5,
+          required: params.fileUpload.required ?? false,
+        },
+      });
+
+      await this.bot.rest.post(
+        this.bot.rest.routes.interactions.responses.callback(
+          params.interactionId,
+          params.interactionToken,
+        ),
+        {
+          body: {
+            type: InteractionResponseTypes.Modal,
+            data: {
+              custom_id: params.customId,
+              title: params.title,
+              components: labelComponents,
+            },
+          },
+        },
+      );
+      return;
+    }
+
     const components: MessageComponents = params.fields.map((field) => ({
       type: MessageComponentTypes.ActionRow,
       components: [
@@ -473,6 +527,46 @@ export class DiscordenoAdapter implements DiscordAdapter {
     channelId: string,
   ): Promise<void> {
     await this.bot.helpers.editMember(guildId, userId, { channelId });
+  }
+
+  async renameVoiceChannel(channelId: string, name: string): Promise<void> {
+    await this.bot.helpers.editChannel(channelId, { name: name.slice(0, 100) });
+  }
+
+  async setVoiceChannelLimit(channelId: string, userLimit: number): Promise<void> {
+    await this.bot.helpers.editChannel(channelId, {
+      userLimit: Math.max(0, Math.min(99, Math.trunc(userLimit))),
+    });
+  }
+
+  async setVoiceChannelLocked(
+    guildId: string,
+    channelId: string,
+    locked: boolean,
+  ): Promise<void> {
+    await this.bot.helpers.editChannelPermissionOverrides(channelId, {
+      id: BigInt(guildId),
+      type: OverwriteTypes.Role,
+      deny: locked ? ["CONNECT"] : [],
+      allow: locked ? [] : ["CONNECT"],
+    });
+  }
+
+  async disconnectVoiceMember(guildId: string, userId: string): Promise<void> {
+    await this.bot.helpers.editMember(guildId, userId, { channelId: null });
+  }
+
+  async banMemberFromVoiceChannel(
+    guildId: string,
+    channelId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.disconnectVoiceMember(guildId, userId).catch(() => {});
+    await this.bot.helpers.editChannelPermissionOverrides(channelId, {
+      id: BigInt(userId),
+      type: OverwriteTypes.Member,
+      deny: ["CONNECT"],
+    });
   }
 
   async deleteChannel(channelId: string, reason?: string): Promise<void> {
@@ -795,12 +889,37 @@ export function createSentinelDiscordenoBot(params: {
           if (interaction.type === InteractionTypes.ModalSubmit && interaction.data?.customId) {
             const fields: Record<string, string> = {};
             for (const row of interaction.data.components ?? []) {
+              const singleComp = (row as unknown as {
+                component?: { customId?: string; value?: unknown };
+              }).component;
+              if (singleComp?.customId && typeof singleComp.value === "string") {
+                fields[singleComp.customId] = singleComp.value;
+              }
               for (const comp of row.components ?? []) {
                 if (comp.customId && typeof comp.value === "string") {
                   fields[comp.customId] = comp.value;
                 }
               }
             }
+
+            const attachments: Array<{ filename: string; url: string; contentType?: string }> = [];
+            const resolvedAtts = interaction.data.resolved?.attachments;
+            if (resolvedAtts) {
+              const values = resolvedAtts instanceof Map
+                ? Array.from(resolvedAtts.values())
+                : Object.values(resolvedAtts);
+              for (const rawAtt of values) {
+                const att = rawAtt as { url?: string; filename?: string; contentType?: string };
+                if (att && typeof att.url === "string") {
+                  attachments.push({
+                    filename: att.filename ?? "fichier",
+                    url: att.url,
+                    contentType: att.contentType,
+                  });
+                }
+              }
+            }
+
             await engine.handleModalSubmit({
               interactionId: interaction.id.toString(),
               interactionToken: interaction.token,
@@ -811,6 +930,7 @@ export function createSentinelDiscordenoBot(params: {
               isStaff,
               customId: interaction.data.customId,
               fields,
+              attachments: attachments.length > 0 ? attachments : undefined,
             });
           }
         } catch (err) {
