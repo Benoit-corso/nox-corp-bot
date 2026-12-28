@@ -36,9 +36,6 @@ if (import.meta.main) {
   const metaAppToken = config.metaClientId && config.metaClientSecret
     ? `${config.metaClientId}|${config.metaClientSecret}`
     : undefined;
-  const threadsAppToken = config.threadsClientId && config.threadsClientSecret
-    ? `${config.threadsClientId}|${config.threadsClientSecret}`
-    : undefined;
 
   const socialEmbedService = new StandaloneSocialEmbedService({
     bus,
@@ -47,7 +44,8 @@ if (import.meta.main) {
     xBearerToken: config.xBearerToken,
     xTokenManager,
     metaAppToken,
-    threadsAppToken,
+    metaAccessToken: config.metaAccessToken,
+    threadsAccessToken: config.threadsAccessToken,
     logger,
     translator: createTextTranslator({
       deeplApiKey: config.deeplApiKey,

@@ -787,7 +787,7 @@ Deno.test("social_embed - captionless Instagram extracts statsLine and prefers u
   assertEquals(downloadedUrls[0], "https://scontent.cdninstagram.com/original_uncropped.jpg");
 });
 
-Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph oembed_post when metaAppToken is set", async () => {
+Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph v22.0 oembed_post when metaAccessToken is set", async () => {
   const bus = new InMemoryCoordBus();
 
   // 1. Login wall without Meta token -> undefined
@@ -814,7 +814,7 @@ Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph oembe
   // 2. With metaAppToken & threadsAppToken -> uses official Graph oEmbed endpoints
   const graphFetch: typeof fetch = (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.startsWith("https://graph.facebook.com/v21.0/oembed_post")) {
+    if (url.startsWith("https://graph.facebook.com/v22.0/oembed_post")) {
       return Promise.resolve(
         new Response(
           JSON.stringify({
@@ -849,8 +849,8 @@ Deno.test("social_embed - Facebook rejects login walls and uses Meta Graph oembe
   const serviceWithMeta = new StandaloneSocialEmbedService({
     bus,
     portalBaseUrl: "https://discord.nox-corp.net",
-    metaAppToken: "meta_id|meta_sec",
-    threadsAppToken: "th_id|th_sec",
+    metaAccessToken: "meta_user_token",
+    threadsAccessToken: "th_user_token",
     fetchFn: graphFetch,
   });
 
@@ -988,4 +988,230 @@ Deno.test("social_embed - Facebook pfbid post extracts multiple og:image carouse
   assertEquals(fb?.post.platform, "facebook");
   assertEquals(fb?.post.authorName, "Les Répliques");
   assertEquals(fb?.uploadedFiles.length, 3);
+});
+
+Deno.test("social_embed - Facebook strictly rejects generic Facebook+rsrc.php, Log into Facebook, /login redirects, and empty Graph oEmbed", async () => {
+  const bus = new InMemoryCoordBus();
+
+  // 1. Generic "Facebook" title + static rsrc.php logo -> rejected
+  const genericLogoService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: () =>
+      Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Facebook" />
+            <meta property="og:image" content="https://static.xx.fbcdn.net/rsrc.php/v3/y_/r/fb_icon_325x325.png" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      ),
+  });
+  assertEquals(
+    await genericLogoService.resolveFromContent(
+      "https://www.facebook.com/photo?fbid=1596321462520954",
+    ),
+    undefined,
+  );
+
+  // 2. "Log into Facebook" -> rejected
+  const logIntoService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: () =>
+      Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Log into Facebook" />
+            <meta property="og:description" content="Explore the things you love." />
+          </head></html>`,
+          { status: 200 },
+        ),
+      ),
+  });
+  assertEquals(
+    await logIntoService.resolveFromContent(
+      "https://www.facebook.com/20531316728/posts/10154009990506729/",
+    ),
+    undefined,
+  );
+
+  // 3. Redirect to /login -> rejected
+  const loginRedirectService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: () => {
+      const resp = new Response(
+        `<html><head><meta property="og:title" content="Some Post" /></head></html>`,
+        {
+          status: 200,
+        },
+      );
+      Object.defineProperty(resp, "url", { value: "https://www.facebook.com/login/?next=..." });
+      return Promise.resolve(resp);
+    },
+  });
+  assertEquals(
+    await loginRedirectService.resolveFromContent("https://www.facebook.com/user/posts/999"),
+    undefined,
+  );
+
+  // 4. Empty Graph API oEmbed (<div class="fb-post"></div> without author/text/media) -> rejected
+  const emptyOembedService = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    metaAccessToken: "meta_user_token",
+    fetchFn: (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith("https://graph.facebook.com/v22.0/oembed_post")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              provider_name: "Facebook",
+              html: '<div class="fb-post" data-href="https://www.facebook.com/x"></div>',
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("", { status: 404 }));
+    },
+  });
+  assertEquals(
+    await emptyOembedService.resolveFromContent("https://www.facebook.com/user/posts/999"),
+    undefined,
+  );
+});
+
+Deno.test("social_embed - Threads skips graph.threads.net without threadsAccessToken and handles captionless OG posts", async () => {
+  const bus = new InMemoryCoordBus();
+  let calledThreadsGraph = false;
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://graph.threads.net/")) {
+      calledThreadsGraph = true;
+      return Promise.resolve(new Response("Unauthorized", { status: 400 }));
+    }
+    if (url.endsWith("/embed")) {
+      return Promise.resolve(new Response("Not found", { status: 404 }));
+    }
+    if (url.includes("threads.com/@bayet.nadine/post/DhaO3sqpTNA")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Nadine Bayet (@bayet.nadine) on Threads" />
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/threads_pic.jpg" />
+            <meta property="og:url" content="https://www.threads.com/@bayet.nadine/post/DhaO3sqpTNA" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  const th = await service.resolveFromContent(
+    "https://www.threads.com/@bayet.nadine/post/DhaO3sqpTNA",
+  );
+  assertEquals(calledThreadsGraph, false);
+  assertEquals(th?.post.platform, "threads");
+  assertEquals(th?.post.authorName, "Nadine Bayet");
+  assertEquals(th?.post.authorHandle, "bayet.nadine");
+  assertEquals(th?.post.text, "");
+  assertEquals(th?.uploadedFiles.length, 1);
+});
+
+Deno.test("social_embed - Instagram /embed/captioned/ double-escaped sidecar extracts all slides and builds multi-embed gallery on CDN fallback", async () => {
+  const bus = new InMemoryCoordBus();
+  let rejectImageDownloads = false;
+
+  const escapedJsonPayload = JSON.stringify({
+    edge_sidecar_to_children: {
+      edges: [
+        {
+          node: {
+            display_url:
+              "https://scontent.cdninstagram.com/v/t51.2885-15/slide1_s1080x1080.jpg?stp=dst-jpg_e35_s1080x1080&_nc_ht=1&a=b",
+          },
+        },
+        { node: { display_url: "https://scontent.cdninstagram.com/v/t51.2885-15/slide2.jpg" } },
+        { node: { display_url: "https://scontent.cdninstagram.com/v/t51.2885-15/slide3.jpg" } },
+      ],
+    },
+  }).replace(/"/g, '\\"').replace(/\//g, "\\\\/");
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "https://www.instagram.com/api/graphql") {
+      return Promise.resolve(new Response("Forbidden", { status: 403 }));
+    }
+    if (url.includes("/embed/captioned/")) {
+      return Promise.resolve(
+        new Response(
+          `<html><body><script>window.__data="${escapedJsonPayload}";</script>
+           <img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/fallback_only_first.jpg" />
+          </body></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("instagram.com/p/C9doubleEscaped/")) {
+      return Promise.resolve(
+        new Response(
+          `<html><head>
+            <meta property="og:title" content="Nox on Instagram" />
+            <meta property="og:description" content="120 likes, 4 comments - nox on December 28, 2026: &quot;Carrousel test&quot;" />
+            <meta property="og:image" content="https://scontent.cdninstagram.com/fallback_only_first.jpg" />
+          </head></html>`,
+          { status: 200 },
+        ),
+      );
+    }
+    if (rejectImageDownloads) {
+      return Promise.resolve(new Response("Forbidden", { status: 403 }));
+    }
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+  };
+
+  const service = new StandaloneSocialEmbedService({
+    bus,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    fetchFn: mockFetch,
+  });
+
+  // 1. All 3 slides extracted and uploaded as files (even though /api/graphql returned 403 and slide 1 has s1080x1080)
+  const uploaded = await service.resolveFromContent("https://www.instagram.com/p/C9doubleEscaped/");
+  assertEquals(uploaded?.post.media.length, 3);
+  assertEquals(uploaded?.uploadedFiles.length, 3);
+  assertEquals(uploaded?.embeds.length, 1);
+
+  // 2. When CDN download fails, falls back to 3 gallery embeds sharing the same canonical URL
+  rejectImageDownloads = true;
+  const gallery = await service.resolveFromContent("https://www.instagram.com/p/C9doubleEscaped/");
+  assertEquals(gallery?.uploadedFiles.length, 0);
+  assertEquals(gallery?.embeds.length, 3);
+  assertEquals(gallery?.embeds[0].url, "https://www.instagram.com/p/C9doubleEscaped/");
+  assertEquals(gallery?.embeds[1].url, "https://www.instagram.com/p/C9doubleEscaped/");
+  assertEquals(gallery?.embeds[2].url, "https://www.instagram.com/p/C9doubleEscaped/");
+  assert(gallery?.embeds[0].imageUrl?.includes("slide1_s1080x1080.jpg"));
+  assert(gallery?.embeds[1].imageUrl?.includes("slide2.jpg"));
+  assert(gallery?.embeds[2].imageUrl?.includes("slide3.jpg"));
 });

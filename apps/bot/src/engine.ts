@@ -366,7 +366,7 @@ export class SentinelBotEngine {
       await this.#discord.suppressMessageEmbeds(event.channelId, event.messageId);
       await this.#discord.sendMessage(event.channelId, {
         content: resolved.largeVideoCardUrl,
-        embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
+        embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
         files: files.length > 0 ? files : undefined,
         buttons: this.#buildSocialFooterButtons(resolved, false),
         replyToMessageId: event.messageId,
@@ -390,7 +390,7 @@ export class SentinelBotEngine {
       username: event.authorDisplayName,
       avatarUrl: event.authorAvatarUrl,
       content: finalContent,
-      embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
+      embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
       files: files.length > 0 ? files : undefined,
       buttons: this.#buildSocialFooterButtons(resolved, true),
     });
@@ -1146,7 +1146,7 @@ export class SentinelBotEngine {
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
           content: resolved.largeVideoCardUrl,
-          embeds: resolved.largeVideoCardUrl ? undefined : [resolved.embed],
+          embeds: resolved.largeVideoCardUrl ? undefined : resolved.embeds,
           files: files.length > 0 ? files : undefined,
           buttons: this.#buildSocialFooterButtons(resolved, false),
         });

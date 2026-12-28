@@ -1,11 +1,18 @@
+import type { Logger } from "../../logger.ts";
 import type { ExtractedMedia, ExtractedSocialPost } from "../types.ts";
 import { decodeHtmlEntities, extractMetaContent, parseCompactNumber } from "./meta_og.ts";
 
 const DISCORDBOT_UA = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 const FACEBOOK_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+const TWITTERBOT_UA = "Twitterbot/1.0";
+const CURL_UA = "curl/8.5.0";
 
 const LOGIN_WALL_PATTERN =
-  /(log in|sign up|se connecter|connexion|connectez-vous|inscrivez-vous|voir les publications|see posts,\s*photos and more on facebook|create new account|créer un nouveau compte)/i;
+  /(log in|log into facebook|sign up|se connecter|connexion|connectez-vous|inscrivez-vous|voir les publications|see posts,\s*photos and more on facebook|create new account|créer un nouveau compte|explore the things you love|connect with friends|vous devez vous connecter|must log in|content isn't available|ce contenu n['’]est pas disponible|checkpoint)/i;
+
+const STATIC_FB_IMAGE_PATTERN = /(?:rsrc\.php|fb_icon|facebook_logo|static\.xx\.fbcdn\.net\/rsrc)/i;
+
+const ROOT_FB_URL_PATTERN = /^https?:\/\/(?:www\.|m\.|mbasic\.)?facebook\.com\/?$/i;
 
 interface MetaOEmbedResponse {
   author_name?: string;
@@ -14,25 +21,48 @@ interface MetaOEmbedResponse {
   thumbnail_url?: string;
 }
 
+interface MetaGraphErrorBody {
+  error?: {
+    message?: string;
+    code?: number;
+  };
+}
+
+function unescapeFbJsonUrl(raw: string): string {
+  return raw.replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+}
+
 async function extractViaMetaGraphOEmbed(
   cleanUrl: string,
-  metaAppToken: string,
+  token: string,
   fetchFn: typeof fetch,
+  logger?: Logger,
 ): Promise<ExtractedSocialPost | undefined> {
   const isVideo = /\/(reel|reels|watch|videos)\b|fb\.watch/i.test(cleanUrl);
   const endpointKind = isVideo ? "oembed_video" : "oembed_post";
-  const endpoint = `https://graph.facebook.com/v21.0/${endpointKind}?url=${
+  const endpoint = `https://graph.facebook.com/v22.0/${endpointKind}?url=${
     encodeURIComponent(cleanUrl)
-  }&omitscript=true&access_token=${encodeURIComponent(metaAppToken)}`;
+  }&omitscript=true&access_token=${encodeURIComponent(token)}`;
 
   const res = await fetchFn(endpoint, {
     signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: { Accept: "application/json" },
   }).catch(() => undefined);
-  if (!res?.ok) return undefined;
+
+  if (!res) return undefined;
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => undefined)) as MetaGraphErrorBody | undefined;
+    logger?.warn("Meta Graph oEmbed error", {
+      endpointKind,
+      status: res.status,
+      code: errBody?.error?.code,
+      message: errBody?.error?.message,
+    });
+    return undefined;
+  }
 
   const data = (await res.json().catch(() => undefined)) as MetaOEmbedResponse | undefined;
-  if (!data || (!data.author_name && !data.html && !data.thumbnail_url)) return undefined;
+  if (!data) return undefined;
 
   const pMatch = data.html?.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
   const cleanText = pMatch?.[1]
@@ -40,8 +70,13 @@ async function extractViaMetaGraphOEmbed(
     : "";
 
   const media: ExtractedMedia[] = [];
-  if (data.thumbnail_url) {
+  if (data.thumbnail_url && !STATIC_FB_IMAGE_PATTERN.test(data.thumbnail_url)) {
     media.push({ kind: "image", url: data.thumbnail_url });
+  }
+
+  const hasAuthor = Boolean(data.author_name && !/^facebook$/i.test(data.author_name.trim()));
+  if (!cleanText && media.length === 0 && !hasAuthor) {
+    return undefined;
   }
 
   return {
@@ -77,37 +112,61 @@ function extractAllMetaContents(html: string, key: string): string[] {
   return results;
 }
 
+function isLoginOrRootUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  return /\/(?:login|checkpoint)\b/i.test(url) || ROOT_FB_URL_PATTERN.test(url.trim());
+}
+
+function extractEmbeddedJsonMedia(html: string): ExtractedMedia[] {
+  const media: ExtractedMedia[] = [];
+  const seen = new Set<string>();
+
+  const hdVideoMatch = html.match(/"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/);
+  const sdVideoMatch = html.match(/"playable_url"\s*:\s*"(https:[^"]+)"/);
+  const videoUrl = hdVideoMatch?.[1] ?? sdVideoMatch?.[1];
+  if (videoUrl) {
+    const clean = unescapeFbJsonUrl(videoUrl);
+    seen.add(clean);
+    media.push({ kind: "video", url: clean, mimeType: "video/mp4" });
+  }
+
+  for (const m of html.matchAll(/"photo_image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/g)) {
+    const clean = unescapeFbJsonUrl(m[1]);
+    if (!seen.has(clean) && !STATIC_FB_IMAGE_PATTERN.test(clean)) {
+      seen.add(clean);
+      media.push({ kind: "image", url: clean });
+      if (media.length >= 10) break;
+    }
+  }
+
+  return media;
+}
+
 function parseFacebookHtml(
   html: string,
-  fallbackUrl: string,
+  cleanUrl: string,
+  resUrl?: string,
 ): ExtractedSocialPost | undefined {
+  if (isLoginOrRootUrl(resUrl)) return undefined;
+
   const ogTitle = extractMetaContent(html, "og:title") ??
     extractMetaContent(html, "twitter:title");
   const ogDesc = extractMetaContent(html, "og:description") ??
     extractMetaContent(html, "description") ?? "";
-  const ogImages = extractAllMetaContents(html, "og:image");
+  const rawOgImages = extractAllMetaContents(html, "og:image");
+  const ogImages = rawOgImages.filter((img) => !STATIC_FB_IMAGE_PATTERN.test(img));
   const ogImage = ogImages[0];
   const ogVideo = extractMetaContent(html, "og:video:secure_url") ??
     extractMetaContent(html, "og:video");
-  const ogUrl = extractMetaContent(html, "og:url") ?? fallbackUrl;
+  const rawOgUrl = extractMetaContent(html, "og:url");
 
-  if (!ogTitle && !ogDesc && ogImages.length === 0 && !ogVideo) return undefined;
+  if (isLoginOrRootUrl(rawOgUrl)) return undefined;
+  if (ogTitle && LOGIN_WALL_PATTERN.test(ogTitle)) return undefined;
+  if (ogDesc && LOGIN_WALL_PATTERN.test(ogDesc)) return undefined;
 
-  // Rejeter strictement les pages génériques "Facebook" ou murs de connexion
-  if (
-    (ogTitle && (LOGIN_WALL_PATTERN.test(ogTitle) || /^facebook$/i.test(ogTitle.trim()))) ||
-    (ogDesc && LOGIN_WALL_PATTERN.test(ogDesc)) ||
-    (ogUrl && /\/login/i.test(ogUrl))
-  ) {
-    if (!ogDesc && ogImages.length === 0 && !ogVideo) return undefined;
-    if (LOGIN_WALL_PATTERN.test(ogTitle ?? "") || LOGIN_WALL_PATTERN.test(ogDesc)) {
-      return undefined;
-    }
-    if (
-      /^facebook$/i.test((ogTitle ?? "").trim()) && !ogDesc && ogImages.length === 0 && !ogVideo
-    ) {
-      return undefined;
-    }
+  const isGenericTitle = !ogTitle || /^facebook$/i.test(ogTitle.trim());
+  if (isGenericTitle && !ogDesc.trim() && ogImages.length === 0 && !ogVideo) {
+    return undefined;
   }
 
   let likes: number | undefined;
@@ -129,20 +188,27 @@ function parseFacebookHtml(
     if (sharesM) reposts = parseCompactNumber(sharesM[1]);
   }
 
-  const media: ExtractedMedia[] = [];
+  let media: ExtractedMedia[] = [];
   if (ogVideo) {
     media.push({ kind: "video", url: ogVideo, thumbnailUrl: ogImage, mimeType: "video/mp4" });
   } else if (ogImages.length > 0) {
     for (const imgUrl of ogImages.slice(0, 10)) {
       media.push({ kind: "image", url: imgUrl });
     }
+  } else {
+    media = extractEmbeddedJsonMedia(html);
+  }
+
+  if (isGenericTitle && !cleanText && media.length === 0) {
+    return undefined;
   }
 
   const authorName = ogTitle?.replace(/\s*[|-]\s*Facebook$/i, "").trim() || "Facebook";
+  const canonicalUrl = rawOgUrl && !isLoginOrRootUrl(rawOgUrl) ? rawOgUrl : cleanUrl;
 
   return {
     platform: "facebook",
-    canonicalUrl: ogUrl,
+    canonicalUrl,
     authorName,
     text: cleanText,
     stats: (likes !== undefined || replies !== undefined || reposts !== undefined)
@@ -152,38 +218,72 @@ function parseFacebookHtml(
   };
 }
 
+async function fetchFacebookCandidate(
+  targetUrl: string,
+  ua: string,
+  cleanUrl: string,
+  fetchFn: typeof fetch,
+): Promise<ExtractedSocialPost | undefined> {
+  const res = await fetchFn(targetUrl, {
+    redirect: "follow",
+    signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
+    headers: {
+      "User-Agent": ua,
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+      "Sec-Fetch-Mode": "navigate",
+    },
+  }).catch(() => undefined);
+
+  if (!res || !res.ok) return undefined;
+  const html = await res.text().catch(() => "");
+  if (!html) return undefined;
+
+  return parseFacebookHtml(html, cleanUrl, res.url);
+}
+
 /**
  * Extrait une publication publique Facebook :
- * 1. API officielle Meta Graph `oembed_post` / `oembed_video` (si `metaAppToken` est configuré)
- * 2. OpenGraph avec `Discordbot/2.0`, puis `facebookexternalhit/1.1` en repli (avec rejet des murs de connexion).
+ * 1. API officielle Meta Graph `v22.0` (`oembed_post` / `oembed_video`, si token configuré)
+ * 2. OpenGraph multi-UA (`Discordbot/2.0`, `facebookexternalhit/1.1`, `Twitterbot/1.0`, `curl/8.5.0`)
+ *    avec rejet strict des murs de connexion et repli `mbasic.facebook.com`.
  */
 export async function extractFacebookPost(
   cleanUrl: string,
   fetchFn: typeof fetch = fetch,
-  options?: { metaAppToken?: string },
+  options?: { metaAppToken?: string; metaAccessToken?: string; logger?: Logger },
 ): Promise<ExtractedSocialPost | undefined> {
-  if (options?.metaAppToken) {
-    const graphPost = await extractViaMetaGraphOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+  const graphToken = options?.metaAccessToken ?? options?.metaAppToken;
+  if (graphToken) {
+    const graphPost = await extractViaMetaGraphOEmbed(
+      cleanUrl,
+      graphToken,
+      fetchFn,
+      options?.logger,
+    );
     if (graphPost) return graphPost;
   }
 
-  for (const ua of [DISCORDBOT_UA, FACEBOOK_UA]) {
-    const res = await fetchFn(cleanUrl, {
-      redirect: "follow",
-      signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
-      headers: {
-        "User-Agent": ua,
-        Accept: "text/html,application/xhtml+xml",
-      },
-    }).catch(() => undefined);
-
-    if (!res || !res.ok) continue;
-    const html = await res.text().catch(() => "");
-    if (!html) continue;
-
-    const parsed = parseFacebookHtml(html, res.url || cleanUrl);
+  for (const ua of [DISCORDBOT_UA, FACEBOOK_UA, TWITTERBOT_UA, CURL_UA]) {
+    const parsed = await fetchFacebookCandidate(cleanUrl, ua, cleanUrl, fetchFn);
     if (parsed) return parsed;
   }
 
+  // Repli ultime via mbasic.facebook.com pour les URLs www/m.facebook.com bloquées par JS/login wall
+  try {
+    const parsedUrl = new URL(cleanUrl);
+    if (/^(?:www\.|m\.)?facebook\.com$/i.test(parsedUrl.hostname)) {
+      parsedUrl.hostname = "mbasic.facebook.com";
+      const mbasicUrl = parsedUrl.toString();
+      for (const ua of [CURL_UA, DISCORDBOT_UA]) {
+        const parsed = await fetchFacebookCandidate(mbasicUrl, ua, cleanUrl, fetchFn);
+        if (parsed) return parsed;
+      }
+    }
+  } catch {
+    // URL invalide ignorée
+  }
+
+  options?.logger?.warn("Facebook extraction failed across all tiers", { url: cleanUrl });
   return undefined;
 }

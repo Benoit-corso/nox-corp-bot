@@ -62,6 +62,21 @@ export interface BuiltSocialEmbed {
   timestampIso?: string;
 }
 
+export interface SocialGalleryEmbed {
+  author?: {
+    name: string;
+    url?: string;
+    iconUrl?: string;
+  };
+  title?: string;
+  description: string;
+  url: string;
+  color: number;
+  imageUrl?: string;
+  footerText?: string;
+  timestampIso?: string;
+}
+
 /**
  * Formate la ligne compacte de statistiques sociales (`💬 1  🔁 6  ❤️ 28  👁️ 1.3K`).
  */
@@ -137,7 +152,8 @@ export interface StandaloneSocialEmbedServiceOptions {
   xBearerToken?: string;
   xTokenManager?: XTokenManager;
   metaAppToken?: string;
-  threadsAppToken?: string;
+  metaAccessToken?: string;
+  threadsAccessToken?: string;
   logger?: Logger;
   translator?: TextTranslator;
   fetchFn?: typeof fetch;
@@ -147,6 +163,7 @@ export interface ResolvedSocialEmbed {
   matchedRawUrl: string;
   post: ExtractedSocialPost;
   embed: BuiltSocialEmbed;
+  embeds: SocialGalleryEmbed[];
   statsLine?: string;
   uploadedFiles: UploadedMediaFile[];
   largeVideoCardUrl?: string;
@@ -163,7 +180,8 @@ export class StandaloneSocialEmbedService {
   readonly #xBearerToken?: string;
   readonly #xTokenManager?: XTokenManager;
   readonly #metaAppToken?: string;
-  readonly #threadsAppToken?: string;
+  readonly #metaAccessToken?: string;
+  readonly #threadsAccessToken?: string;
   readonly #logger?: Logger;
   readonly #translator?: TextTranslator;
   readonly #fetchFn: typeof fetch;
@@ -175,7 +193,8 @@ export class StandaloneSocialEmbedService {
     this.#xBearerToken = options.xBearerToken;
     this.#xTokenManager = options.xTokenManager;
     this.#metaAppToken = options.metaAppToken;
-    this.#threadsAppToken = options.threadsAppToken;
+    this.#metaAccessToken = options.metaAccessToken;
+    this.#threadsAccessToken = options.threadsAccessToken;
     this.#logger = options.logger;
     this.#translator = options.translator;
     this.#fetchFn = options.fetchFn ?? fetch;
@@ -213,14 +232,19 @@ export class StandaloneSocialEmbedService {
     } else if (first.platform === "instagram") {
       post = await extractMetaOpenGraphPost("instagram", first.cleanUrl, this.#fetchFn, {
         metaAppToken: this.#metaAppToken,
+        metaAccessToken: this.#metaAccessToken,
+        logger: this.#logger,
       });
     } else if (first.platform === "threads") {
       post = await extractThreadsPost(first.cleanUrl, this.#fetchFn, {
-        threadsAppToken: this.#threadsAppToken,
+        threadsAccessToken: this.#threadsAccessToken,
+        logger: this.#logger,
       });
     } else if (first.platform === "facebook") {
       post = await extractFacebookPost(first.cleanUrl, this.#fetchFn, {
         metaAppToken: this.#metaAppToken,
+        metaAccessToken: this.#metaAccessToken,
+        logger: this.#logger,
       });
     }
 
@@ -241,7 +265,7 @@ export class StandaloneSocialEmbedService {
     }
 
     const uploadedFiles: UploadedMediaFile[] = [];
-    let fallbackImageUrl: string | undefined;
+    const fallbackImageUrls: string[] = [];
     let largeVideoCardUrl: string | undefined;
 
     let idx = 1;
@@ -265,8 +289,8 @@ export class StandaloneSocialEmbedService {
       if (uploaded) continue;
 
       // Média > limite Discord ou téléchargement refusé : on utilise le média hébergé par la plateforme
-      if (media.kind === "image" && !fallbackImageUrl) {
-        fallbackImageUrl = media.url;
+      if (media.kind === "image" && fallbackImageUrls.length < 4) {
+        fallbackImageUrls.push(media.url);
       } else if (media.kind === "video" && !largeVideoCardUrl) {
         const cardId = generateOpaqueToken(12);
         await this.#bus.saveSocialMediaCard(cardId, {
@@ -282,16 +306,28 @@ export class StandaloneSocialEmbedService {
           thumbnailUrl: media.thumbnailUrl,
         });
         largeVideoCardUrl = `${this.#portalBaseUrl}/m/${cardId}`;
-        if (!fallbackImageUrl && media.thumbnailUrl) {
-          fallbackImageUrl = media.thumbnailUrl;
+        if (fallbackImageUrls.length === 0 && media.thumbnailUrl) {
+          fallbackImageUrls.push(media.thumbnailUrl);
         }
       }
+    }
+
+    const primaryEmbed = buildSocialDiscordEmbed(post, fallbackImageUrls[0]);
+    const embeds: SocialGalleryEmbed[] = [primaryEmbed];
+    for (const extraImageUrl of fallbackImageUrls.slice(1)) {
+      embeds.push({
+        description: "",
+        url: post.canonicalUrl,
+        color: primaryEmbed.color,
+        imageUrl: extraImageUrl,
+      });
     }
 
     return {
       matchedRawUrl: first.rawUrl,
       post,
-      embed: buildSocialDiscordEmbed(post, fallbackImageUrl),
+      embed: primaryEmbed,
+      embeds,
       statsLine: formatSocialStatsLine(post.stats),
       uploadedFiles,
       largeVideoCardUrl,

@@ -1,3 +1,4 @@
+import type { Logger } from "../../logger.ts";
 import type { ExtractedMedia, ExtractedSocialPost } from "../types.ts";
 
 export function decodeHtmlEntities(raw: string): string {
@@ -104,13 +105,20 @@ function stripOuterQuotes(text: string): string {
 }
 
 function isCroppedInstagramUrl(url: string): boolean {
-  return /\/c\d+\.\d+\.\d+\.\d+\/|\/s\d+x\d+\/|\/t51\.2885-15\/.*stp=dst-jpg_e35_s\d+x\d+/i.test(
-    url,
-  );
+  return /\/c\d+\.\d+\.\d+\.\d+\/|\/[sp](?:150|240|320|480)x(?:150|240|320|480)\/|stp=[^&]*_[sp](?:150|240|320|480)x(?:150|240|320|480)/i
+    .test(url);
 }
 
 function unescapeJsonUrl(raw: string): string {
-  return raw.replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+  return raw
+    .replace(/\\+u0026/gi, "&")
+    .replace(/\\+\//g, "/")
+    .replace(/\\+$/, "");
+}
+
+interface IgCarouselMediaItem {
+  video_versions?: Array<{ url?: string }>;
+  image_versions2?: { candidates?: Array<{ url?: string }> };
 }
 
 interface IgGraphqlNode {
@@ -120,6 +128,7 @@ interface IgGraphqlNode {
   edge_sidecar_to_children?: {
     edges?: Array<{ node?: IgGraphqlNode }>;
   };
+  carousel_media?: IgCarouselMediaItem[];
   edge_media_to_caption?: {
     edges?: Array<{ node?: { text?: string } }>;
   };
@@ -149,6 +158,25 @@ function extractMediaFromGraphqlNode(node: IgGraphqlNode): ExtractedMedia[] {
         });
       } else if (child.display_url) {
         items.push({ kind: "image", url: child.display_url });
+      }
+    }
+    if (items.length > 0) return items;
+  }
+
+  if (node.carousel_media && node.carousel_media.length > 0) {
+    const items: ExtractedMedia[] = [];
+    for (const item of node.carousel_media.slice(0, 10)) {
+      const videoUrl = item.video_versions?.[0]?.url;
+      const imageUrl = item.image_versions2?.candidates?.[0]?.url;
+      if (videoUrl) {
+        items.push({
+          kind: "video",
+          url: videoUrl,
+          thumbnailUrl: imageUrl,
+          mimeType: "video/mp4",
+        });
+      } else if (imageUrl) {
+        items.push({ kind: "image", url: imageUrl });
       }
     }
     if (items.length > 0) return items;
@@ -261,23 +289,67 @@ async function tryInstagramCaptionedEmbed(
   const html = await res.text().catch(() => "");
   if (!html) return undefined;
 
+  const normalizedHtml = html
+    .replace(/\\"/g, '"')
+    .replace(/\\\\\//g, "\\/")
+    .replace(/\\\\u0026/gi, "\\u0026");
+
   const media: ExtractedMedia[] = [];
   const seen = new Set<string>();
 
-  for (const m of html.matchAll(/"video_url"\s*:\s*"(https:[^"]+)"/g)) {
-    const u = unescapeJsonUrl(m[1]);
-    if (!seen.has(u)) {
-      seen.add(u);
-      media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+  const collectDisplayAndVideo = (source: string) => {
+    for (const m of source.matchAll(/"video_url"\s*:\s*"(https:[^"]+)"/g)) {
+      const u = unescapeJsonUrl(m[1]);
+      if (!seen.has(u)) {
+        seen.add(u);
+        media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+      }
+    }
+    for (const m of source.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)) {
+      const u = unescapeJsonUrl(m[1]);
+      if (!seen.has(u) && !isCroppedInstagramUrl(u)) {
+        seen.add(u);
+        media.push({ kind: "image", url: u });
+      }
+    }
+  };
+
+  const sidecarIdx = normalizedHtml.indexOf('"edge_sidecar_to_children"');
+  if (sidecarIdx !== -1) {
+    collectDisplayAndVideo(normalizedHtml.slice(sidecarIdx));
+  }
+
+  if (media.length === 0) {
+    const carouselIdx = normalizedHtml.indexOf('"carousel_media"');
+    if (carouselIdx !== -1) {
+      const slice = normalizedHtml.slice(carouselIdx);
+      for (
+        const m of slice.matchAll(
+          /"video_versions"\s*:\s*\[\s*\{[^}]*?"url"\s*:\s*"(https:[^"]+)"/g,
+        )
+      ) {
+        const u = unescapeJsonUrl(m[1]);
+        if (!seen.has(u)) {
+          seen.add(u);
+          media.push({ kind: "video", url: u, mimeType: "video/mp4" });
+        }
+      }
+      for (
+        const m of slice.matchAll(
+          /"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*?"url"\s*:\s*"(https:[^"]+)"/g,
+        )
+      ) {
+        const u = unescapeJsonUrl(m[1]);
+        if (!seen.has(u) && !isCroppedInstagramUrl(u)) {
+          seen.add(u);
+          media.push({ kind: "image", url: u });
+        }
+      }
     }
   }
 
-  for (const m of html.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)) {
-    const u = unescapeJsonUrl(m[1]);
-    if (!seen.has(u) && !isCroppedInstagramUrl(u)) {
-      seen.add(u);
-      media.push({ kind: "image", url: u });
-    }
+  if (media.length === 0) {
+    collectDisplayAndVideo(normalizedHtml);
   }
 
   if (media.length === 0) {
@@ -323,17 +395,29 @@ async function tryInstagramMediaEndpoint(
 
 async function tryInstagramOEmbed(
   cleanUrl: string,
-  metaAppToken: string,
+  token: string,
   fetchFn: typeof fetch,
+  logger?: Logger,
 ): Promise<ExtractedSocialPost | undefined> {
-  const endpoint = `https://graph.facebook.com/v21.0/instagram_oembed?url=${
+  const endpoint = `https://graph.facebook.com/v22.0/instagram_oembed?url=${
     encodeURIComponent(cleanUrl)
-  }&access_token=${encodeURIComponent(metaAppToken)}`;
+  }&access_token=${encodeURIComponent(token)}`;
   const res = await fetchFn(endpoint, {
     signal: fetchFn === fetch ? AbortSignal.timeout(8_000) : undefined,
     headers: { Accept: "application/json" },
   }).catch(() => undefined);
-  if (!res?.ok) return undefined;
+  if (!res) return undefined;
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => undefined)) as {
+      error?: { message?: string; code?: number };
+    } | undefined;
+    logger?.warn("Instagram oEmbed API error", {
+      status: res.status,
+      code: errBody?.error?.code,
+      message: errBody?.error?.message,
+    });
+    return undefined;
+  }
 
   const json = (await res.json().catch(() => undefined)) as {
     author_name?: string;
@@ -359,8 +443,9 @@ export async function extractMetaOpenGraphPost(
   platform: "instagram" | "threads",
   cleanUrl: string,
   fetchFn: typeof fetch = fetch,
-  options?: { metaAppToken?: string },
+  options?: { metaAppToken?: string; metaAccessToken?: string; logger?: Logger },
 ): Promise<ExtractedSocialPost | undefined> {
+  const igOEmbedToken = options?.metaAccessToken ?? options?.metaAppToken;
   const igMatch = platform === "instagram"
     ? cleanUrl.match(/instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i)
     : null;
@@ -385,8 +470,8 @@ export async function extractMetaOpenGraphPost(
   ]);
 
   if (!res || !res.ok) {
-    if (platform === "instagram" && options?.metaAppToken) {
-      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    if (platform === "instagram" && igOEmbedToken) {
+      return await tryInstagramOEmbed(cleanUrl, igOEmbedToken, fetchFn, options?.logger);
     }
     return undefined;
   }
@@ -404,15 +489,15 @@ export async function extractMetaOpenGraphPost(
   const ogUrl = extractMetaContent(html, "og:url") ?? cleanUrl;
 
   if (!ogTitle && !ogDesc && !ogImage && !ogVideo && !igEmbed) {
-    if (platform === "instagram" && options?.metaAppToken) {
-      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    if (platform === "instagram" && igOEmbedToken) {
+      return await tryInstagramOEmbed(cleanUrl, igOEmbedToken, fetchFn, options?.logger);
     }
     return undefined;
   }
 
   if (ogTitle && /^(login|log in|se connecter)/i.test(ogTitle)) {
-    if (platform === "instagram" && options?.metaAppToken) {
-      return await tryInstagramOEmbed(cleanUrl, options.metaAppToken, fetchFn);
+    if (platform === "instagram" && igOEmbedToken) {
+      return await tryInstagramOEmbed(cleanUrl, igOEmbedToken, fetchFn, options?.logger);
     }
     return undefined;
   }
