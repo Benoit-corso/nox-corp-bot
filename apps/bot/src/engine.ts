@@ -200,18 +200,18 @@ export class SentinelBotEngine {
     if (event.type === "ticket.action") {
       if (event.action === "claim") {
         await this.#discord.sendMessage(event.threadId, {
-          content: `🙋 Ce ticket est pris en charge par <@${event.actorUserId}> (via console web).`,
+          content: `Ce ticket est pris en charge par <@${event.actorUserId}> (via console web).`,
         }).catch(() => {});
       } else if (event.action === "close") {
         await this.#discord.sendMessage(event.threadId, {
-          content: `🔒 Ticket fermé par <@${event.actorUserId}> via la console web.${
+          content: `Ticket fermé par <@${event.actorUserId}> via la console web.${
             event.reason ? ` Motif : ${event.reason}` : ""
           }`,
         }).catch(() => {});
         await this.#discord.archiveAndLockThread(event.threadId).catch(() => {});
       } else if (event.action === "reopen") {
         await this.#discord.sendMessage(event.threadId, {
-          content: `🔓 Ticket rouvert par <@${event.actorUserId}> via la console web.`,
+          content: `Ticket rouvert par <@${event.actorUserId}> via la console web.`,
         }).catch(() => {});
       }
       return;
@@ -266,7 +266,7 @@ export class SentinelBotEngine {
           title: `Merci d'avoir ajouté Sentinel sur ${event.guildName} !`,
           description:
             `Configurez la langue, la sécurité anti-raid/OAuth, l'anti-spam, les salons vocaux dynamiques, le Link Fixer et les tickets directement depuis votre panel d'administration :\n\n` +
-            `👉 **[Ouvrir le panel d'administration](${dashboardUrl})**\n` +
+            `**[Ouvrir le panel d'administration](${dashboardUrl})**\n` +
             `\`${dashboardUrl}\``,
           url: dashboardUrl,
           color: 0x5865f2,
@@ -634,7 +634,7 @@ export class SentinelBotEngine {
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         ephemeral: true,
-        content: `✅ Vote enregistré pour **${poll.options[optionIndex]}** !`,
+        content: `Vote enregistré pour **${poll.options[optionIndex]}** !`,
       });
 
       await this.#bus.publishEvent({ type: "poll.updated", pollId });
@@ -659,7 +659,7 @@ export class SentinelBotEngine {
         ephemeral: true,
         embeds: [
           {
-            title: "🔐 Vérification de votre compte",
+            title: "Vérification de votre compte",
             description:
               "Cliquez sur le bouton ci-dessous pour confirmer votre identité via notre portail sécurisé.\n\n" +
               "• **Validité :** 10 minutes (usage unique)\n" +
@@ -673,7 +673,6 @@ export class SentinelBotEngine {
             label: "Vérifier mon compte",
             style: "link",
             url: verifyUrl,
-            emojiName: "🔗",
           },
         ],
       });
@@ -710,8 +709,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content:
-            "🔒 L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+          content: "L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
         });
         return;
       }
@@ -748,7 +746,7 @@ export class SentinelBotEngine {
           required: false,
         },
         footerNote:
-          "⚠️ Rappel : décrivez clairement votre demande. Les pièces jointes sont optionnelles (max 5 fichiers).",
+          "Rappel : décrivez clairement votre demande. Les pièces jointes sont optionnelles (max 5 fichiers).",
       });
       return;
     }
@@ -783,7 +781,7 @@ export class SentinelBotEngine {
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
         ephemeral: false,
-        content: `🙋 Ce ticket est désormais pris en charge par <@${event.userId}>.`,
+        content: `Ce ticket est désormais pris en charge par <@${event.userId}>.`,
       });
       return;
     }
@@ -844,7 +842,7 @@ export class SentinelBotEngine {
                 description: "Votre demande n'a pas pu aboutir pour le moment.",
                 color: 0xf59e0b,
                 footerText:
-                  "⚠️ Avertissement : L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
+                  "Avertissement : L'ouverture de nouveaux tickets est actuellement verrouillée sur ce serveur.",
               },
             ],
           });
@@ -861,7 +859,7 @@ export class SentinelBotEngine {
                 description: "Limite de tickets simultanés atteinte.",
                 color: 0xf59e0b,
                 footerText:
-                  `⚠️ Avertissement : Vous avez déjà ${cfg.maxOpenTicketsPerUser} ticket(s) ouvert(s).`,
+                  `Avertissement : Vous avez déjà ${cfg.maxOpenTicketsPerUser} ticket(s) ouvert(s).`,
               },
             ],
           });
@@ -912,7 +910,7 @@ export class SentinelBotEngine {
           a.contentType?.startsWith("image/") || /\.(png|jpe?g|gif|webp)(\?|$)/i.test(a.url)
         );
         const attachmentBlock = attachmentLines.length > 0
-          ? `\n\n📎 **Pièces jointes :**\n${attachmentLines.join("\n")}`
+          ? `\n\n**Pièces jointes :**\n${attachmentLines.join("\n")}`
           : "";
 
         await this.#discord.sendMessage(threadId, {
@@ -935,20 +933,18 @@ export class SentinelBotEngine {
               customId: "ticket:claim",
               label: "Prendre en charge",
               style: "primary",
-              emojiName: "🙋",
             },
             {
               customId: "ticket:close_prompt",
               label: "Fermer le ticket",
               style: "danger",
-              emojiName: "🔒",
             },
           ],
         });
 
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content: `✅ Votre ticket a été ouvert dans <#${threadId}>.`,
+          content: `Votre ticket a été ouvert dans <#${threadId}>.`,
         });
 
         await this.#bus.publishEvent({
@@ -983,7 +979,7 @@ export class SentinelBotEngine {
               title: "Nouveau Ticket",
               description: "La création du fil privé n'a pas pu être finalisée.",
               color: 0xdc3535,
-              footerText: `❌ Erreur : ${msg.slice(0, 180)}`,
+              footerText: `Erreur : ${msg.slice(0, 180)}`,
             },
           ],
         });
@@ -1056,7 +1052,7 @@ export class SentinelBotEngine {
 
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content: `🔒 Ticket clôturé par <@${event.userId}> (${reason}). Archivage du fil...`,
+          content: `Ticket clôturé par <@${event.userId}> (${reason}). Archivage du fil...`,
         });
 
         await this.#discord.archiveAndLockThread(event.channelId);
@@ -1068,7 +1064,7 @@ export class SentinelBotEngine {
         });
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content: "❌ Une erreur est survenue lors de la clôture du ticket.",
+          content: "Une erreur est survenue lors de la clôture du ticket.",
         });
       }
     }
@@ -1214,14 +1210,12 @@ export class SentinelBotEngine {
       label: "Voir la publication originale",
       style: "link",
       url: resolved.post.canonicalUrl,
-      emojiName: "🔗",
     });
     if (includeDelete) {
       buttons.push({
         customId: "linkfixer:delete",
         label: "Supprimer",
         style: "secondary",
-        emojiName: "🗑️",
       });
     }
     return buttons;
@@ -1248,7 +1242,7 @@ export class SentinelBotEngine {
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              "⛔ Vous devez vous trouver dans un salon vocal dynamique pour le récupérer (`/voice claim`).",
+              "Vous devez vous trouver dans un salon vocal dynamique pour le récupérer (`/voice claim`).",
           });
           return;
         }
@@ -1268,7 +1262,7 @@ export class SentinelBotEngine {
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              `⛔ Impossible : le propriétaire actuel (<@${currentOwner}>) est toujours présent dans le salon.`,
+              `Impossible : le propriétaire actuel (<@${currentOwner}>) est toujours présent dans le salon.`,
           });
           return;
         }
@@ -1277,7 +1271,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: false,
-          content: `👑 <@${event.userId}> est désormais propriétaire de ce salon vocal.`,
+          content: `<@${event.userId}> est désormais propriétaire de ce salon vocal.`,
         });
         return;
       }
@@ -1292,7 +1286,7 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: true,
           content:
-            "⛔ Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice` (ou utilisez `/voice claim` si le propriétaire est parti).",
+            "Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice` (ou utilisez `/voice claim` si le propriétaire est parti).",
         });
         return;
       }
@@ -1315,7 +1309,7 @@ export class SentinelBotEngine {
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              `⛔ <@${targetUser}> doit être présent dans votre salon vocal pour recevoir la propriété.`,
+              `<@${targetUser}> doit être présent dans votre salon vocal pour recevoir la propriété.`,
           });
           return;
         }
@@ -1324,7 +1318,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: false,
-          content: `👑 Propriété du salon transférée à <@${targetUser}> par <@${event.userId}>.`,
+          content: `Propriété du salon transférée à <@${targetUser}> par <@${event.userId}>.`,
         });
         return;
       }
@@ -1348,7 +1342,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `🔊 Salon renommé en **${nextName}**.`,
+          content: `Salon renommé en **${nextName}**.`,
         });
         return;
       }
@@ -1364,8 +1358,8 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: true,
           content: nextStatus
-            ? `💬 Statut du salon mis à jour : **${nextStatus}**.`
-            : "💬 Statut du salon effacé.",
+            ? `Statut du salon mis à jour : **${nextStatus}**.`
+            : "Statut du salon effacé.",
         });
         return;
       }
@@ -1386,8 +1380,8 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: true,
           content: locked
-            ? "🔒 Votre salon vocal est désormais **verrouillé**."
-            : "🔓 Votre salon vocal est désormais **ouvert**.",
+            ? "Votre salon vocal est désormais **verrouillé**."
+            : "Votre salon vocal est désormais **ouvert**.",
         });
         return;
       }
@@ -1401,8 +1395,8 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: true,
           content: max === 0
-            ? "👥 Limite de places supprimée (**illimité**)."
-            : `👥 Limite fixée à **${max}** place(s).`,
+            ? "Limite de places supprimée (**illimité**)."
+            : `Limite fixée à **${max}** place(s).`,
         });
         return;
       }
@@ -1423,7 +1417,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `👢 <@${targetUser}> a été expulsé de votre salon vocal.`,
+          content: `<@${targetUser}> a été expulsé de votre salon vocal.`,
         });
         return;
       }
@@ -1444,7 +1438,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `🔨 <@${targetUser}> a été banni de votre salon vocal.`,
+          content: `<@${targetUser}> a été banni de votre salon vocal.`,
         });
         return;
       }
@@ -1472,7 +1466,7 @@ export class SentinelBotEngine {
           await this.#discord.editDeferredInteraction({
             interactionToken: event.interactionToken,
             content:
-              "❌ Impossible d'extraire cette publication (lien non supporté, post privé ou indisponible).",
+              "Impossible d'extraire cette publication (lien non supporté, post privé ou indisponible).",
           });
           return;
         }
@@ -1506,7 +1500,7 @@ export class SentinelBotEngine {
         });
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content: "❌ Erreur technique lors de l'extraction de la publication.",
+          content: "Erreur technique lors de l'extraction de la publication.",
         });
       }
       return;
@@ -1539,7 +1533,6 @@ export class SentinelBotEngine {
               customId: "gatekeeper:verify",
               label: "Vérifier mon compte",
               style: "success",
-              emojiName: "🔐",
             },
           ],
         });
@@ -1547,7 +1540,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: "✅ Panneau de vérification publié.",
+          content: "Panneau de vérification publié.",
         });
         return;
       }
@@ -1570,25 +1563,21 @@ export class SentinelBotEngine {
                 label: "Support Général",
                 value: "support",
                 description: "Question ou assistance technique",
-                emojiName: "🛠️",
               },
               {
                 label: "Signalement",
                 value: "report",
                 description: "Signaler un comportement ou un problème",
-                emojiName: "🚨",
               },
               {
                 label: "Contestation Vérification OAuth",
                 value: "oauth-appeal",
                 description: "Aide concernant le filtrage ou OAuth",
-                emojiName: "🔐",
               },
               {
                 label: "Partenariat / Autre",
                 value: "other",
                 description: "Toute autre demande",
-                emojiName: "📩",
               },
             ],
           },
@@ -1597,7 +1586,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: "✅ Panneau de tickets déployé.",
+          content: "Panneau de tickets déployé.",
         });
         return;
       }
@@ -1612,8 +1601,8 @@ export class SentinelBotEngine {
         interactionToken: event.interactionToken,
         ephemeral: false,
         content: active
-          ? "🚨 **Mode Raid activé** : tous les nouveaux arrivants devront valider leur identité OAuth."
-          : "✅ **Mode Raid désactivé** : retour au filtrage hybride standard.",
+          ? "**Mode Raid activé** : tous les nouveaux arrivants devront valider leur identité OAuth."
+          : "**Mode Raid désactivé** : retour au filtrage hybride standard.",
       });
       return;
     }
@@ -1626,7 +1615,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: false,
-          content: `➕ <@${event.options.user}> a été ajouté au ticket.`,
+          content: `<@${event.options.user}> a été ajouté au ticket.`,
         });
         return;
       }
@@ -1637,7 +1626,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: false,
-          content: `➖ <@${event.options.user}> a été retiré du ticket.`,
+          content: `<@${event.options.user}> a été retiré du ticket.`,
         });
         return;
       }
@@ -1667,7 +1656,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `✅ Actualité publiée dans <#${targetChannel}>.`,
+          content: `Actualité publiée dans <#${targetChannel}>.`,
         });
         return;
       }
@@ -1704,7 +1693,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `🗓️ News #${scheduled.id} programmée pour **${scheduled.publishAtIso}**.`,
+          content: `News #${scheduled.id} programmée pour **${scheduled.publishAtIso}**.`,
         });
         return;
       }
@@ -1732,7 +1721,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `✅ Source de news **#${feed.id}** (${feed.name}) enregistrée.${extra}`,
+          content: `Source de news **#${feed.id}** (${feed.name}) enregistrée.${extra}`,
         });
         return;
       }
@@ -1759,7 +1748,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: ok ? "✅ Source supprimée." : "Source introuvable.",
+          content: ok ? "Source supprimée." : "Source introuvable.",
         });
         return;
       }
@@ -1790,7 +1779,7 @@ export class SentinelBotEngine {
 
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
-          content: `🧹 **${deletedCount}** message(s) supprimé(s) dans <#${targetChannel}>.`,
+          content: `**${deletedCount}** message(s) supprimé(s) dans <#${targetChannel}>.`,
         });
       } catch (err) {
         this.#logger.error("Failed to clear channel messages", {
@@ -1801,7 +1790,7 @@ export class SentinelBotEngine {
         await this.#discord.editDeferredInteraction({
           interactionToken: event.interactionToken,
           content:
-            "❌ Impossible de supprimer les messages (vérifiez la permission `Gérer les messages` du bot).",
+            "Impossible de supprimer les messages (vérifiez la permission `Gérer les messages` du bot).",
         });
       }
       return;
@@ -1831,7 +1820,7 @@ export class SentinelBotEngine {
             interactionId: event.interactionId,
             interactionToken: event.interactionToken,
             ephemeral: true,
-            content: "⛔ Seul le développeur du bot peut clôturer un sondage distribué.",
+            content: "Seul le développeur du bot peut clôturer un sondage distribué.",
           });
           return;
         }
@@ -1854,7 +1843,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `🔒 Sondage **${found.title}** clôturé sur tous les serveurs.`,
+          content: `Sondage **${found.title}** clôturé sur tous les serveurs.`,
         });
         return;
       }
@@ -1913,7 +1902,7 @@ export class SentinelBotEngine {
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              `✅ Sondage validé et diffusé sur **${deployed}** serveur(s) !\n🔗 Page publique : ${this.#portalBaseUrl}/polls/${poll.slug}`,
+              `Sondage validé et diffusé sur **${deployed}** serveur(s) !\nPage publique : ${this.#portalBaseUrl}/polls/${poll.slug}`,
           });
         } else {
           await this.#discord.replyInteraction({
@@ -1921,7 +1910,7 @@ export class SentinelBotEngine {
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              `🕒 Sondage soumis pour validation Dev (\`${poll.slug}\`). Une fois validé sur ${this.#portalBaseUrl}/polls, il sera diffusé sur les serveurs participants.`,
+              `Sondage soumis pour validation Dev (\`${poll.slug}\`). Une fois validé sur ${this.#portalBaseUrl}/polls, il sera diffusé sur les serveurs participants.`,
           });
         }
       }
@@ -1940,7 +1929,7 @@ export class SentinelBotEngine {
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: "⛔ Permission refusée : réservé à l'équipe de modération.",
+          content: "Permission refusée : réservé à l'équipe de modération.",
         });
         return;
       }
@@ -2005,7 +1994,7 @@ export class SentinelBotEngine {
       if (action === "kick") {
         await this.#discord.sendDirectMessage(
           targetUserId,
-          `⚠️ Vous avez été expulsé du serveur pour le motif suivant : **${reason}**`,
+          `Vous avez été expulsé du serveur pour le motif suivant : **${reason}**`,
         ).catch(() => {});
         await this.#discord.kickMember(
           event.guildId,
@@ -2016,7 +2005,7 @@ export class SentinelBotEngine {
         const days = Math.max(0, Math.min(7, Number(event.options.jours_suppression ?? 0)));
         await this.#discord.sendDirectMessage(
           targetUserId,
-          `⛔ Vous avez été banni du serveur pour le motif suivant : **${reason}**`,
+          `Vous avez été banni du serveur pour le motif suivant : **${reason}**`,
         ).catch(() => {});
         await this.#discord.banMember(
           event.guildId,
@@ -2027,7 +2016,7 @@ export class SentinelBotEngine {
       } else if (action === "warn") {
         await this.#discord.sendDirectMessage(
           targetUserId,
-          `⚠️ Vous avez reçu un avertissement sur le serveur : **${reason}**`,
+          `Vous avez reçu un avertissement sur le serveur : **${reason}**`,
         ).catch(() => {});
       }
 
@@ -2071,8 +2060,7 @@ export class SentinelBotEngine {
           cfg,
         );
         if (escalated) {
-          escalationNote =
-            `\n⚡ Règle d'escalade déclenchée (${activeWarns} avertissements actifs).`;
+          escalationNote = `\nRègle d'escalade déclenchée (${activeWarns} avertissements actifs).`;
         }
       }
 
@@ -2081,7 +2069,7 @@ export class SentinelBotEngine {
         interactionToken: event.interactionToken,
         ephemeral: false,
         content:
-          `✅ Cas **#${createdCase.caseNumber}** (\`${action.toUpperCase()}\`) enregistré pour <@${targetUserId}> — Motif : ${reason}${escalationNote}`,
+          `Cas **#${createdCase.caseNumber}** (\`${action.toUpperCase()}\`) enregistré pour <@${targetUserId}> — Motif : ${reason}${escalationNote}`,
       });
     }
   }
@@ -2248,7 +2236,7 @@ export class SentinelBotEngine {
     const durationText = formatDurationHuman(durationSeconds);
     const renderedMsg = renderTemplate(
       rule.action.messageTemplate ||
-        "⚠️ {{user}}, action **{{rule}}** déclenchée dans {{channel}}.",
+        "{{user}}, action **{{rule}}** déclenchée dans {{channel}}.",
       {
         user: `<@${event.authorId}>`,
         username: event.authorDisplayName,
@@ -2416,7 +2404,7 @@ export class SentinelBotEngine {
     const durationText = formatDurationHuman(durationSeconds);
     const renderedMsg = renderTemplate(
       rule.action.messageTemplate ||
-        "⚡ {{user}} — règle **{{rule}}** déclenchée.",
+        "{{user}} — règle **{{rule}}** déclenchée.",
       {
         user: `<@${ctx.userId}>`,
         username: ctx.username,
@@ -2599,7 +2587,7 @@ export class SentinelBotEngine {
 
     const headerDesc = poll.description ? `${poll.description}\n\n` : "";
     const embed: BotEmbed = {
-      title: `${isClosed ? "🔒 [CLÔTURÉ] " : "📊 "}${poll.title}`,
+      title: `${isClosed ? "[CLÔTURÉ] " : ""}${poll.title}`,
       description: `${headerDesc}${lines.join("\n\n")}`,
       url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
       color: isClosed ? 0x6e6c66 : 0xeab308,
@@ -2613,7 +2601,6 @@ export class SentinelBotEngine {
         label: "Voir les résultats en ligne",
         style: "link",
         url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
-        emojiName: "📊",
       }]
       : [
         ...poll.options.slice(0, 4).map((opt, idx) => ({
@@ -2625,7 +2612,6 @@ export class SentinelBotEngine {
           label: "Page publique",
           style: "link" as const,
           url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
-          emojiName: "🌐",
         },
       ];
 

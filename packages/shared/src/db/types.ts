@@ -66,7 +66,7 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     initialSetupCompleted: false,
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:
-      "🛡️ {{user}}, bienvenue sur **{{server}}** ! Merci de vérifier ton compte ici : {{verify_url}}",
+      "{{user}}, bienvenue sur **{{server}}** ! Merci de vérifier ton compte ici : {{verify_url}}",
     ticketWelcomeTemplate:
       "Bonjour {{user}}, votre ticket ({{category}}) **{{subject}}** a été créé. Un membre du staff va vous répondre.",
     distributedPollsEnabled: false,

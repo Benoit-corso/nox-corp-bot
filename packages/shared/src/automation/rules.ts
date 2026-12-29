@@ -136,7 +136,7 @@ export function createDefaultAutomationRules(): AutomationRule[] {
         type: "delete_warn",
         value: 0,
         messageTemplate:
-          "⚠️ {{user}}, merci de ralentir l'envoi de messages dans {{channel}} ({{rule}}).",
+          "{{user}}, merci de ralentir l'envoi de messages dans {{channel}} ({{rule}}).",
       },
     },
     {
@@ -153,7 +153,7 @@ export function createDefaultAutomationRules(): AutomationRule[] {
         type: "timeout",
         value: 300,
         messageTemplate:
-          "🔇 {{user}} a reçu une sanction ({{duration}}) suite à {{count}} récidives dans {{channel}}.",
+          "{{user}} a reçu une sanction ({{duration}}) suite à {{count}} récidives dans {{channel}}.",
       },
     },
   ];

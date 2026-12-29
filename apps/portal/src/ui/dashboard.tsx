@@ -1374,6 +1374,282 @@ export function renderGuildSettingsPage(params: {
         </div>
       </div>
 
+      <div id="nox-help-drawer-backdrop" class="nox-help-drawer-backdrop" />
+      <aside id="nox-help-drawer" class="nox-help-drawer" aria-hidden="true">
+        <div class="nox-help-drawer-head">
+          <div style="display:flex;align-items:center;gap:0.45rem;font-weight:700;font-size:0.95rem;">
+            <span class="material-symbols-outlined ms ms-sm" style="color:var(--nox-accent-amber);">
+              menu_book
+            </span>
+            <span>Référence &amp; Variables</span>
+          </div>
+          <button
+            type="button"
+            id="nox-help-close-btn"
+            class="nox-btn"
+            style="padding:0.25rem 0.55rem;font-size:0.75rem;"
+          >
+            Fermer
+          </button>
+        </div>
+        <div class="nox-help-drawer-body">
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Variables dynamiques (cliquer pour copier)
+            </h3>
+            <div style="display:flex;flex-direction:column;gap:0.35rem;">
+              {AVAILABLE_TEMPLATE_VARIABLES.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  class="nox-help-var-btn"
+                  data-token={v.token}
+                >
+                  <code class="nox-mono" style="color:var(--nox-accent-amber);">{v.label}</code>
+                  <span style="color:var(--nox-text-secondary);font-size:0.74rem;">
+                    {v.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Constantes &amp; Limites
+            </h3>
+            <div
+              class="nox-mono"
+              style="font-size:0.74rem;color:var(--nox-text-secondary);display:flex;flex-direction:column;gap:0.35rem;background:var(--nox-bg-elevated);padding:0.65rem;border-radius:8px;border:1px solid var(--nox-border);"
+            >
+              <div>• Timeout max : 2419200s (28 jours)</div>
+              <div>• Fenêtre de détection : 1s à 86400s (24h)</div>
+              <div>• Seuil majuscules : % (min 10 lettres)</div>
+              <div>• Tickets simultanés max : 1 à 50</div>
+              <div>• Format durées : 300s → 5m, 3600s → 1h</div>
+            </div>
+          </div>
+
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Fonctionnement des chaînes
+            </h3>
+            <p style="margin:0;font-size:0.79rem;color:var(--nox-text-secondary);line-height:1.5;">
+              Chaque chaîne démarre sur un <strong>événement déclencheur</strong>{" "}
+              (message, arrivée, départ, vocal, ticket, avertissement). Ajoutez des{" "}
+              <strong>sous-règles</strong>{" "}
+              pour escalader automatiquement (ex: avertir puis timeout après N récidives).
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      <div
+        id="nox-setup-modal-backdrop"
+        class={`nox-setup-modal-backdrop ${!config.initialSetupCompleted ? "is-open" : ""}`}
+        data-mandatory={!config.initialSetupCompleted ? "1" : "0"}
+      >
+        <div
+          class="nox-setup-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="nox-wiz-title"
+        >
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+            <div>
+              <h2
+                id="nox-wiz-title"
+                style="margin:0;font-size:1.05rem;display:flex;align-items:center;gap:0.45rem;"
+              >
+                <span
+                  class="material-symbols-outlined ms ms-sm"
+                  style="color:var(--nox-accent-amber);"
+                >
+                  rocket_launch
+                </span>
+                Configuration initiale obligatoire
+              </h2>
+              <p style="margin:0.2rem 0 0;font-size:0.8rem;color:var(--nox-text-secondary);">
+                Terminez cet assistant pour sécuriser les rôles et salons de {guild.name}.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="nox-setup-close-btn"
+              class="nox-btn"
+              style={`padding:0.25rem 0.6rem;font-size:0.76rem;display:${
+                !config.initialSetupCompleted ? "none" : "inline-flex"
+              };`}
+            >
+              Fermer
+            </button>
+          </div>
+
+          <div class="nox-wizard-steps">
+            <div class="nox-wizard-step is-active" data-step="1">1. Hiérarchie</div>
+            <div class="nox-wizard-step" data-step="2">2. Rôles</div>
+            <div class="nox-wizard-step" data-step="3">3. Salons</div>
+            <div class="nox-wizard-step" data-step="4">4. Validation</div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="1"
+            style="display:flex;flex-direction:column;gap:0.75rem;"
+          >
+            <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
+              Dans les paramètres Discord de votre serveur, le rôle du bot <strong>Sentinel</strong>
+              {" "}
+              doit être placé au-dessus des rôles de modération et de vérification.
+            </p>
+            <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+              <span
+                id="nox-wiz-hierarchy-status"
+                class={`nox-badge ${
+                  roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
+                    ? "nox-badge-red"
+                    : "nox-badge-sage"
+                }`}
+              >
+                {roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
+                  ? `Position bot #${roleHierarchyStatus.botHighestPosition} insuffisante`
+                  : "Hiérarchie prête pour l'installation"}
+              </span>
+              <button
+                type="button"
+                id="nox-wiz-recheck-btn"
+                class="nox-btn"
+                style="padding:0.3rem 0.7rem;font-size:0.76rem;"
+              >
+                Revérifier la hiérarchie
+              </button>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="2"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <label style="display:block;">
+              <span class="nox-label">Rôle Modération / Staff (obligatoire)</span>
+              <select id="nox-wiz-staff-role" class="nox-select">
+                <option value="">— Choisir un rôle —</option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id} selected={config.staffRoleId === r.id}>
+                    @{r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div class="nox-grid-2">
+              <label style="display:block;">
+                <span class="nox-label">Rôle Membre Vérifié</span>
+                <select id="nox-wiz-verified-role" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id} selected={config.verifiedRoleId === r.id}>
+                      @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style="display:block;">
+                <span class="nox-label">Rôle Quarantaine</span>
+                <select id="nox-wiz-quarantine-role" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id} selected={config.quarantineRoleId === r.id}>
+                      @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="3"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <label style="display:block;">
+              <span class="nox-label">Salon Logs Modération</span>
+              <select id="nox-wiz-mod-channel" class="nox-select">
+                <option value="">— Optionnel —</option>
+                {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                  <option key={c.id} value={c.id} selected={config.modLogChannelId === c.id}>
+                    #{c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div class="nox-grid-2">
+              <label style="display:block;">
+                <span class="nox-label">Salon Vérification OAuth</span>
+                <select id="nox-wiz-verify-channel" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      selected={config.verificationChannelId === c.id}
+                    >
+                      #{c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style="display:block;">
+                <span class="nox-label">Salon Archivage Tickets</span>
+                <select id="nox-wiz-ticket-channel" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                    <option key={c.id} value={c.id} selected={config.ticketLogChannelId === c.id}>
+                      #{c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="4"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <div
+              id="nox-wizard-summary"
+              style="background:var(--nox-bg-elevated);border:1px solid var(--nox-border);border-radius:8px;padding:0.85rem;font-size:0.82rem;display:flex;flex-direction:column;gap:0.35rem;"
+            />
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" id="nox-wiz-finish-btn" class="nox-btn nox-btn-primary">
+                Finaliser et sécuriser le serveur
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <script
         dangerouslySetInnerHTML={{
           __html: `
@@ -1915,6 +2191,11 @@ export function renderGuildSettingsPage(params: {
   if (helpToggleBtn) helpToggleBtn.addEventListener('click', function() { setHelpOpen(true); });
   if (helpCloseBtn) helpCloseBtn.addEventListener('click', function() { setHelpOpen(false); });
   if (helpBackdrop) helpBackdrop.addEventListener('click', function() { setHelpOpen(false); });
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Escape' && helpDrawer && helpDrawer.classList.contains('is-open')) {
+      setHelpOpen(false);
+    }
+  });
   document.querySelectorAll('.nox-help-var-btn').forEach(function(btn) {
     btn.addEventListener('click', function() {
       var token = btn.getAttribute('data-token') || '';
@@ -2252,282 +2533,6 @@ export function renderGuildSettingsPage(params: {
           }).replace(/</g, "\\u003c"),
         }}
       />
-      <div id="nox-help-drawer-backdrop" class="nox-help-drawer-backdrop" />
-      <aside id="nox-help-drawer" class="nox-help-drawer" aria-hidden="true">
-        <div class="nox-help-drawer-head">
-          <div style="display:flex;align-items:center;gap:0.45rem;font-weight:700;font-size:0.95rem;">
-            <span class="material-symbols-outlined ms ms-sm" style="color:var(--nox-accent-amber);">
-              menu_book
-            </span>
-            <span>Référence &amp; Variables</span>
-          </div>
-          <button
-            type="button"
-            id="nox-help-close-btn"
-            class="nox-btn"
-            style="padding:0.25rem 0.55rem;font-size:0.75rem;"
-          >
-            Fermer
-          </button>
-        </div>
-        <div class="nox-help-drawer-body">
-          <div>
-            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
-              Variables dynamiques (cliquer pour copier)
-            </h3>
-            <div style="display:flex;flex-direction:column;gap:0.35rem;">
-              {AVAILABLE_TEMPLATE_VARIABLES.map((v) => (
-                <button
-                  key={v.token}
-                  type="button"
-                  class="nox-help-var-btn"
-                  data-token={v.token}
-                >
-                  <code class="nox-mono" style="color:var(--nox-accent-amber);">{v.label}</code>
-                  <span style="color:var(--nox-text-secondary);font-size:0.74rem;">
-                    {v.description}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
-              Constantes &amp; Limites
-            </h3>
-            <div
-              class="nox-mono"
-              style="font-size:0.74rem;color:var(--nox-text-secondary);display:flex;flex-direction:column;gap:0.35rem;background:var(--nox-bg-elevated);padding:0.65rem;border-radius:8px;border:1px solid var(--nox-border);"
-            >
-              <div>• Timeout max : 2419200s (28 jours)</div>
-              <div>• Fenêtre de détection : 1s à 86400s (24h)</div>
-              <div>• Seuil majuscules : % (min 10 lettres)</div>
-              <div>• Tickets simultanés max : 1 à 50</div>
-              <div>• Format durées : 300s → 5m, 3600s → 1h</div>
-            </div>
-          </div>
-
-          <div>
-            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
-              Fonctionnement des chaînes
-            </h3>
-            <p style="margin:0;font-size:0.79rem;color:var(--nox-text-secondary);line-height:1.5;">
-              Chaque chaîne démarre sur un <strong>événement déclencheur</strong>{" "}
-              (message, arrivée, départ, vocal, ticket, avertissement). Ajoutez des{" "}
-              <strong>sous-règles</strong>{" "}
-              pour escalader automatiquement (ex: avertir puis timeout après N récidives).
-            </p>
-          </div>
-        </div>
-      </aside>
-
-      <div
-        id="nox-setup-modal-backdrop"
-        class={`nox-setup-modal-backdrop ${!config.initialSetupCompleted ? "is-open" : ""}`}
-        data-mandatory={!config.initialSetupCompleted ? "1" : "0"}
-      >
-        <div
-          class="nox-setup-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="nox-wiz-title"
-        >
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
-            <div>
-              <h2
-                id="nox-wiz-title"
-                style="margin:0;font-size:1.05rem;display:flex;align-items:center;gap:0.45rem;"
-              >
-                <span
-                  class="material-symbols-outlined ms ms-sm"
-                  style="color:var(--nox-accent-amber);"
-                >
-                  rocket_launch
-                </span>
-                Configuration initiale obligatoire
-              </h2>
-              <p style="margin:0.2rem 0 0;font-size:0.8rem;color:var(--nox-text-secondary);">
-                Terminez cet assistant pour sécuriser les rôles et salons de {guild.name}.
-              </p>
-            </div>
-            <button
-              type="button"
-              id="nox-setup-close-btn"
-              class="nox-btn"
-              style={`padding:0.25rem 0.6rem;font-size:0.76rem;display:${
-                !config.initialSetupCompleted ? "none" : "inline-flex"
-              };`}
-            >
-              Fermer
-            </button>
-          </div>
-
-          <div class="nox-wizard-steps">
-            <div class="nox-wizard-step is-active" data-step="1">1. Hiérarchie</div>
-            <div class="nox-wizard-step" data-step="2">2. Rôles</div>
-            <div class="nox-wizard-step" data-step="3">3. Salons</div>
-            <div class="nox-wizard-step" data-step="4">4. Validation</div>
-          </div>
-
-          <div
-            class="nox-wizard-pane"
-            data-step="1"
-            style="display:flex;flex-direction:column;gap:0.75rem;"
-          >
-            <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
-              Dans les paramètres Discord de votre serveur, le rôle du bot <strong>Sentinel</strong>
-              {" "}
-              doit être placé au-dessus des rôles de modération et de vérification.
-            </p>
-            <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
-              <span
-                id="nox-wiz-hierarchy-status"
-                class={`nox-badge ${
-                  roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
-                    ? "nox-badge-red"
-                    : "nox-badge-sage"
-                }`}
-              >
-                {roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
-                  ? `Position bot #${roleHierarchyStatus.botHighestPosition} insuffisante`
-                  : "Hiérarchie prête pour l'installation"}
-              </span>
-              <button
-                type="button"
-                id="nox-wiz-recheck-btn"
-                class="nox-btn"
-                style="padding:0.3rem 0.7rem;font-size:0.76rem;"
-              >
-                Revérifier la hiérarchie
-              </button>
-            </div>
-            <div style="display:flex;justify-content:flex-end;">
-              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
-                Suivant →
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="nox-wizard-pane"
-            data-step="2"
-            style="display:none;flex-direction:column;gap:0.75rem;"
-          >
-            <label style="display:block;">
-              <span class="nox-label">Rôle Modération / Staff (obligatoire)</span>
-              <select id="nox-wiz-staff-role" class="nox-select">
-                <option value="">— Choisir un rôle —</option>
-                {roles.map((r) => (
-                  <option key={r.id} value={r.id} selected={config.staffRoleId === r.id}>
-                    @{r.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div class="nox-grid-2">
-              <label style="display:block;">
-                <span class="nox-label">Rôle Membre Vérifié</span>
-                <select id="nox-wiz-verified-role" class="nox-select">
-                  <option value="">— Optionnel —</option>
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id} selected={config.verifiedRoleId === r.id}>
-                      @{r.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label style="display:block;">
-                <span class="nox-label">Rôle Quarantaine</span>
-                <select id="nox-wiz-quarantine-role" class="nox-select">
-                  <option value="">— Optionnel —</option>
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id} selected={config.quarantineRoleId === r.id}>
-                      @{r.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div style="display:flex;justify-content:space-between;">
-              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
-              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
-                Suivant →
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="nox-wizard-pane"
-            data-step="3"
-            style="display:none;flex-direction:column;gap:0.75rem;"
-          >
-            <label style="display:block;">
-              <span class="nox-label">Salon Logs Modération</span>
-              <select id="nox-wiz-mod-channel" class="nox-select">
-                <option value="">— Optionnel —</option>
-                {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
-                  <option key={c.id} value={c.id} selected={config.modLogChannelId === c.id}>
-                    #{c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div class="nox-grid-2">
-              <label style="display:block;">
-                <span class="nox-label">Salon Vérification OAuth</span>
-                <select id="nox-wiz-verify-channel" class="nox-select">
-                  <option value="">— Optionnel —</option>
-                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
-                    <option
-                      key={c.id}
-                      value={c.id}
-                      selected={config.verificationChannelId === c.id}
-                    >
-                      #{c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label style="display:block;">
-                <span class="nox-label">Salon Archivage Tickets</span>
-                <select id="nox-wiz-ticket-channel" class="nox-select">
-                  <option value="">— Optionnel —</option>
-                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
-                    <option key={c.id} value={c.id} selected={config.ticketLogChannelId === c.id}>
-                      #{c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div style="display:flex;justify-content:space-between;">
-              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
-              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
-                Suivant →
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="nox-wizard-pane"
-            data-step="4"
-            style="display:none;flex-direction:column;gap:0.75rem;"
-          >
-            <div
-              id="nox-wizard-summary"
-              style="background:var(--nox-bg-elevated);border:1px solid var(--nox-border);border-radius:8px;padding:0.85rem;font-size:0.82rem;display:flex;flex-direction:column;gap:0.35rem;"
-            />
-            <div style="display:flex;justify-content:space-between;">
-              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
-              <button type="button" id="nox-wiz-finish-btn" class="nox-btn nox-btn-primary">
-                Finaliser et sécuriser le serveur
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <script
         type="module"
         src={`/static/islands/dashboard.js?v=${PORTAL_ASSET_VERSION}`}

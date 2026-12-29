@@ -345,12 +345,6 @@ export function OverviewIsland(
                           <strong style="font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                             {displayName}
                           </strong>
-                          {m.bot && (
-                            <span class="nox-role-pill">
-                              <span style="width:7px;height:7px;border-radius:999px;background:var(--nox-accent-sage);" />
-                              Bot
-                            </span>
-                          )}
                         </div>
                         <div
                           class="nox-mono nox-member-status-line"
@@ -363,6 +357,12 @@ export function OverviewIsland(
                     </div>
 
                     <div style="display:flex;gap:0.3rem;flex-wrap:wrap;justify-content:flex-end;max-width:48%;">
+                      {m.bot && (
+                        <span class="nox-role-pill">
+                          <span style="width:7px;height:7px;border-radius:999px;background:var(--nox-accent-sage);" />
+                          Bot
+                        </span>
+                      )}
                       {memberRoles.slice(0, 4).map((r) => (
                         <span key={r.id} class="nox-role-pill">
                           <span

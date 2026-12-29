@@ -65,7 +65,7 @@ if (import.meta.main) {
 
   await engine.initSubscriptions();
 
-  const bot = createSentinelDiscordenoBot({
+  let activeBot = createSentinelDiscordenoBot({
     token: config.discordBotToken,
     applicationId: config.discordApplicationId,
     devGuildId: config.discordDevGuildId,
@@ -97,7 +97,7 @@ if (import.meta.main) {
     logger.info("Shutting down Sentinel Discord Bot...");
     clearInterval(newsTimer);
     clearInterval(rssTimer);
-    await bot.shutdown().catch(() => {});
+    await activeBot.shutdown().catch(() => {});
     await store.close();
     await bus.close();
     Deno.exit(0);
@@ -109,5 +109,32 @@ if (import.meta.main) {
   logger.info("Starting Sentinel Discord Gateway connection...", {
     topology: store.getTopologySnapshot(),
   });
-  await bot.start();
+  try {
+    await activeBot.start();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      config.discordEnablePresenceIntent &&
+      (msg.includes("4014") || msg.toLowerCase().includes("disallowed intent"))
+    ) {
+      logger.warn(
+        "Gateway rejected GuildPresences privileged intent (4014). Retrying without Presence Intent — enable Presence Intent in Discord Developer Portal for live member statuses.",
+      );
+      await activeBot.shutdown().catch(() => {});
+      activeBot = createSentinelDiscordenoBot({
+        token: config.discordBotToken,
+        applicationId: config.discordApplicationId,
+        devGuildId: config.discordDevGuildId,
+        enablePresenceIntent: false,
+        bus,
+        adapter,
+        engine,
+        store,
+        logger,
+      });
+      await activeBot.start();
+    } else {
+      throw err;
+    }
+  }
 }

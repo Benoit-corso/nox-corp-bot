@@ -726,8 +726,33 @@ export function createSentinelDiscordenoBot(params: {
     desiredProperties: SENTINEL_DESIRED_PROPERTIES,
     events: {
       raw: async (payload) => {
-        if (!bus || payload.t !== "GUILD_CREATE" || !payload.d) return;
+        if (!bus || !payload.d) return;
         try {
+          if (payload.t === "PRESENCE_UPDATE") {
+            const p = payload.d as {
+              guild_id?: string;
+              user?: { id?: string };
+              status?: unknown;
+            };
+            const guildId = p.guild_id;
+            const userId = p.user?.id;
+            if (!guildId || !userId || p.status === undefined) return;
+            const st = normalizePresenceStatus(p.status);
+            await bus.updateGuildMemberPresence(guildId, userId, st);
+            const now = Date.now();
+            const lastSync = lastPresenceSyncByGuild.get(guildId) ?? 0;
+            if (now - lastSync >= 2_000) {
+              lastPresenceSyncByGuild.set(guildId, now);
+              await bus.publishEvent({
+                type: "dashboard.sync",
+                guildId,
+                scope: "overview",
+              });
+            }
+            return;
+          }
+
+          if (payload.t !== "GUILD_CREATE") return;
           const d = payload.d as {
             id?: string;
             presences?: Array<{ user?: { id?: string }; status?: unknown }>;
@@ -736,8 +761,10 @@ export function createSentinelDiscordenoBot(params: {
           const guildId = d.id;
           if (!guildId) return;
 
+          const presencesMap: Record<string, GuildPresenceStatus> = {
+            [applicationId]: "online",
+          };
           if (Array.isArray(d.presences)) {
-            const presencesMap: Record<string, GuildPresenceStatus> = {};
             for (const p of d.presences) {
               const uid = p.user?.id;
               if (!uid) continue;
@@ -746,8 +773,8 @@ export function createSentinelDiscordenoBot(params: {
                 presencesMap[uid] = st;
               }
             }
-            await bus.setGuildPresences(guildId, presencesMap);
           }
+          await bus.setGuildPresences(guildId, presencesMap);
 
           if (Array.isArray(d.voice_states)) {
             const voiceMap: Record<string, string> = {};
@@ -768,7 +795,17 @@ export function createSentinelDiscordenoBot(params: {
 
       ready: async ({ shardId, user, guilds }) => {
         for (const gId of guilds) {
-          knownGuildIds.add(gId.toString());
+          const guildIdStr = gId.toString();
+          knownGuildIds.add(guildIdStr);
+          if (bus) {
+            await bus.updateGuildMemberPresence(guildIdStr, user.id.toString(), "online")
+              .catch(() => {});
+            await bus.publishEvent({
+              type: "dashboard.sync",
+              guildId: guildIdStr,
+              scope: "overview",
+            }).catch(() => {});
+          }
         }
         logger.info("Discord Gateway shard ready", {
           shardId,
