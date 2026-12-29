@@ -100,6 +100,11 @@ export type SentinelEvent =
     action: "claim" | "close" | "reopen";
     actorUserId: string;
     reason?: string;
+  }
+  | {
+    type: "dashboard.sync";
+    guildId: string;
+    scope: "overview" | "tickets" | "moderation" | "config";
   };
 
 /**

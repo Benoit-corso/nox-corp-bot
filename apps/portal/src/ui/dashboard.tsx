@@ -585,10 +585,10 @@ export function renderGuildSettingsPage(params: {
                 type="button"
                 class="nox-tab"
                 data-tab="rules"
-                data-label="Anti-Spam"
+                data-label="Automatisations"
               >
-                <span>🛡️</span>
-                <span>Anti-Spam</span>
+                <span>⚡</span>
+                <span>Automatisations</span>
               </button>
               <button
                 type="button"
@@ -635,14 +635,23 @@ export function renderGuildSettingsPage(params: {
               </strong>
             </div>
 
-            <button
-              type="button"
-              id="nox-save-top-btn"
-              class="nox-btn nox-btn-primary"
-              style="padding:0.45rem 0.95rem;font-size:0.82rem;"
-            >
-              Enregistrer les paramètres
-            </button>
+            <div style="display:flex;align-items:center;gap:0.65rem;">
+              <span
+                id="nox-live-pill"
+                class="nox-badge nox-badge-sage"
+                title="Synchronisation temps réel SSE"
+              >
+                ● Live
+              </span>
+              <button
+                type="button"
+                id="nox-save-top-btn"
+                class="nox-btn nox-btn-primary"
+                style="padding:0.45rem 0.95rem;font-size:0.82rem;"
+              >
+                Enregistrer les paramètres
+              </button>
+            </div>
           </div>
 
           <div class="nox-tab-viewport">
@@ -699,7 +708,7 @@ export function renderGuildSettingsPage(params: {
                   <div class="nox-grid-4">
                     <div class="nox-kpi-card">
                       <span class="nox-kpi-label">Membres totaux</span>
-                      <span class="nox-kpi-value">{totalMembersCount}</span>
+                      <span id="nox-kpi-total" class="nox-kpi-value">{totalMembersCount}</span>
                       <span style="font-size:0.75rem;color:var(--nox-text-muted);">
                         {members.length} chargé(s) dans l'annuaire
                       </span>
@@ -711,7 +720,7 @@ export function renderGuildSettingsPage(params: {
                         style="display:flex;align-items:center;gap:0.5rem;"
                       >
                         <span class="nox-status-dot is-online" />
-                        {onlineCount}
+                        <span id="nox-kpi-online">{onlineCount}</span>
                       </span>
                       <span style="font-size:0.75rem;color:var(--nox-text-muted);">
                         Actifs / Inactifs / NPD
@@ -724,7 +733,7 @@ export function renderGuildSettingsPage(params: {
                         style="display:flex;align-items:center;gap:0.5rem;"
                       >
                         <span class="nox-status-dot is-offline" />
-                        {offlineCount}
+                        <span id="nox-kpi-offline">{offlineCount}</span>
                       </span>
                       <span style="font-size:0.75rem;color:var(--nox-text-muted);">
                         Invisibles ou déconnectés
@@ -884,6 +893,7 @@ export function renderGuildSettingsPage(params: {
                               <div
                                 key={m.id}
                                 class="nox-member-row"
+                                data-member-id={m.id}
                                 data-search={searchText}
                                 data-status={isOnline ? "online" : "offline"}
                                 data-bot={m.bot ? "1" : "0"}
@@ -1123,36 +1133,37 @@ export function renderGuildSettingsPage(params: {
                 </div>
               </section>
 
-              {/* ONGLET 2 : RÈGLES CHAÎNABLES & ANTI-SPAM */}
+              {/* ONGLET 2 : AUTOMATISATIONS MULTI-CHAÎNES (TRIGGER -> ACTION) */}
               <section class="nox-tab-panel" data-panel="rules">
                 <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
                   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
                     <div>
                       <h2 style="margin:0;font-size:1.1rem;">
-                        Moteur Trigger → Action &amp; Value
+                        Automatisations Multi-Chaînes (Trigger → Action)
                       </h2>
                       <p style="margin:0.25rem 0 0;font-size:0.85rem;color:var(--nox-text-secondary);">
-                        Chaînez vos règles de modération automatique (Niveau 1 → Escalade Niveau
-                        2...).
+                        Créez plusieurs chaînes indépendantes à partir de n'importe quel événement
+                        (anti-spam, arrivées, tickets, vocaux, avertissements) et chaînez leurs
+                        étapes.
                       </p>
                     </div>
-                    <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;">
+                    <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;cursor:pointer;">
                       <input
                         type="checkbox"
                         name="anti_spam_enabled"
                         value="1"
                         checked={config.antiSpamEnabled}
                       />
-                      Activer l'Anti-Spam
+                      Activer les déclencheurs messages (Anti-Spam)
                     </label>
                   </div>
 
-                  <div id="nox-rules-list" style="display:flex;flex-direction:column;gap:1rem;">
+                  <div id="nox-rules-list" style="display:flex;flex-direction:column;gap:1.15rem;">
                   </div>
 
-                  <div>
-                    <button type="button" id="nox-add-rule-btn" class="nox-btn nox-btn-sage">
-                      + Ajouter une règle chaînée
+                  <div style="display:flex;gap:0.65rem;flex-wrap:wrap;">
+                    <button type="button" id="nox-add-rule-btn" class="nox-btn nox-btn-primary">
+                      + Nouvelle chaîne (Événement)
                     </button>
                   </div>
                 </div>
@@ -1322,7 +1333,7 @@ export function renderGuildSettingsPage(params: {
 
                   <div class="nox-card" style="display:flex;flex-direction:column;gap:0.75rem;">
                     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                      <h2 style="margin:0;font-size:1rem;">
+                      <h2 id="nox-tickets-title" style="margin:0;font-size:1rem;">
                         Tickets du serveur ({tickets.length})
                       </h2>
                       <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
@@ -1650,7 +1661,7 @@ export function renderGuildSettingsPage(params: {
                 <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
                   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
                     <div>
-                      <h2 style="margin:0;font-size:1.05rem;">
+                      <h2 id="nox-mod-title" style="margin:0;font-size:1.05rem;">
                         Historique de Modération ({moderationCases.length})
                       </h2>
                       <p style="margin:0.2rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);">
@@ -1772,6 +1783,15 @@ export function renderGuildSettingsPage(params: {
   var initialRules = ${JSON.stringify(config.automationRules)};
   var rules = Array.isArray(initialRules) ? initialRules.slice() : [];
   var guildId = ${JSON.stringify(guild.id)};
+  var textChannelsJson = ${
+            JSON.stringify(
+              channels.filter((c) => textChannels.includes(c.type)).map((c) => ({
+                id: c.id,
+                name: c.name,
+              })),
+            )
+          };
+  var rolesJson = ${JSON.stringify(roles.map((r) => ({ id: r.id, name: r.name })))};
 
   function autoResizeTextarea(el) {
     if (!el || el.tagName !== 'TEXTAREA') return;
@@ -1817,13 +1837,221 @@ export function renderGuildSettingsPage(params: {
     });
   });
 
-  // 3. Constructeur interactif de règles Trigger -> Action & Value (Material Design + DA Nox Corp)
+  // 3. Constructeur interactif Multi-Chaînes Trigger -> Action (Material Design + DA Nox Corp)
   function actionHasDuration(actionType) {
     return actionType === 'timeout';
   }
-
+  function actionHasChannel(actionType) {
+    return actionType === 'log_channel';
+  }
+  function actionHasRole(actionType) {
+    return actionType === 'add_role';
+  }
+  function triggerUsesThreshold(triggerType) {
+    return triggerType !== 'member_join' &&
+      triggerType !== 'member_join_suspect' &&
+      triggerType !== 'ticket_opened' &&
+      triggerType !== 'voice_join';
+  }
   function triggerUsesWindow(triggerType) {
-    return triggerType !== 'warn_threshold' && triggerType !== 'member_join_suspect';
+    return triggerType === 'spam_messages' ||
+      triggerType === 'spam_repeat_strikes' ||
+      triggerType === 'mention_flood' ||
+      triggerType === 'link_flood' ||
+      triggerType === 'invite_link';
+  }
+
+  function removeRuleAndDescendants(ruleId) {
+    var toDelete = new Set([ruleId]);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      rules.forEach(function(r) {
+        if (r.trigger && r.trigger.parentRuleId && toDelete.has(r.trigger.parentRuleId) && !toDelete.has(r.id)) {
+          toDelete.add(r.id);
+          changed = true;
+        }
+      });
+    }
+    rules = rules.filter(function(r) { return !toDelete.has(r.id); });
+  }
+
+  function buildRuleCardElement(rule, isChild) {
+    var card = document.createElement('div');
+    card.className = 'md-rule-card';
+
+    var hasThresh = triggerUsesThreshold(rule.trigger.type);
+    var hasWin = triggerUsesWindow(rule.trigger.type);
+    var hasDur = actionHasDuration(rule.action.type);
+    var hasChan = actionHasChannel(rule.action.type);
+    var hasRole = actionHasRole(rule.action.type);
+
+    var channelOpts = '<option value="">Salon par défaut / Logs</option>';
+    textChannelsJson.forEach(function(c) {
+      var sel = rule.action.targetChannelId === c.id ? 'selected' : '';
+      channelOpts += '<option value="' + c.id + '" ' + sel + '>#' + c.name.replace(/</g, '&lt;') + '</option>';
+    });
+    var roleOpts = '<option value="">Choisir un rôle...</option>';
+    rolesJson.forEach(function(r) {
+      var sel = rule.action.targetRoleId === r.id ? 'selected' : '';
+      roleOpts += '<option value="' + r.id + '" ' + sel + '>@' + r.name.replace(/</g, '&lt;') + '</option>';
+    });
+
+    var triggerOptions = isChild
+      ? '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Si récidive (N fois dans fenêtre)</option>' +
+        '<option value="member_join" ' + (rule.trigger.type !== 'spam_repeat_strikes' ? 'selected' : '') + '>Immédiatement après l\\'étape précédente</option>'
+      : '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Message · Rafale de messages</option>' +
+        '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Message · Flood de mentions</option>' +
+        '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Message · Flood de liens</option>' +
+        '<option value="invite_link" ' + (rule.trigger.type === 'invite_link' ? 'selected' : '') + '>Message · Invitation Discord</option>' +
+        '<option value="warn_threshold" ' + (rule.trigger.type === 'warn_threshold' ? 'selected' : '') + '>Modération · Seuil d\\'avertissements</option>' +
+        '<option value="member_join" ' + (rule.trigger.type === 'member_join' ? 'selected' : '') + '>Membre · Nouveau membre rejoint</option>' +
+        '<option value="member_join_suspect" ' + (rule.trigger.type === 'member_join_suspect' ? 'selected' : '') + '>Gatekeeper · Arrivée suspecte</option>' +
+        '<option value="ticket_opened" ' + (rule.trigger.type === 'ticket_opened' ? 'selected' : '') + '>Tickets · Ouverture d\\'un ticket</option>' +
+        '<option value="voice_join" ' + (rule.trigger.type === 'voice_join' ? 'selected' : '') + '>Vocal · Connexion à un salon vocal</option>';
+
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
+        '<div style="display:flex;align-items:center;gap:0.65rem;flex:1;min-width:220px;">' +
+          '<input type="checkbox" class="rule-enabled" ' + (rule.enabled ? 'checked' : '') + ' />' +
+          '<label class="md-field" style="flex:1;max-width:320px;">' +
+            '<span class="md-field-label">' + (isChild ? 'Nom de l\\'étape' : 'Nom de la règle racine') + '</span>' +
+            '<input type="text" class="md-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="font-weight:600;" />' +
+          '</label>' +
+        '</div>' +
+        '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.28rem 0.65rem;font-size:0.75rem;">' +
+          (isChild ? 'Supprimer l\\'étape' : 'Supprimer la chaîne') +
+        '</button>' +
+      '</div>' +
+      '<div class="md-rule-stage">' +
+        '<div class="md-rule-stage-head"><span class="md-stage-pill is-when">QUAND</span><span>' + (isChild ? 'Condition d\\'enchaînement' : 'Événement déclencheur') + '</span></div>' +
+        '<div class="nox-grid-3">' +
+          '<label class="md-field">' +
+            '<span class="md-field-label">Événement</span>' +
+            '<select class="md-select rule-trigger-type">' + triggerOptions + '</select>' +
+          '</label>' +
+          '<label class="md-field rule-thresh-wrap ' + (hasThresh ? '' : 'is-disabled') + '">' +
+            '<span class="md-field-label">Seuil</span>' +
+            '<input type="number" min="1" max="100" class="md-input rule-threshold" value="' + (hasThresh ? rule.trigger.threshold : '') + '" placeholder="' + (hasThresh ? '5' : 'Non applicable') + '" ' + (hasThresh ? '' : 'disabled') + ' />' +
+          '</label>' +
+          '<label class="md-field rule-window-wrap ' + (hasWin ? '' : 'is-disabled') + '">' +
+            '<span class="md-field-label">Fenêtre (secondes)</span>' +
+            '<input type="number" min="1" max="86400" class="md-input rule-window" value="' + (hasWin ? rule.trigger.windowSeconds : '') + '" placeholder="' + (hasWin ? '10' : 'Non applicable') + '" ' + (hasWin ? '' : 'disabled') + ' />' +
+          '</label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="md-rule-stage">' +
+        '<div class="md-rule-stage-head"><span class="md-stage-pill is-then">ALORS</span><span>Action appliquée</span></div>' +
+        '<div class="nox-grid-3">' +
+          '<label class="md-field">' +
+            '<span class="md-field-label">Action</span>' +
+            '<select class="md-select rule-action-type">' +
+              '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer &amp; Avertir</option>' +
+              '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
+              '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
+              '<option value="add_role" ' + (rule.action.type === 'add_role' ? 'selected' : '') + '>Attribuer un rôle</option>' +
+              '<option value="log_channel" ' + (rule.action.type === 'log_channel' ? 'selected' : '') + '>Envoyer un message / log</option>' +
+              '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
+              '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
+            '</select>' +
+          '</label>' +
+          '<label class="md-field rule-value-wrap ' + (hasDur ? '' : 'is-disabled') + '">' +
+            '<span class="md-field-label">Valeur / Durée (secondes)</span>' +
+            '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
+          '</label>' +
+          '<label class="md-field">' +
+            '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
+            '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
+          '</label>' +
+        '</div>' +
+        '<div class="nox-grid-2">' +
+          '<label class="md-field rule-channel-wrap ' + (hasChan ? '' : 'is-disabled') + '" style="' + (hasChan ? '' : 'display:none;') + '">' +
+            '<span class="md-field-label">Salon cible</span>' +
+            '<select class="md-select rule-target-channel" ' + (hasChan ? '' : 'disabled') + '>' + channelOpts + '</select>' +
+          '</label>' +
+          '<label class="md-field rule-role-wrap ' + (hasRole ? '' : 'is-disabled') + '" style="' + (hasRole ? '' : 'display:none;') + '">' +
+            '<span class="md-field-label">Rôle à attribuer</span>' +
+            '<select class="md-select rule-target-role" ' + (hasRole ? '' : 'disabled') + '>' + roleOpts + '</select>' +
+          '</label>' +
+        '</div>' +
+      '</div>';
+
+    var threshWrap = card.querySelector('.rule-thresh-wrap');
+    var threshInput = card.querySelector('.rule-threshold');
+    var winWrap = card.querySelector('.rule-window-wrap');
+    var winInput = card.querySelector('.rule-window');
+    var valWrap = card.querySelector('.rule-value-wrap');
+    var valInput = card.querySelector('.rule-action-value');
+    var chanWrap = card.querySelector('.rule-channel-wrap');
+    var chanSelect = card.querySelector('.rule-target-channel');
+    var roleWrap = card.querySelector('.rule-role-wrap');
+    var roleSelect = card.querySelector('.rule-target-role');
+
+    card.querySelector('.rule-enabled').addEventListener('change', function(e) { rule.enabled = e.target.checked; });
+    card.querySelector('.rule-name').addEventListener('input', function(e) { rule.name = e.target.value; });
+    card.querySelector('.rule-trigger-type').addEventListener('change', function(e) {
+      rule.trigger.type = e.target.value;
+      var t = triggerUsesThreshold(rule.trigger.type);
+      threshInput.disabled = !t;
+      threshWrap.classList.toggle('is-disabled', !t);
+      threshInput.value = t ? String(rule.trigger.threshold || 2) : '';
+      threshInput.placeholder = t ? '2' : 'Non applicable';
+
+      var w = triggerUsesWindow(rule.trigger.type);
+      winInput.disabled = !w;
+      winWrap.classList.toggle('is-disabled', !w);
+      winInput.value = w ? String(rule.trigger.windowSeconds || 10) : '';
+      winInput.placeholder = w ? '10' : 'Non applicable';
+    });
+    threshInput.addEventListener('input', function(e) { rule.trigger.threshold = Number(e.target.value) || 1; });
+    winInput.addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
+    card.querySelector('.rule-action-type').addEventListener('change', function(e) {
+      rule.action.type = e.target.value;
+      var d = actionHasDuration(rule.action.type);
+      valInput.disabled = !d;
+      valWrap.classList.toggle('is-disabled', !d);
+      if (!d) {
+        rule.action.value = 0;
+        valInput.value = '';
+        valInput.placeholder = 'Non applicable';
+      } else {
+        rule.action.value = rule.action.value || 300;
+        valInput.value = String(rule.action.value);
+        valInput.placeholder = '300';
+      }
+      var c = actionHasChannel(rule.action.type);
+      chanWrap.style.display = c ? '' : 'none';
+      chanWrap.classList.toggle('is-disabled', !c);
+      chanSelect.disabled = !c;
+
+      var r = actionHasRole(rule.action.type);
+      roleWrap.style.display = r ? '' : 'none';
+      roleWrap.classList.toggle('is-disabled', !r);
+      roleSelect.disabled = !r;
+    });
+    valInput.addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
+    card.querySelector('.rule-message').addEventListener('input', function(e) { rule.action.messageTemplate = e.target.value; });
+    chanSelect.addEventListener('change', function(e) { rule.action.targetChannelId = e.target.value || undefined; });
+    roleSelect.addEventListener('change', function(e) { rule.action.targetRoleId = e.target.value || undefined; });
+    card.querySelector('.rule-remove').addEventListener('click', function() {
+      removeRuleAndDescendants(rule.id);
+      renderRules();
+    });
+    return card;
+  }
+
+  function collectChainSteps(rootId) {
+    var ordered = [];
+    var currentId = rootId;
+    var guard = 0;
+    while (guard < 25) {
+      guard++;
+      var next = rules.find(function(r) { return r.trigger && r.trigger.parentRuleId === currentId; });
+      if (!next) break;
+      ordered.push(next);
+      currentId = next.id;
+    }
+    return ordered;
   }
 
   function renderRules() {
@@ -1831,138 +2059,63 @@ export function renderGuildSettingsPage(params: {
     if (!container) return;
     container.innerHTML = '';
 
-    rules.forEach(function(rule, idx) {
-      var card = document.createElement('div');
-      card.className = 'md-rule-card';
+    var roots = rules.filter(function(r) { return !r.trigger || !r.trigger.parentRuleId; });
+    if (roots.length === 0) {
+      container.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.5rem 0;">Aucune chaîne d\\'automatisation configurée. Cliquez sur « + Nouvelle chaîne (Événement) » pour commencer.</div>';
+      return;
+    }
 
-      var parentOptions = '<option value="">Déclencheur direct (racine)</option>';
-      rules.forEach(function(other) {
-        if (other.id !== rule.id) {
-          var sel = rule.trigger.parentRuleId === other.id ? 'selected' : '';
-          parentOptions += '<option value="' + other.id + '" ' + sel + '>Chaîné après : ' + other.name + '</option>';
-        }
-      });
+    roots.forEach(function(root, cIdx) {
+      var group = document.createElement('div');
+      group.className = 'md-chain-group';
 
-      var hasDur = actionHasDuration(rule.action.type);
-      var hasWin = triggerUsesWindow(rule.trigger.type);
-
-      card.innerHTML =
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
-          '<div style="display:flex;align-items:center;gap:0.65rem;flex:1;min-width:220px;">' +
-            '<input type="checkbox" class="rule-enabled" ' + (rule.enabled ? 'checked' : '') + ' />' +
-            '<label class="md-field" style="flex:1;max-width:300px;">' +
-              '<span class="md-field-label">Nom de la règle</span>' +
-              '<input type="text" class="md-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="font-weight:600;" />' +
-            '</label>' +
-          '</div>' +
-          (idx > 0 ? '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.3rem 0.7rem;font-size:0.76rem;">Supprimer</button>' : '') +
+      var header = document.createElement('div');
+      header.className = 'md-chain-header';
+      header.innerHTML =
+        '<div style="display:flex;align-items:center;gap:0.5rem;">' +
+          '<span class="nox-badge nox-badge-amber">CHAÎNE #' + (cIdx + 1) + '</span>' +
+          '<strong style="font-size:0.9rem;">' + root.name.replace(/</g, '&lt;') + '</strong>' +
         '</div>' +
-        '<div class="md-rule-stage">' +
-          '<div class="md-rule-stage-head"><span class="md-stage-pill is-when">QUAND</span><span>Déclencheur</span></div>' +
-          '<div class="nox-grid-4">' +
-            '<label class="md-field">' +
-              '<span class="md-field-label">Événement</span>' +
-              '<select class="md-select rule-trigger-type">' +
-                '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Rafale de messages</option>' +
-                '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Flood de mentions</option>' +
-                '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Flood de liens</option>' +
-                '<option value="invite_link" ' + (rule.trigger.type === 'invite_link' ? 'selected' : '') + '>Invitation Discord</option>' +
-                '<option value="warn_threshold" ' + (rule.trigger.type === 'warn_threshold' ? 'selected' : '') + '>Seuil d\\'avertissements</option>' +
-                '<option value="member_join_suspect" ' + (rule.trigger.type === 'member_join_suspect' ? 'selected' : '') + '>Arrivée suspecte (Gatekeeper)</option>' +
-                '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Récidives d\\'une règle parente</option>' +
-              '</select>' +
-            '</label>' +
-            '<label class="md-field">' +
-              '<span class="md-field-label">Seuil</span>' +
-              '<input type="number" min="1" max="100" class="md-input rule-threshold" value="' + rule.trigger.threshold + '" />' +
-            '</label>' +
-            '<label class="md-field rule-window-wrap ' + (hasWin ? '' : 'is-disabled') + '">' +
-              '<span class="md-field-label">Fenêtre (secondes)</span>' +
-              '<input type="number" min="1" max="86400" class="md-input rule-window" value="' + (hasWin ? rule.trigger.windowSeconds : '') + '" placeholder="' + (hasWin ? '10' : 'Non applicable') + '" ' + (hasWin ? '' : 'disabled') + ' />' +
-            '</label>' +
-            '<label class="md-field">' +
-              '<span class="md-field-label">Chaînage</span>' +
-              '<select class="md-select rule-parent">' + parentOptions + '</select>' +
-            '</label>' +
-          '</div>' +
-        '</div>' +
-        '<div class="md-rule-stage">' +
-          '<div class="md-rule-stage-head"><span class="md-stage-pill is-then">ALORS</span><span>Action appliquée</span></div>' +
-          '<div class="nox-grid-3">' +
-            '<label class="md-field">' +
-              '<span class="md-field-label">Action</span>' +
-              '<select class="md-select rule-action-type">' +
-                '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer &amp; Avertir</option>' +
-                '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
-                '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
-                '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
-                '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
-                '<option value="log_channel" ' + (rule.action.type === 'log_channel' ? 'selected' : '') + '>Journaliser uniquement</option>' +
-              '</select>' +
-            '</label>' +
-            '<label class="md-field rule-value-wrap ' + (hasDur ? '' : 'is-disabled') + '">' +
-              '<span class="md-field-label">Valeur / Durée (secondes)</span>' +
-              '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
-            '</label>' +
-            '<label class="md-field">' +
-              '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
-              '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
-            '</label>' +
-          '</div>' +
-        '</div>';
+        '<button type="button" class="nox-btn nox-btn-sage chain-add-step" style="padding:0.28rem 0.65rem;font-size:0.75rem;">+ Ajouter une étape à cette chaîne</button>';
+      group.appendChild(header);
+      group.appendChild(buildRuleCardElement(root, false));
 
-      var winWrap = card.querySelector('.rule-window-wrap');
-      var winInput = card.querySelector('.rule-window');
-      var valWrap = card.querySelector('.rule-value-wrap');
-      var valInput = card.querySelector('.rule-action-value');
-
-      card.querySelector('.rule-enabled').addEventListener('change', function(e) { rule.enabled = e.target.checked; });
-      card.querySelector('.rule-name').addEventListener('input', function(e) { rule.name = e.target.value; });
-      card.querySelector('.rule-trigger-type').addEventListener('change', function(e) {
-        rule.trigger.type = e.target.value;
-        var w = triggerUsesWindow(rule.trigger.type);
-        winInput.disabled = !w;
-        winWrap.classList.toggle('is-disabled', !w);
-        if (!w) {
-          winInput.value = '';
-          winInput.placeholder = 'Non applicable';
-        } else {
-          winInput.value = String(rule.trigger.windowSeconds || 10);
-          winInput.placeholder = '10';
-        }
-      });
-      card.querySelector('.rule-threshold').addEventListener('input', function(e) { rule.trigger.threshold = Number(e.target.value) || 1; });
-      winInput.addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
-      card.querySelector('.rule-parent').addEventListener('change', function(e) {
-        rule.trigger.parentRuleId = e.target.value || undefined;
-        if (rule.trigger.parentRuleId) rule.trigger.type = 'spam_repeat_strikes';
-      });
-      card.querySelector('.rule-action-type').addEventListener('change', function(e) {
-        rule.action.type = e.target.value;
-        var d = actionHasDuration(rule.action.type);
-        valInput.disabled = !d;
-        valWrap.classList.toggle('is-disabled', !d);
-        if (!d) {
-          rule.action.value = 0;
-          valInput.value = '';
-          valInput.placeholder = 'Non applicable';
-        } else {
-          rule.action.value = rule.action.value || 300;
-          valInput.value = String(rule.action.value);
-          valInput.placeholder = '300';
-        }
-      });
-      valInput.addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
-      card.querySelector('.rule-message').addEventListener('input', function(e) { rule.action.messageTemplate = e.target.value; });
-
-      var rm = card.querySelector('.rule-remove');
-      if (rm) {
-        rm.addEventListener('click', function() {
-          rules.splice(idx, 1);
-          renderRules();
+      var children = collectChainSteps(root.id);
+      if (children.length > 0) {
+        var childWrap = document.createElement('div');
+        childWrap.className = 'md-chain-children';
+        children.forEach(function(child, sIdx) {
+          var conn = document.createElement('div');
+          conn.className = 'md-chain-step-connector';
+          conn.textContent = '↳ Étape ' + (sIdx + 2) + ' (chaînée)';
+          childWrap.appendChild(conn);
+          childWrap.appendChild(buildRuleCardElement(child, true));
         });
+        group.appendChild(childWrap);
       }
-      container.appendChild(card);
+
+      var lastId = children.length > 0 ? children[children.length - 1].id : root.id;
+      header.querySelector('.chain-add-step').addEventListener('click', function() {
+        rules.push({
+          id: 'step_' + (rules.length + 1) + '_' + Date.now().toString(36).slice(-4),
+          name: 'Étape ' + (children.length + 2) + ' — ' + root.name,
+          enabled: true,
+          trigger: {
+            type: 'spam_repeat_strikes',
+            threshold: 2,
+            windowSeconds: 600,
+            parentRuleId: lastId
+          },
+          action: {
+            type: 'timeout',
+            value: 600,
+            messageTemplate: '🔇 {{user}} sanctionné ({{duration}}) suite à {{rule}}.'
+          }
+        });
+        renderRules();
+      });
+
+      container.appendChild(group);
     });
   }
 
@@ -1971,21 +2124,19 @@ export function renderGuildSettingsPage(params: {
   var addRuleBtn = document.getElementById('nox-add-rule-btn');
   if (addRuleBtn) {
     addRuleBtn.addEventListener('click', function() {
-      var prevId = rules.length > 0 ? rules[rules.length - 1].id : undefined;
       rules.push({
-        id: 'rule_' + (rules.length + 1) + '_' + Date.now().toString(36).slice(-4),
-        name: 'Escalade Niveau ' + (rules.length + 1),
+        id: 'chain_' + (rules.length + 1) + '_' + Date.now().toString(36).slice(-4),
+        name: 'Nouvelle chaîne #' + (rules.filter(function(r) { return !r.trigger || !r.trigger.parentRuleId; }).length + 1),
         enabled: true,
         trigger: {
-          type: prevId ? 'spam_repeat_strikes' : 'spam_messages',
-          threshold: 2,
-          windowSeconds: 600,
-          parentRuleId: prevId
+          type: 'member_join',
+          threshold: 1,
+          windowSeconds: 10
         },
         action: {
-          type: 'timeout',
-          value: 600,
-          messageTemplate: '🔇 {{user}} sanctionné ({{duration}}) dans {{channel}} ({{rule}}).'
+          type: 'log_channel',
+          value: 0,
+          messageTemplate: '👋 Bienvenue {{user}} sur le serveur !'
         }
       });
       renderRules();
@@ -2347,42 +2498,245 @@ export function renderGuildSettingsPage(params: {
       applyModFilters();
     });
   });
-  document.querySelectorAll('.nox-mod-revoke').forEach(function(btn) {
-    btn.addEventListener('click', async function() {
-      var caseId = btn.getAttribute('data-case-id');
-      if (!caseId) return;
-      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/moderation/' + encodeURIComponent(caseId) + '/revoke', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrfTokenVal })
+  function bindModRevokeButtons() {
+    document.querySelectorAll('.nox-mod-revoke').forEach(function(btn) {
+      btn.addEventListener('click', async function() {
+        var caseId = btn.getAttribute('data-case-id');
+        if (!caseId) return;
+        var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/moderation/' + encodeURIComponent(caseId) + '/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ csrfToken: csrfTokenVal })
+        });
+        if (res.ok) {
+          window.noxToast('Avertissement révoqué.');
+          hydrateIsland('moderation', true);
+        } else {
+          window.noxToast('Impossible de révoquer ce cas.', 'error');
+        }
       });
-      if (res.ok) {
-        window.noxToast('Avertissement révoqué.');
-        setTimeout(function() { location.reload(); }, 400);
-      } else {
-        window.noxToast('Impossible de révoquer ce cas.', 'error');
+    });
+  }
+  bindModRevokeButtons();
+
+  function bindTicketActions() {
+    document.querySelectorAll('.nox-ticket-act').forEach(function(btn) {
+      btn.addEventListener('click', async function() {
+        var threadId = btn.getAttribute('data-thread');
+        var action = btn.getAttribute('data-action');
+        if (!threadId || !action) return;
+        var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/tickets/' + encodeURIComponent(threadId) + '/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ csrfToken: csrfTokenVal })
+        });
+        if (res.ok) {
+          window.noxToast('Ticket mis à jour.');
+          hydrateIsland('tickets', true);
+        } else {
+          window.noxToast('Action impossible sur ce ticket.', 'error');
+        }
+      });
+    });
+  }
+  bindTicketActions();
+
+  // 10. Island Hydration & Live Sync SSE (ETag 304 + rafraîchissement paresseux par onglet)
+  var activeTabName = 'overview';
+  var staleIslands = new Set();
+  var etagByIsland = {};
+
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function hydrateOverviewIsland(data) {
+    var kTot = document.getElementById('nox-kpi-total');
+    var kOn = document.getElementById('nox-kpi-online');
+    var kOff = document.getElementById('nox-kpi-offline');
+    if (kTot && data.totalMembers !== undefined) kTot.textContent = String(data.totalMembers);
+    if (kOn && data.onlineCount !== undefined) kOn.textContent = String(data.onlineCount);
+    if (kOff && data.offlineCount !== undefined) kOff.textContent = String(data.offlineCount);
+
+    var presences = data.presences || {};
+    document.querySelectorAll('#nox-member-list .nox-member-row').forEach(function(row) {
+      var mid = row.getAttribute('data-member-id');
+      if (!mid || !presences[mid]) return;
+      var st = presences[mid];
+      row.setAttribute('data-status', st === 'offline' ? 'offline' : 'online');
+      var dot = row.querySelector('.nox-status-dot');
+      if (dot) {
+        dot.className = 'nox-status-dot is-' + st;
+      }
+    });
+    applyMemberFilters();
+  }
+
+  function hydrateTicketsIsland(data) {
+    var listBox = document.getElementById('nox-tickets-list');
+    var titleEl = document.getElementById('nox-tickets-title');
+    var openCountEl = document.getElementById('nox-open-tickets-count');
+    var nextBadge = document.getElementById('nox-next-ticket-badge');
+    var tickets = Array.isArray(data.tickets) ? data.tickets : [];
+
+    if (titleEl) titleEl.textContent = 'Tickets du serveur (' + tickets.length + ')';
+    if (openCountEl && data.openCount !== undefined) openCountEl.textContent = String(data.openCount);
+    if (nextBadge && data.nextTicketNumber !== undefined) nextBadge.textContent = 'Prochain : #' + data.nextTicketNumber;
+    if (!listBox) return;
+
+    if (tickets.length === 0) {
+      listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucun ticket enregistré sur ce serveur.</div>';
+      return;
+    }
+
+    listBox.innerHTML = tickets.map(function(t) {
+      var badgeClass = t.status === 'closed' ? 'nox-badge-red' : (t.status === 'claimed' ? 'nox-badge-sage' : 'nox-badge-orange');
+      var statusTxt = t.status === 'closed'
+        ? ('Fermé par ' + escHtml(t.closedByName || t.closedBy || 'Staff'))
+        : (t.status === 'claimed'
+          ? ('Pris en charge · ' + escHtml(t.claimedByName || t.claimedBy || 'Modérateur'))
+          : 'Ouvert — En attente');
+      var attBadge = t.attachmentCount > 0
+        ? '<span class="nox-badge">📎 ' + t.attachmentCount + ' pièce' + (t.attachmentCount > 1 ? 's' : '') + ' jointe' + (t.attachmentCount > 1 ? 's' : '') + '</span>'
+        : '';
+      var btns = t.status !== 'closed'
+        ? ((t.status === 'open'
+            ? '<button type="button" class="nox-btn nox-ticket-act" data-action="claim" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Claim</button>'
+            : '') +
+          '<button type="button" class="nox-btn nox-btn-danger nox-ticket-act" data-action="close" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Fermer</button>')
+        : '<button type="button" class="nox-btn nox-btn-sage nox-ticket-act" data-action="reopen" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Rouvrir</button>';
+
+      return '<div class="nox-ticket-row" data-thread-id="' + escHtml(t.threadId) + '" data-ticket-status="' + (t.status === 'closed' ? 'closed' : 'open') + '">' +
+        '<div style="min-width:0;flex:1;">' +
+          '<div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">' +
+            '<span class="nox-mono" style="font-size:0.75rem;font-weight:700;">#' + t.ticketNumber + '</span>' +
+            '<strong style="font-size:0.85rem;">' + escHtml(t.subject) + '</strong>' +
+            '<span class="nox-badge ' + badgeClass + ' nox-ticket-status-badge">' + statusTxt + '</span>' +
+            '<span class="nox-badge">' + escHtml(t.category) + '</span>' +
+            attBadge +
+          '</div>' +
+          '<div class="nox-mono" style="font-size:0.72rem;color:var(--nox-text-muted);margin-top:0.2rem;">' +
+            'Auteur : ' + escHtml(t.authorName || t.authorId) + ' · Fil : ' + escHtml(t.threadName ? '#' + t.threadName : t.threadId) +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:0.35rem;flex-wrap:wrap;">' + btns + '</div>' +
+      '</div>';
+    }).join('');
+
+    bindTicketActions();
+  }
+
+  function hydrateModerationIsland(data) {
+    var listBox = document.getElementById('nox-mod-list');
+    var titleEl = document.getElementById('nox-mod-title');
+    var cases = Array.isArray(data.cases) ? data.cases : [];
+    if (titleEl) titleEl.textContent = 'Historique de Modération (' + cases.length + ')';
+    if (!listBox) return;
+
+    if (cases.length === 0) {
+      listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucune sanction enregistrée sur ce serveur.</div>';
+      return;
+    }
+
+    listBox.innerHTML = cases.map(function(c) {
+      var badge = c.action === 'ban' ? 'nox-badge-red' : (c.action === 'kick' ? 'nox-badge-orange' : (c.action === 'timeout' ? 'nox-badge-amber' : 'nox-badge-sage'));
+      var revoked = (!c.active && c.action === 'warn') ? '<span class="nox-badge">Révoqué</span>' : '';
+      var revokeBtn = (c.action === 'warn' && c.active)
+        ? '<button type="button" class="nox-btn nox-mod-revoke" data-case-id="' + c.id + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Révoquer</button>'
+        : '';
+      var hay = (c.targetUsername + ' ' + c.moderatorUsername + ' ' + c.reason).toLowerCase();
+      return '<div class="nox-ticket-row nox-mod-row" data-mod-action="' + escHtml(c.action) + '" data-search="' + escHtml(hay) + '">' +
+        '<div style="min-width:0;flex:1;">' +
+          '<div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">' +
+            '<span class="nox-mono" style="font-size:0.75rem;font-weight:700;">#' + c.caseNumber + '</span>' +
+            '<span class="nox-badge ' + badge + '">' + escHtml(c.action).toUpperCase() + '</span>' +
+            '<strong style="font-size:0.85rem;">' + escHtml(c.targetUsername) + '</strong>' +
+            revoked +
+          '</div>' +
+          '<div style="font-size:0.8rem;color:var(--nox-text-secondary);margin-top:0.2rem;">' + escHtml(c.reason) + '</div>' +
+          '<div class="nox-mono" style="font-size:0.71rem;color:var(--nox-text-muted);margin-top:0.15rem;">' +
+            'Par : ' + escHtml(c.moderatorUsername) + ' · ' + escHtml((c.createdAtIso || '').slice(0, 16).replace('T', ' ')) +
+          '</div>' +
+        '</div>' +
+        revokeBtn +
+      '</div>';
+    }).join('');
+
+    applyModFilters();
+    bindModRevokeButtons();
+  }
+
+  async function hydrateIsland(scope, force) {
+    if (scope !== 'overview' && scope !== 'tickets' && scope !== 'moderation') return;
+    staleIslands.delete(scope);
+    var headers = {};
+    if (!force && etagByIsland[scope]) {
+      headers['If-None-Match'] = etagByIsland[scope];
+    }
+    try {
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/islands/' + scope, { headers: headers });
+      if (res.status === 304 || !res.ok) return;
+      var newEtag = res.headers.get('ETag');
+      if (newEtag) etagByIsland[scope] = newEtag;
+      var data = await res.json();
+      if (scope === 'overview') hydrateOverviewIsland(data);
+      else if (scope === 'tickets') hydrateTicketsIsland(data);
+      else if (scope === 'moderation') hydrateModerationIsland(data);
+    } catch {
+      // Silencieux en cas de micro-coupure réseau
+    }
+  }
+
+  document.querySelectorAll('.nox-tab').forEach(function(tab) {
+    tab.addEventListener('click', function() {
+      activeTabName = tab.getAttribute('data-tab') || 'overview';
+      if (staleIslands.has(activeTabName)) {
+        hydrateIsland(activeTabName, false);
       }
     });
   });
 
-  document.querySelectorAll('.nox-ticket-act').forEach(function(btn) {
-    btn.addEventListener('click', async function() {
-      var threadId = btn.getAttribute('data-thread');
-      var action = btn.getAttribute('data-action');
-      if (!threadId || !action) return;
-      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/tickets/' + encodeURIComponent(threadId) + '/' + action, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csrfToken: csrfTokenVal })
-      });
-      if (res.ok) {
-        window.noxToast('Ticket mis à jour.');
-        setTimeout(function() { location.reload(); }, 450);
-      } else {
-        window.noxToast('Action impossible sur ce ticket.', 'error');
+  document.addEventListener('visibilitychange', function() {
+    if (!document.hidden && staleIslands.has(activeTabName)) {
+      hydrateIsland(activeTabName, false);
+    }
+  });
+
+  if (typeof EventSource !== 'undefined') {
+    var livePill = document.getElementById('nox-live-pill');
+    var es = new EventSource('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/events');
+    es.addEventListener('open', function() {
+      if (livePill) {
+        livePill.className = 'nox-badge nox-badge-sage';
+        livePill.textContent = '● Live';
       }
     });
-  });
+    es.addEventListener('error', function() {
+      if (livePill) {
+        livePill.className = 'nox-badge nox-badge-amber';
+        livePill.textContent = '○ Reconnexion...';
+      }
+    });
+    es.addEventListener('sync', function(ev) {
+      try {
+        var payload = JSON.parse(ev.data || '{}');
+        var scope = payload.scope;
+        if (scope === 'overview' || scope === 'tickets' || scope === 'moderation') {
+          if (!document.hidden && activeTabName === scope) {
+            hydrateIsland(scope, false);
+          } else {
+            staleIslands.add(scope);
+          }
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    });
+  }
 
   ${params.saved ? "window.noxToast('Paramètres enregistrés avec succès.');" : ""}
 })();

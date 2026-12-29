@@ -824,10 +824,136 @@ Deno.test("dashboard - setup-server, embeds/send, and moderation history API", a
   );
   assertEquals(dashHtmlRes.status, 200);
   const html = await dashHtmlRes.text();
-  assert(html.includes('data-label="Anti-Spam"'));
+  assert(html.includes('data-label="Automatisations"'));
   assert(html.includes('data-label="Gatekeeper"'));
   assert(html.includes('data-label="Embeds"'));
   assert(html.includes('data-label="Modération"'));
   assert(html.includes("Activer la réécriture des liens sociaux"));
-  assert(html.includes("md-rule-card"));
+  assert(html.includes("md-chain-group"));
+  assert(html.includes("nox-live-pill"));
+});
+
+Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync stream", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  await store.createTicket({
+    guildId: "111111",
+    threadId: "th_live_1",
+    parentChannelId: "ch_t",
+    authorId: "u1",
+    authorName: "Alice",
+    threadName: "ticket-support-alice",
+    category: "support",
+    subject: "Test Live",
+    attachmentCount: 2,
+  });
+  await store.createModerationCase({
+    guildId: "111111",
+    targetUserId: "u2",
+    targetUsername: "Bob",
+    moderatorId: "u1",
+    moderatorUsername: "Admin",
+    action: "warn",
+    reason: "Test SSE",
+  });
+  await bus.updateGuildMemberPresence("111111", "u1", "online");
+
+  let discordMemberCalls = 0;
+  const handler = createPortalHandler({
+    store,
+    bus,
+    registry: new OAuthProviderRegistry(),
+    oauthSybilPepper: "test-pepper",
+    newsWebhookSecret: "test-secret",
+    logger: new Logger("test:portal:live", "error"),
+    discordClientId: "bot_123",
+    discordClientSecret: "secret",
+    discordApi: {
+      exchangeOAuthCode: () => Promise.resolve("tok"),
+      fetchCurrentUser: () => Promise.resolve({ id: "u1", username: "Admin" }),
+      fetchUserGuilds: () => Promise.resolve([]),
+      checkBotInGuild: () => Promise.resolve(true),
+      fetchGuildChannels: () => Promise.resolve([{ id: "ch_t", name: "tickets", type: 0 }]),
+      fetchGuildRoles: () => Promise.resolve([]),
+      fetchGuildMembers: () => {
+        discordMemberCalls++;
+        return Promise.resolve([
+          { id: "u1", username: "alice", displayName: "Alice", bot: false, roleIds: [] },
+        ]);
+      },
+    },
+  });
+
+  await bus.saveDashboardSession("sid_live", {
+    userId: "u1",
+    username: "Admin",
+    csrfToken: "csrf_live",
+    guilds: [{ id: "111111", name: "Nox Server", permissions: "8", owner: true }],
+  });
+
+  // 1. Islands overview + cache TTL + ETag 304
+  const ovRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/overview", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+    }),
+  );
+  assertEquals(ovRes.status, 200);
+  const ovEtag = ovRes.headers.get("ETag");
+  assert(ovEtag);
+  const ovJson = await ovRes.json();
+  assertEquals(ovJson.onlineCount, 1);
+
+  const ov304 = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/overview", {
+      headers: { cookie: "sentinel_sid=sid_live", "if-none-match": ovEtag! },
+    }),
+  );
+  assertEquals(ov304.status, 304);
+  // Served from L1 TTL cache without hitting Discord REST again
+  assertEquals(discordMemberCalls, 1);
+
+  // 2. Islands tickets & moderation
+  const tkRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/tickets", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+    }),
+  );
+  assertEquals(tkRes.status, 200);
+  const tkJson = await tkRes.json();
+  assertEquals(tkJson.tickets.length, 1);
+  assertEquals(tkJson.tickets[0].attachmentCount, 2);
+
+  const modRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/moderation", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+    }),
+  );
+  assertEquals(modRes.status, 200);
+  const modJson = await modRes.json();
+  assertEquals(modJson.cases.length, 1);
+
+  // 3. SSE live stream receives dashboard.sync event and cleans up cleanly on abort
+  const ac = new AbortController();
+  const sseRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/events", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+      signal: ac.signal,
+    }),
+  );
+  assertEquals(sseRes.status, 200);
+  assertEquals(sseRes.headers.get("Content-Type"), "text/event-stream; charset=utf-8");
+
+  const reader = sseRes.body!.getReader();
+  const decoder = new TextDecoder();
+  const firstChunk = await reader.read();
+  assert(decoder.decode(firstChunk.value).includes("event: connected"));
+
+  await bus.publishEvent({ type: "dashboard.sync", guildId: "111111", scope: "tickets" });
+  const syncChunk = await reader.read();
+  const syncText = decoder.decode(syncChunk.value);
+  assert(syncText.includes("event: sync"));
+  assert(syncText.includes('"scope":"tickets"'));
+
+  await reader.cancel();
+  ac.abort();
 });

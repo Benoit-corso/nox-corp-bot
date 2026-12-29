@@ -1280,3 +1280,111 @@ Deno.test("bot/moderation - /warn escalates on warn_threshold and /kick /ban /hi
   const modal = discord.openedModals[discord.openedModals.length - 1];
   assertEquals(modal.title, "Nouveau Ticket");
 });
+
+Deno.test("bot/automation - executes multiple independent chains across member_join, voice_join, and invite_link", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:bot:multichain", "error");
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://auth.example.com",
+    logger,
+  });
+
+  await store.upsertGuildConfig("guild_mc", {
+    antiSpamEnabled: true,
+    minAccountAgeDays: 0,
+    requireAvatar: false,
+    automationRules: [
+      {
+        id: "chain_join_1",
+        name: "Chaîne Arrivée",
+        enabled: true,
+        trigger: { type: "member_join", threshold: 1, windowSeconds: 10 },
+        action: { type: "add_role", targetRoleId: "role_welcome" },
+      },
+      {
+        id: "chain_join_2",
+        name: "Log Arrivée",
+        enabled: true,
+        trigger: {
+          type: "member_join",
+          threshold: 1,
+          windowSeconds: 10,
+          parentRuleId: "chain_join_1",
+        },
+        action: {
+          type: "log_channel",
+          targetChannelId: "chan_welcome_logs",
+          messageTemplate: "👋 {{user}} a rejoint !",
+        },
+      },
+      {
+        id: "chain_voice_1",
+        name: "Chaîne Vocal",
+        enabled: true,
+        trigger: { type: "voice_join", threshold: 1, windowSeconds: 10 },
+        action: {
+          type: "log_channel",
+          targetChannelId: "chan_voice_logs",
+          messageTemplate: "🔊 {{user}} en vocal dans {{channel}}",
+        },
+      },
+      {
+        id: "chain_invite_1",
+        name: "Chaîne Invites",
+        enabled: true,
+        trigger: { type: "invite_link", threshold: 0, windowSeconds: 60 },
+        action: { type: "delete_warn", messageTemplate: "🚫 Pas d'invitations {{user}}" },
+      },
+    ],
+  });
+
+  // 1. Member join chain -> add_role + chained log_channel
+  const joinUserId = "175928847299117063";
+  await engine.handleMemberJoin({
+    guildId: "guild_mc",
+    userId: joinUserId,
+    username: "Newbie",
+    hasCustomAvatar: true,
+    isBot: false,
+  });
+  assert(discord.addedRoles.some((r) => r.userId === joinUserId && r.roleId === "role_welcome"));
+  assert(
+    discord.sentMessages.some((m) =>
+      m.channelId === "chan_welcome_logs" && m.content?.includes(`<@${joinUserId}>`)
+    ),
+  );
+
+  // 2. Voice join chain -> log_channel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_mc",
+    userId: joinUserId,
+    username: "Newbie",
+    newChannelId: "vc_123",
+  });
+  assert(
+    discord.sentMessages.some((m) =>
+      m.channelId === "chan_voice_logs" && m.content?.includes("<#vc_123>")
+    ),
+  );
+
+  // 3. Invite link chain -> delete_warn
+  await engine.handleMessageCreate({
+    guildId: "guild_mc",
+    channelId: "chan_gen",
+    messageId: "msg_inv_1",
+    authorId: joinUserId,
+    authorDisplayName: "Newbie",
+    content: "Rejoignez discord.gg/abc123",
+    hasAttachments: false,
+    isThread: false,
+    isBot: false,
+    isWebhook: false,
+    isStaff: false,
+  });
+  assert(discord.deletedMessages.some((d) => d === "msg_inv_1"));
+});

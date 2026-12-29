@@ -10,7 +10,10 @@ export type RuleTriggerType =
   | "link_flood"
   | "warn_threshold"
   | "invite_link"
-  | "member_join_suspect";
+  | "member_join"
+  | "member_join_suspect"
+  | "ticket_opened"
+  | "voice_join";
 
 export type RuleActionType =
   | "delete_warn"
@@ -18,13 +21,41 @@ export type RuleActionType =
   | "quarantine"
   | "kick"
   | "ban"
-  | "log_channel";
+  | "log_channel"
+  | "add_role";
 
 /**
  * Indique si une action attend une valeur numérique de durée en secondes.
  */
 export function actionUsesDuration(action: RuleActionType): boolean {
   return action === "timeout";
+}
+
+export function actionUsesChannel(action: RuleActionType): boolean {
+  return action === "log_channel";
+}
+
+export function actionUsesRole(action: RuleActionType): boolean {
+  return action === "add_role";
+}
+
+export function triggerUsesThreshold(trigger: RuleTriggerType): boolean {
+  return (
+    trigger !== "member_join" &&
+    trigger !== "member_join_suspect" &&
+    trigger !== "ticket_opened" &&
+    trigger !== "voice_join"
+  );
+}
+
+export function triggerUsesWindow(trigger: RuleTriggerType): boolean {
+  return (
+    trigger === "spam_messages" ||
+    trigger === "spam_repeat_strikes" ||
+    trigger === "mention_flood" ||
+    trigger === "link_flood" ||
+    trigger === "invite_link"
+  );
 }
 
 export interface RuleTriggerSpec {
@@ -42,6 +73,7 @@ export interface RuleActionSpec {
   /** Message personnalisé supportant les variables `{{user}}`, `{{channel}}`, `{{duration}}`, etc. */
   messageTemplate?: string;
   targetChannelId?: string;
+  targetRoleId?: string;
 }
 
 export interface AutomationRule {
@@ -59,7 +91,10 @@ const VALID_TRIGGER_TYPES = new Set<RuleTriggerType>([
   "link_flood",
   "warn_threshold",
   "invite_link",
+  "member_join",
   "member_join_suspect",
+  "ticket_opened",
+  "voice_join",
 ]);
 
 const VALID_ACTION_TYPES = new Set<RuleActionType>([
@@ -69,6 +104,7 @@ const VALID_ACTION_TYPES = new Set<RuleActionType>([
   "kick",
   "ban",
   "log_channel",
+  "add_role",
 ]);
 
 export function createDefaultAutomationRules(): AutomationRule[] {
@@ -116,7 +152,7 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
   if (!Array.isArray(raw)) return createDefaultAutomationRules();
   const sanitized: AutomationRule[] = [];
 
-  for (let i = 0; i < raw.length && i < 20; i++) {
+  for (let i = 0; i < raw.length && i < 30; i++) {
     const item = raw[i] as Record<string, unknown> | null;
     if (!item || typeof item !== "object") continue;
 
@@ -154,6 +190,9 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
       typeof actionObj.targetChannelId === "string" && actionObj.targetChannelId.trim()
         ? actionObj.targetChannelId.trim()
         : undefined;
+    const targetRoleId = typeof actionObj.targetRoleId === "string" && actionObj.targetRoleId.trim()
+      ? actionObj.targetRoleId.trim()
+      : undefined;
 
     sanitized.push({
       id,
@@ -170,9 +209,10 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
         ...(value !== undefined ? { value } : {}),
         ...(messageTemplate ? { messageTemplate } : {}),
         ...(targetChannelId ? { targetChannelId } : {}),
+        ...(targetRoleId ? { targetRoleId } : {}),
       },
     });
   }
 
-  return sanitized.length > 0 ? sanitized : createDefaultAutomationRules();
+  return sanitized;
 }

@@ -123,6 +123,107 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     return await bus.getDashboardSession(sid);
   };
 
+  // Cache L1 TTL (20s) pour alléger les appels Discord REST sur la dashboard
+  interface CachedGuildMeta {
+    expiresAtMs: number;
+    channels: Awaited<ReturnType<PortalDiscordApi["fetchGuildChannels"]>>;
+    roles: Awaited<ReturnType<PortalDiscordApi["fetchGuildRoles"]>>;
+    overview: Awaited<ReturnType<NonNullable<PortalDiscordApi["fetchGuildOverview"]>>>;
+    members: Awaited<ReturnType<NonNullable<PortalDiscordApi["fetchGuildMembers"]>>>;
+  }
+  const guildMetaCache = new Map<string, CachedGuildMeta>();
+  const GUILD_META_TTL_MS = 20_000;
+
+  const getCachedGuildMeta = async (
+    guildId: string,
+  ): Promise<Omit<CachedGuildMeta, "expiresAtMs">> => {
+    const now = Date.now();
+    const hit = guildMetaCache.get(guildId);
+    if (hit && hit.expiresAtMs > now) {
+      return {
+        channels: hit.channels,
+        roles: hit.roles,
+        overview: hit.overview,
+        members: hit.members,
+      };
+    }
+    const [channels, roles, overview, members] = await Promise.all([
+      discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
+      discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
+      discordApi?.fetchGuildOverview
+        ? discordApi.fetchGuildOverview(guildId)
+        : Promise.resolve(undefined),
+      discordApi?.fetchGuildMembers
+        ? discordApi.fetchGuildMembers(guildId, 250)
+        : Promise.resolve([]),
+    ]);
+    guildMetaCache.set(guildId, {
+      expiresAtMs: now + GUILD_META_TTL_MS,
+      channels,
+      roles,
+      overview,
+      members,
+    });
+    return { channels, roles, overview, members };
+  };
+
+  // Hub SSE temps réel (1 seul abonnement Redis Pub/Sub partagé par tous les clients navigateur)
+  const sseClientsByGuild = new Map<string, Set<(sseFrame: string) => void>>();
+  let sseSubscribed = false;
+  const ensureSseSubscription = async (): Promise<void> => {
+    if (sseSubscribed) return;
+    sseSubscribed = true;
+    await bus.subscribeEvents((event) => {
+      let guildId: string | undefined;
+      let scope: string | undefined;
+      if (event.type === "dashboard.sync") {
+        guildId = event.guildId;
+        scope = event.scope;
+      } else if (event.type === "ticket.action") {
+        guildId = event.guildId;
+        scope = "tickets";
+      }
+      if (!guildId || !scope) return;
+      const clients = sseClientsByGuild.get(guildId);
+      if (!clients || clients.size === 0) return;
+      const frame = `event: sync\ndata: ${JSON.stringify({ scope })}\n\n`;
+      for (const push of clients) {
+        try {
+          push(frame);
+        } catch {
+          // Client déjà fermé
+        }
+      }
+    });
+  };
+
+  const jsonWithEtag = (req: Request, data: unknown): Response => {
+    const body = JSON.stringify(data);
+    let hash = 2166136261;
+    for (let i = 0; i < body.length; i++) {
+      hash ^= body.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const etag = `W/"${body.length}-${(hash >>> 0).toString(36)}"`;
+    if (req.headers.get("if-none-match") === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
+    });
+  };
+
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const { pathname } = url;
@@ -705,10 +806,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
 
         const [
           config,
-          channels,
-          roles,
-          overview,
-          rawMembers,
+          meta,
           presences,
           rawTickets,
           openTicketsCount,
@@ -716,14 +814,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           roleHierarchyRaw,
         ] = await Promise.all([
           store.getGuildConfig(guildId),
-          discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
-          discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
-          discordApi?.fetchGuildOverview
-            ? discordApi.fetchGuildOverview(guildId)
-            : Promise.resolve(undefined),
-          discordApi?.fetchGuildMembers
-            ? discordApi.fetchGuildMembers(guildId, 250)
-            : Promise.resolve([]),
+          getCachedGuildMeta(guildId),
           bus.getGuildPresences(guildId),
           store.listGuildTickets(guildId, 100),
           store.countOpenTicketsByGuild(guildId),
@@ -738,6 +829,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             ? discordApi.fetchGuildRoleHierarchy(guildId, deps.discordClientId)
             : Promise.resolve(undefined),
         ]);
+
+        const { channels, roles, overview, members: rawMembers } = meta;
 
         const members = rawMembers.map((m) => ({
           ...m,
@@ -940,6 +1033,12 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           distributedPollsChannelId: optJsonStr(body.distributedPollsChannelId),
         });
 
+        await bus.publishEvent({
+          type: "dashboard.sync",
+          guildId,
+          scope: "config",
+        }).catch(() => {});
+
         return Response.json({ ok: true, config: updated });
       }
 
@@ -975,6 +1074,11 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             if (deleted) deletedThreads++;
           }
         }
+        await bus.publishEvent({
+          type: "dashboard.sync",
+          guildId,
+          scope: "tickets",
+        }).catch(() => {});
         return Response.json({
           ok: true,
           nextTicketNumber: 1,
@@ -1292,7 +1396,159 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         if (!ok) {
           return Response.json({ error: "Cas introuvable" }, { status: 404 });
         }
+        await bus.publishEvent({
+          type: "dashboard.sync",
+          guildId,
+          scope: "moderation",
+        }).catch(() => {});
         return Response.json({ ok: true });
+      }
+
+      // 0e-octies. API Dashboard : Flux SSE temps réel (Server-Sent Events)
+      const sseMatch = pathname.match(/^\/api\/dashboard\/guilds\/([0-9]+)\/events$/);
+      if (req.method === "GET" && sseMatch) {
+        const guildId = sseMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return new Response("Unauthorized", { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return new Response("Forbidden", { status: 403 });
+        }
+
+        await ensureSseSubscription();
+        const encoder = new TextEncoder();
+        let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+        let pushClient: ((frame: string) => void) | undefined;
+
+        const cleanup = () => {
+          if (heartbeatTimer !== undefined) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = undefined;
+          }
+          if (pushClient) {
+            const set = sseClientsByGuild.get(guildId);
+            if (set) {
+              set.delete(pushClient);
+              if (set.size === 0) sseClientsByGuild.delete(guildId);
+            }
+            pushClient = undefined;
+          }
+        };
+
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            pushClient = (frame: string) => {
+              controller.enqueue(encoder.encode(frame));
+            };
+            let set = sseClientsByGuild.get(guildId);
+            if (!set) {
+              set = new Set();
+              sseClientsByGuild.set(guildId, set);
+            }
+            set.add(pushClient);
+            controller.enqueue(encoder.encode(`event: connected\ndata: {"ok":true}\n\n`));
+
+            heartbeatTimer = setInterval(() => {
+              try {
+                controller.enqueue(encoder.encode(`: ping\n\n`));
+              } catch {
+                cleanup();
+              }
+            }, 25_000);
+
+            req.signal.addEventListener("abort", () => {
+              cleanup();
+              try {
+                controller.close();
+              } catch {
+                // Déjà fermé
+              }
+            });
+          },
+          cancel() {
+            cleanup();
+          },
+        });
+
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Accel-Buffering": "no",
+          },
+        });
+      }
+
+      // 0e-nonies. API Dashboard : Endpoints d'Islands légers avec ETag / 304 Not Modified
+      const islandMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/islands\/(overview|tickets|moderation)$/,
+      );
+      if (req.method === "GET" && islandMatch) {
+        const [, guildId, scope] = islandMatch;
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+
+        if (scope === "overview") {
+          const [meta, presences] = await Promise.all([
+            getCachedGuildMeta(guildId),
+            bus.getGuildPresences(guildId),
+          ]);
+          const members = meta.members.map((m) => ({
+            id: m.id,
+            status: presences[m.id] ?? m.status ?? "offline",
+          }));
+          const trackedOnline = members.filter((m) => m.status !== "offline").length;
+          const totalMembers = meta.overview?.approximateMemberCount ?? members.length;
+          const onlineCount = meta.overview?.approximatePresenceCount ?? trackedOnline;
+          const offlineCount = Math.max(0, totalMembers - onlineCount);
+          return jsonWithEtag(req, {
+            totalMembers,
+            onlineCount,
+            offlineCount,
+            presences: Object.fromEntries(members.map((m) => [m.id, m.status])),
+          });
+        }
+
+        if (scope === "tickets") {
+          const [cfg, meta, rawTickets, openCount] = await Promise.all([
+            store.getGuildConfig(guildId),
+            getCachedGuildMeta(guildId),
+            store.listGuildTickets(guildId, 100),
+            store.countOpenTicketsByGuild(guildId),
+          ]);
+          const memberNameMap = new Map(meta.members.map((m) => [m.id, m.displayName]));
+          const channelNameMap = new Map(meta.channels.map((c) => [c.id, c.name]));
+          const tickets = rawTickets.map((t) => ({
+            ...t,
+            authorName: t.authorName ?? memberNameMap.get(t.authorId),
+            threadName: t.threadName ?? channelNameMap.get(t.threadId),
+            claimedByName: t.claimedByName ??
+              (t.claimedBy ? memberNameMap.get(t.claimedBy) : undefined),
+            closedByName: t.closedByName ??
+              (t.closedBy ? memberNameMap.get(t.closedBy) : undefined),
+          }));
+          return jsonWithEtag(req, {
+            openCount,
+            nextTicketNumber: cfg.nextTicketNumber,
+            tickets,
+          });
+        }
+
+        const [meta, rawCases] = await Promise.all([
+          getCachedGuildMeta(guildId),
+          store.listModerationCases(guildId, { limit: 100 }).catch(() => []),
+        ]);
+        const memberNameMap = new Map(meta.members.map((m) => [m.id, m.displayName]));
+        const cases = rawCases.map((c) => ({
+          ...c,
+          targetUsername: memberNameMap.get(c.targetUserId) ?? c.targetUsername,
+          moderatorUsername: memberNameMap.get(c.moderatorId) ?? c.moderatorUsername,
+        }));
+        return jsonWithEtag(req, { cases });
       }
       // 0f. Carte vidéo OpenGraph auto-hébergée pour vidéos > 10 Mo (GET /m/:cardId)
       const mediaCardMatch = pathname.match(/^\/m\/([A-Za-z0-9_-]+)$/);

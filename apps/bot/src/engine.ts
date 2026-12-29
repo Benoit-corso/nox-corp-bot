@@ -10,6 +10,7 @@ import {
   parseSyndicationFeed,
   renderTemplate,
   type ResolvedSocialEmbed,
+  type RuleTriggerType,
   type RuntimeCoordBus,
   type SentinelEvent,
   type SentinelStore,
@@ -318,6 +319,15 @@ export class SentinelBotEngine {
           "Gatekeeper checks passed",
         );
       }
+      await this.#evaluateEventChains(
+        "member_join",
+        {
+          guildId: event.guildId,
+          userId: event.userId,
+          username: event.username,
+        },
+        cfg,
+      );
       return;
     }
 
@@ -348,36 +358,29 @@ export class SentinelBotEngine {
       });
     }
 
-    const suspectRules = (cfg.automationRules ?? []).filter(
-      (r) => r.enabled && r.trigger.type === "member_join_suspect",
+    await this.#evaluateEventChains(
+      "member_join",
+      {
+        guildId: event.guildId,
+        userId: event.userId,
+        username: event.username,
+      },
+      cfg,
     );
-    for (const rule of suspectRules) {
-      if (rule.action.type === "kick") {
-        await this.#discord.kickMember(
-          event.guildId,
-          event.userId,
-          `Gatekeeper Rule: ${rule.name} (${decision.reasons.join(", ")})`,
-        ).catch(() => {});
-      } else if (rule.action.type === "ban") {
-        await this.#discord.banMember(
-          event.guildId,
-          event.userId,
-          `Gatekeeper Rule: ${rule.name} (${decision.reasons.join(", ")})`,
-        ).catch(() => {});
-      } else if (rule.action.type === "timeout") {
-        const dur = Math.max(5, rule.action.value ?? 300);
-        await this.#discord.timeoutMember(
-          event.guildId,
-          event.userId,
-          dur * 1000,
-          `Gatekeeper Rule: ${rule.name}`,
-        ).catch(() => {});
-      } else if (rule.action.type === "log_channel" && rule.action.targetChannelId) {
-        await this.#discord.sendMessage(rule.action.targetChannelId, {
-          content: `🛡️ Arrivée suspecte : <@${event.userId}> (\`${decision.reasons.join(", ")}\`)`,
-        }).catch(() => {});
-      }
-    }
+    await this.#bus.publishEvent({
+      type: "dashboard.sync",
+      guildId: event.guildId,
+      scope: "overview",
+    }).catch(() => {});
+    await this.#evaluateEventChains(
+      "member_join_suspect",
+      {
+        guildId: event.guildId,
+        userId: event.userId,
+        username: event.username,
+      },
+      cfg,
+    );
   }
 
   // ===========================================================================
@@ -501,12 +504,23 @@ export class SentinelBotEngine {
     }
 
     if (event.newChannelId) {
+      const cfg = await this.#store.getGuildConfig(event.guildId);
+      await this.#evaluateEventChains(
+        "voice_join",
+        {
+          guildId: event.guildId,
+          userId: event.userId,
+          username: event.username,
+          channelId: event.newChannelId,
+        },
+        cfg,
+      );
+
       if (await this.#bus.isDynamicVoiceChannel(event.newChannelId)) {
         await this.#bus.trackDynamicVoiceJoin(event.newChannelId, event.userId);
         return;
       }
 
-      const cfg = await this.#store.getGuildConfig(event.guildId);
       if (
         cfg.dynamicVoiceEnabled &&
         cfg.dynamicVoiceLobbyChannelId &&
@@ -730,6 +744,11 @@ export class SentinelBotEngine {
         });
         return;
       }
+      await this.#bus.publishEvent({
+        type: "dashboard.sync",
+        guildId: event.guildId,
+        scope: "tickets",
+      }).catch(() => {});
       await this.#discord.replyInteraction({
         interactionId: event.interactionId,
         interactionToken: event.interactionToken,
@@ -901,6 +920,24 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           content: `✅ Votre ticket a été ouvert dans <#${threadId}>.`,
         });
+
+        await this.#bus.publishEvent({
+          type: "dashboard.sync",
+          guildId: event.guildId,
+          scope: "tickets",
+        }).catch(() => {});
+
+        await this.#evaluateEventChains(
+          "ticket_opened",
+          {
+            guildId: event.guildId,
+            userId: event.userId,
+            username: event.username,
+            channelId: threadId,
+            extraVars: { category, subject },
+          },
+          cfg,
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.#logger.error("Failed to create ticket from modal", {
@@ -947,6 +984,11 @@ export class SentinelBotEngine {
           });
           return;
         }
+        await this.#bus.publishEvent({
+          type: "dashboard.sync",
+          guildId: event.guildId,
+          scope: "tickets",
+        }).catch(() => {});
 
         const cfg = await this.#store.getGuildConfig(event.guildId);
         const closedAtIso = closed.closedAtIso ?? new Date().toISOString();
@@ -1880,6 +1922,11 @@ export class SentinelBotEngine {
         action,
         reason,
       });
+      await this.#bus.publishEvent({
+        type: "dashboard.sync",
+        guildId: event.guildId,
+        scope: "moderation",
+      }).catch(() => {});
 
       if (cfg.modLogChannelId) {
         await this.#discord.sendMessage(cfg.modLogChannelId, {
@@ -1932,9 +1979,10 @@ export class SentinelBotEngine {
       (r) =>
         r.enabled &&
         !r.trigger.parentRuleId &&
-        r.trigger.type !== "spam_repeat_strikes" &&
-        r.trigger.type !== "warn_threshold" &&
-        r.trigger.type !== "member_join_suspect",
+        (r.trigger.type === "spam_messages" ||
+          r.trigger.type === "mention_flood" ||
+          r.trigger.type === "link_flood" ||
+          r.trigger.type === "invite_link"),
     );
 
     // Rétrocompatibilité si aucune règle racine active n'est définie
@@ -2097,9 +2145,16 @@ export class SentinelBotEngine {
     } else if (rule.action.type === "ban") {
       await this.#discord.banMember(guildId, event.authorId, `Sentinel Rule: ${rule.name}`)
         .catch(() => {});
-    } else if (rule.action.type === "log_channel" && rule.action.targetChannelId) {
-      await this.#discord.sendMessage(rule.action.targetChannelId, { content: renderedMsg })
-        .catch(() => {});
+    } else if (rule.action.type === "log_channel") {
+      const targetCh = rule.action.targetChannelId ?? cfg.modLogChannelId ?? event.channelId;
+      await this.#discord.sendMessage(targetCh, { content: renderedMsg }).catch(() => {});
+    } else if (rule.action.type === "add_role" && rule.action.targetRoleId) {
+      await this.#discord.addRole(
+        guildId,
+        event.authorId,
+        rule.action.targetRoleId,
+        `Sentinel Rule: ${rule.name}`,
+      ).catch(() => {});
     } else {
       await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
     }
@@ -2141,6 +2196,130 @@ export class SentinelBotEngine {
         reason: `Règle automatique : ${rule.name}`,
         durationSeconds: mappedAction === "timeout" ? durationSeconds : undefined,
       }).catch(() => {});
+      await this.#bus.publishEvent({
+        type: "dashboard.sync",
+        guildId,
+        scope: "moderation",
+      }).catch(() => {});
+    }
+  }
+
+  async #evaluateEventChains(
+    triggerType: RuleTriggerType,
+    ctx: {
+      guildId: string;
+      userId: string;
+      username: string;
+      channelId?: string;
+      extraVars?: Record<string, string | number>;
+    },
+    cfg: GuildConfig,
+  ): Promise<boolean> {
+    const matchingRoots = (cfg.automationRules ?? []).filter(
+      (r) => r.enabled && !r.trigger.parentRuleId && r.trigger.type === triggerType,
+    );
+    let anyTriggered = false;
+    for (const rule of matchingRoots) {
+      anyTriggered = true;
+      await this.#executeEventRule(ctx, cfg, rule, 1);
+      await this.#triggerChainedEventRules(ctx, cfg, rule.id);
+    }
+    return anyTriggered;
+  }
+
+  async #triggerChainedEventRules(
+    ctx: {
+      guildId: string;
+      userId: string;
+      username: string;
+      channelId?: string;
+      extraVars?: Record<string, string | number>;
+    },
+    cfg: GuildConfig,
+    parentRuleId: string,
+  ): Promise<void> {
+    const children = (cfg.automationRules ?? []).filter(
+      (r) => r.enabled && r.trigger.parentRuleId === parentRuleId,
+    );
+    for (const child of children) {
+      const count = child.trigger.type === "spam_repeat_strikes"
+        ? await this.#bus.recordRuleTriggerAndCount(
+          ctx.guildId,
+          ctx.userId,
+          `strike:${child.id}`,
+          child.trigger.windowSeconds,
+        )
+        : 1;
+      if (child.trigger.type !== "spam_repeat_strikes" || count >= child.trigger.threshold) {
+        await this.#executeEventRule(ctx, cfg, child, count);
+        await this.#triggerChainedEventRules(ctx, cfg, child.id);
+      }
+    }
+  }
+
+  async #executeEventRule(
+    ctx: {
+      guildId: string;
+      userId: string;
+      username: string;
+      channelId?: string;
+      extraVars?: Record<string, string | number>;
+    },
+    cfg: GuildConfig,
+    rule: AutomationRule,
+    count: number,
+  ): Promise<void> {
+    const durationSeconds = rule.action.value ?? 300;
+    const durationText = formatDurationHuman(durationSeconds);
+    const renderedMsg = renderTemplate(
+      rule.action.messageTemplate ||
+        "⚡ {{user}} — règle **{{rule}}** déclenchée.",
+      {
+        user: `<@${ctx.userId}>`,
+        username: ctx.username,
+        channel: ctx.channelId ? `<#${ctx.channelId}>` : `#${ctx.guildId}`,
+        server: ctx.guildId,
+        count,
+        duration: durationText,
+        rule: rule.name,
+        ...(ctx.extraVars ?? {}),
+      },
+    );
+
+    if (rule.action.type === "timeout") {
+      await this.#discord.timeoutMember(
+        ctx.guildId,
+        ctx.userId,
+        Math.max(5, durationSeconds) * 1000,
+        `Automation: ${rule.name}`,
+      ).catch(() => {});
+    } else if (rule.action.type === "quarantine" && cfg.quarantineRoleId) {
+      await this.#discord.addRole(
+        ctx.guildId,
+        ctx.userId,
+        cfg.quarantineRoleId,
+        `Automation: ${rule.name}`,
+      ).catch(() => {});
+    } else if (rule.action.type === "kick") {
+      await this.#discord.kickMember(ctx.guildId, ctx.userId, `Automation: ${rule.name}`)
+        .catch(() => {});
+    } else if (rule.action.type === "ban") {
+      await this.#discord.banMember(ctx.guildId, ctx.userId, `Automation: ${rule.name}`)
+        .catch(() => {});
+    } else if (rule.action.type === "add_role" && rule.action.targetRoleId) {
+      await this.#discord.addRole(
+        ctx.guildId,
+        ctx.userId,
+        rule.action.targetRoleId,
+        `Automation: ${rule.name}`,
+      ).catch(() => {});
+    } else if (rule.action.type === "log_channel") {
+      const targetCh = rule.action.targetChannelId ?? cfg.modLogChannelId ?? ctx.channelId;
+      if (targetCh) {
+        await this.#discord.sendMessage(targetCh, { content: renderedMsg }).catch(() => {});
+      }
+    } else if (ctx.channelId) {
+      await this.#discord.sendMessage(ctx.channelId, { content: renderedMsg }).catch(() => {});
     }
   }
 
@@ -2151,68 +2330,49 @@ export class SentinelBotEngine {
     cfg: GuildConfig,
   ): Promise<boolean> {
     const warnRules = (cfg.automationRules ?? []).filter(
-      (r) => r.enabled && r.trigger.type === "warn_threshold",
+      (r) => r.enabled && !r.trigger.parentRuleId && r.trigger.type === "warn_threshold",
     );
     let triggered = false;
     for (const rule of warnRules) {
       if (activeWarns < rule.trigger.threshold) continue;
       triggered = true;
-      const durationSeconds = rule.action.value ?? 3600;
-      if (rule.action.type === "timeout") {
-        await this.#discord.timeoutMember(
+      await this.#executeEventRule(
+        {
           guildId,
-          targetUserId,
-          Math.max(5, durationSeconds) * 1000,
-          `Escalade avertissements (${rule.name})`,
-        ).catch(() => {});
+          userId: targetUserId,
+          username: targetUserId,
+          extraVars: { count: activeWarns },
+        },
+        cfg,
+        rule,
+        activeWarns,
+      );
+      if (
+        rule.action.type === "timeout" ||
+        rule.action.type === "kick" ||
+        rule.action.type === "ban"
+      ) {
         await this.#store.createModerationCase({
           guildId,
           targetUserId,
           targetUsername: targetUserId,
           moderatorId: "sentinel",
           moderatorUsername: "Sentinel (Auto)",
-          action: "timeout",
+          action: rule.action.type,
           reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-          durationSeconds,
+          durationSeconds: rule.action.type === "timeout" ? (rule.action.value ?? 3600) : undefined,
         }).catch(() => {});
-      } else if (rule.action.type === "kick") {
-        await this.#discord.kickMember(
-          guildId,
-          targetUserId,
-          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-        ).catch(() => {});
-        await this.#store.createModerationCase({
-          guildId,
-          targetUserId,
-          targetUsername: targetUserId,
-          moderatorId: "sentinel",
-          moderatorUsername: "Sentinel (Auto)",
-          action: "kick",
-          reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-        }).catch(() => {});
-      } else if (rule.action.type === "ban") {
-        await this.#discord.banMember(
-          guildId,
-          targetUserId,
-          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-        ).catch(() => {});
-        await this.#store.createModerationCase({
-          guildId,
-          targetUserId,
-          targetUsername: targetUserId,
-          moderatorId: "sentinel",
-          moderatorUsername: "Sentinel (Auto)",
-          action: "ban",
-          reason: `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-        }).catch(() => {});
-      } else if (rule.action.type === "quarantine" && cfg.quarantineRoleId) {
-        await this.#discord.addRole(
-          guildId,
-          targetUserId,
-          cfg.quarantineRoleId,
-          `Seuil de ${activeWarns} avertissements atteint (${rule.name})`,
-        ).catch(() => {});
       }
+      await this.#triggerChainedEventRules(
+        {
+          guildId,
+          userId: targetUserId,
+          username: targetUserId,
+          extraVars: { count: activeWarns },
+        },
+        cfg,
+        rule.id,
+      );
     }
     return triggered;
   }

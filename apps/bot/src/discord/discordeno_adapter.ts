@@ -700,6 +700,7 @@ export function createSentinelDiscordenoBot(params: {
     store,
     logger,
   } = params;
+  const lastPresenceSyncByGuild = new Map<string, number>();
 
   const voiceChannelByMember = new Map<string, string>();
   const knownGuildIds = new Set<string>();
@@ -1012,6 +1013,16 @@ export function createSentinelDiscordenoBot(params: {
             ? "idle"
             : "offline";
           await bus.updateGuildMemberPresence(guildId, userId, status);
+          const now = Date.now();
+          const lastSync = lastPresenceSyncByGuild.get(guildId) ?? 0;
+          if (now - lastSync >= 3_000) {
+            lastPresenceSyncByGuild.set(guildId, now);
+            await bus.publishEvent({
+              type: "dashboard.sync",
+              guildId,
+              scope: "overview",
+            });
+          }
         } catch {
           // Ne pas perturber le gateway si Redis est momentanément indisponible
         }

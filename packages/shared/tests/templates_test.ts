@@ -1,10 +1,14 @@
 import { assertEquals } from "@std/assert";
 import {
+  actionUsesChannel,
   actionUsesDuration,
+  actionUsesRole,
   createDefaultAutomationRules,
   formatDurationHuman,
   renderTemplate,
   sanitizeAutomationRules,
+  triggerUsesThreshold,
+  triggerUsesWindow,
 } from "../mod.ts";
 
 Deno.test("templates - renderTemplate replaces double-brace variables and legacy {user}", () => {
@@ -86,4 +90,44 @@ Deno.test("automation - sanitizeAutomationRules validates chained rules and clam
   ]);
   assertEquals(extended[0].trigger.type, "warn_threshold");
   assertEquals(extended[1].trigger.type, "invite_link");
+
+  assertEquals(actionUsesChannel("log_channel"), true);
+  assertEquals(actionUsesChannel("timeout"), false);
+  assertEquals(actionUsesRole("add_role"), true);
+  assertEquals(actionUsesRole("kick"), false);
+  assertEquals(triggerUsesThreshold("member_join"), false);
+  assertEquals(triggerUsesThreshold("ticket_opened"), false);
+  assertEquals(triggerUsesThreshold("voice_join"), false);
+  assertEquals(triggerUsesThreshold("spam_messages"), true);
+  assertEquals(triggerUsesWindow("invite_link"), true);
+  assertEquals(triggerUsesWindow("member_join"), false);
+
+  const multiEvents = sanitizeAutomationRules([
+    {
+      id: "join_role",
+      name: "Rôle arrivée",
+      enabled: true,
+      trigger: { type: "member_join", threshold: 1, windowSeconds: 1 },
+      action: { type: "add_role", targetRoleId: "role_member" },
+    },
+    {
+      id: "ticket_log",
+      name: "Log ticket",
+      enabled: true,
+      trigger: { type: "ticket_opened", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", targetChannelId: "chan_logs" },
+    },
+    {
+      id: "voice_log",
+      name: "Log vocal",
+      enabled: true,
+      trigger: { type: "voice_join", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", targetChannelId: "chan_logs" },
+    },
+  ]);
+  assertEquals(multiEvents.length, 3);
+  assertEquals(multiEvents[0].action.targetRoleId, "role_member");
+  assertEquals(multiEvents[1].trigger.type, "ticket_opened");
+  assertEquals(multiEvents[2].trigger.type, "voice_join");
+  assertEquals(sanitizeAutomationRules([]), []);
 });
