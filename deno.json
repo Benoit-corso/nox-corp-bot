@@ -23,12 +23,14 @@
     "lineWidth": 100,
     "indentWidth": 2,
     "semiColons": true,
-    "singleQuote": false
+    "singleQuote": false,
+    "exclude": ["apps/portal/static/islands"]
   },
   "lint": {
     "rules": {
       "tags": ["recommended"]
-    }
+    },
+    "exclude": ["apps/portal/static/islands"]
   },
   "tasks": {
     "fmt": "deno fmt",
@@ -40,6 +42,8 @@
     "db:migrate": "deno run --allow-env --allow-net --allow-read packages/shared/src/db/migrate_cli.ts",
     "dev:portal": "deno run --watch --env-file --allow-env --allow-net --allow-read apps/portal/src/main.ts",
     "dev:bot": "deno run --watch --env-file --allow-env --allow-net --allow-read apps/bot/src/main.ts",
+    "build:islands": "deno bundle --platform browser --minify --output apps/portal/static/islands/dashboard.js apps/portal/src/client/dashboard_entry.tsx",
+    "watch:islands": "deno bundle --platform browser --watch --output apps/portal/static/islands/dashboard.js apps/portal/src/client/dashboard_entry.tsx",
     "start:portal": "deno run --allow-env --allow-net --allow-read apps/portal/src/main.ts",
     "start:bot": "deno run --allow-env --allow-net --allow-read apps/bot/src/main.ts"
   }

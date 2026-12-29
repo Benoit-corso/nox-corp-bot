@@ -46,6 +46,7 @@ export interface PortalDependencies {
   discordInviteUrl?: string;
   discordApi?: PortalDiscordApi;
   botOwnerDiscordId?: string;
+  corsAllowedOrigins?: string[];
 }
 
 const SESSION_COOKIE_NAME = "sentinel_sid";
@@ -132,7 +133,9 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     members: Awaited<ReturnType<NonNullable<PortalDiscordApi["fetchGuildMembers"]>>>;
   }
   const guildMetaCache = new Map<string, CachedGuildMeta>();
+  const inFlightGuildMeta = new Map<string, Promise<Omit<CachedGuildMeta, "expiresAtMs">>>();
   const GUILD_META_TTL_MS = 20_000;
+  const GUILD_META_MAX_ENTRIES = 200;
 
   const getCachedGuildMeta = async (
     guildId: string,
@@ -147,53 +150,167 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         members: hit.members,
       };
     }
-    const [channels, roles, overview, members] = await Promise.all([
-      discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
-      discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
-      discordApi?.fetchGuildOverview
-        ? discordApi.fetchGuildOverview(guildId)
-        : Promise.resolve(undefined),
-      discordApi?.fetchGuildMembers
-        ? discordApi.fetchGuildMembers(guildId, 250)
-        : Promise.resolve([]),
-    ]);
-    guildMetaCache.set(guildId, {
-      expiresAtMs: now + GUILD_META_TTL_MS,
-      channels,
-      roles,
-      overview,
-      members,
-    });
-    return { channels, roles, overview, members };
+
+    const existingFlight = inFlightGuildMeta.get(guildId);
+    if (existingFlight) {
+      return await existingFlight;
+    }
+
+    const flight = (async () => {
+      const [channels, roles, overview, members] = await Promise.all([
+        discordApi ? discordApi.fetchGuildChannels(guildId) : Promise.resolve([]),
+        discordApi ? discordApi.fetchGuildRoles(guildId) : Promise.resolve([]),
+        discordApi?.fetchGuildOverview
+          ? discordApi.fetchGuildOverview(guildId)
+          : Promise.resolve(undefined),
+        discordApi?.fetchGuildMembers
+          ? discordApi.fetchGuildMembers(guildId, 250)
+          : Promise.resolve([]),
+      ]);
+      const ts = Date.now();
+      if (guildMetaCache.size >= GUILD_META_MAX_ENTRIES) {
+        for (const [k, v] of guildMetaCache.entries()) {
+          if (v.expiresAtMs <= ts) guildMetaCache.delete(k);
+        }
+        if (guildMetaCache.size >= GUILD_META_MAX_ENTRIES) {
+          const oldest = guildMetaCache.keys().next().value;
+          if (oldest !== undefined) guildMetaCache.delete(oldest);
+        }
+      }
+      guildMetaCache.set(guildId, {
+        expiresAtMs: ts + GUILD_META_TTL_MS,
+        channels,
+        roles,
+        overview,
+        members,
+      });
+      return { channels, roles, overview, members };
+    })();
+
+    inFlightGuildMeta.set(guildId, flight);
+    try {
+      return await flight;
+    } finally {
+      inFlightGuildMeta.delete(guildId);
+    }
   };
 
   // Hub SSE temps réel (1 seul abonnement Redis Pub/Sub partagé par tous les clients navigateur)
   const sseClientsByGuild = new Map<string, Set<(sseFrame: string) => void>>();
-  let sseSubscribed = false;
+  const ssePollClients = new Set<(sseFrame: string) => void>();
+  const MAX_SSE_CLIENTS_PER_GUILD = 25;
+  let sseSubscribePromise: Promise<void> | undefined;
   const ensureSseSubscription = async (): Promise<void> => {
-    if (sseSubscribed) return;
-    sseSubscribed = true;
-    await bus.subscribeEvents((event) => {
-      let guildId: string | undefined;
-      let scope: string | undefined;
-      if (event.type === "dashboard.sync") {
-        guildId = event.guildId;
-        scope = event.scope;
-      } else if (event.type === "ticket.action") {
-        guildId = event.guildId;
-        scope = "tickets";
-      }
-      if (!guildId || !scope) return;
-      const clients = sseClientsByGuild.get(guildId);
-      if (!clients || clients.size === 0) return;
-      const frame = `event: sync\ndata: ${JSON.stringify({ scope })}\n\n`;
-      for (const push of clients) {
-        try {
-          push(frame);
-        } catch {
-          // Client déjà fermé
+    if (!sseSubscribePromise) {
+      sseSubscribePromise = bus.subscribeEvents((event) => {
+        if (
+          event.type === "poll.deploy" || event.type === "poll.updated" ||
+          event.type === "poll.closed"
+        ) {
+          if (ssePollClients.size > 0) {
+            const pollFrame = `event: poll_sync\ndata: ${
+              JSON.stringify({ pollId: event.pollId, type: event.type })
+            }\n\n`;
+            for (const push of ssePollClients) {
+              try {
+                push(pollFrame);
+              } catch {
+                // Client déjà fermé
+              }
+            }
+          }
+          return;
         }
+
+        let guildId: string | undefined;
+        let scope: string | undefined;
+        if (event.type === "dashboard.sync") {
+          guildId = event.guildId;
+          scope = event.scope;
+          if (scope === "overview" || scope === "config") {
+            guildMetaCache.delete(guildId);
+          }
+        } else if (event.type === "ticket.action") {
+          guildId = event.guildId;
+          scope = "tickets";
+        }
+        if (!guildId || !scope) return;
+        const clients = sseClientsByGuild.get(guildId);
+        if (!clients || clients.size === 0) return;
+        const frame = `event: sync\ndata: ${JSON.stringify({ scope })}\n\n`;
+        for (const push of clients) {
+          try {
+            push(frame);
+          } catch {
+            // Client déjà fermé
+          }
+        }
+      }).catch((err) => {
+        sseSubscribePromise = undefined;
+        throw err;
+      });
+    }
+    await sseSubscribePromise;
+  };
+
+  const createSseStreamResponse = async (
+    req: Request,
+    register: (push: (frame: string) => void) => () => void,
+  ): Promise<Response> => {
+    await ensureSseSubscription();
+    const encoder = new TextEncoder();
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    let unregister: (() => void) | undefined;
+
+    const cleanup = () => {
+      if (heartbeatTimer !== undefined) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = undefined;
       }
+      if (unregister) {
+        unregister();
+        unregister = undefined;
+      }
+    };
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const pushClient = (frame: string) => {
+          controller.enqueue(encoder.encode(frame));
+        };
+        unregister = register(pushClient);
+        controller.enqueue(encoder.encode(`retry: 3000\nevent: connected\ndata: {"ok":true}\n\n`));
+
+        heartbeatTimer = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(`: ping\n\n`));
+          } catch {
+            cleanup();
+          }
+        }, 25_000);
+
+        req.signal.addEventListener("abort", () => {
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // Déjà fermé
+          }
+        });
+      },
+      cancel() {
+        cleanup();
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
     });
   };
 
@@ -224,7 +341,48 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
     });
   };
 
-  return async (req: Request): Promise<Response> => {
+  const resolveAllowedOrigins = (baseUrl: string): Set<string> => {
+    const origins = new Set<string>();
+    try {
+      origins.add(new URL(baseUrl).origin);
+    } catch {
+      // Ignore malformed baseUrl
+    }
+    for (const raw of deps.corsAllowedOrigins ?? []) {
+      try {
+        origins.add(new URL(raw).origin);
+      } catch {
+        if (raw) origins.add(raw);
+      }
+    }
+    return origins;
+  };
+
+  const applySecurityAndCorsHeaders = (
+    req: Request,
+    res: Response,
+    allowedOrigins: Set<string>,
+  ): Response => {
+    const headers = new Headers(res.headers);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-Frame-Options", "DENY");
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    headers.set("Vary", "Origin");
+
+    const origin = req.headers.get("origin");
+    if (origin && allowedOrigins.has(origin)) {
+      headers.set("Access-Control-Allow-Origin", origin);
+      headers.set("Access-Control-Allow-Credentials", "true");
+    }
+
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  };
+
+  const handleRequest = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const { pathname } = url;
     const baseUrl = resolveBaseUrl(url);
@@ -242,6 +400,10 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           const bytes = await Deno.readFile(fileUrl);
           const contentType = rel.endsWith(".css")
             ? "text/css; charset=utf-8"
+            : rel.endsWith(".js")
+            ? "application/javascript; charset=utf-8"
+            : rel.endsWith(".map")
+            ? "application/json; charset=utf-8"
             : rel.endsWith(".svg")
             ? "image/svg+xml"
             : rel.endsWith(".ttf")
@@ -251,7 +413,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             status: 200,
             headers: {
               "Content-Type": contentType,
-              "Cache-Control": rel.endsWith(".css")
+              "Cache-Control": rel.endsWith(".css") || rel.endsWith(".js")
                 ? "public, max-age=3600, must-revalidate"
                 : "public, max-age=86400",
             },
@@ -429,12 +591,21 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         }
         const sig = req.headers.get("x-signature-ed25519") ?? "";
         const ts = req.headers.get("x-signature-timestamp") ?? "";
+        const tsNum = Number(ts);
+        if (!ts || !Number.isFinite(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > 300) {
+          return new Response("Invalid or expired request timestamp", { status: 401 });
+        }
         const rawBody = await req.text();
         const valid = await verifyDiscordEd25519Signature(discordPublicKey, sig, ts, rawBody);
         if (!valid) {
           return new Response("Invalid request signature", { status: 401 });
         }
-        const payload = JSON.parse(rawBody || "{}") as { type?: number };
+        let payload: { type?: number };
+        try {
+          payload = JSON.parse(rawBody || "{}") as { type?: number };
+        } catch {
+          return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
+        }
         if (payload.type === 1) {
           return Response.json({ type: 1 });
         }
@@ -453,15 +624,24 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         }
         const sig = req.headers.get("x-signature-ed25519") ?? "";
         const ts = req.headers.get("x-signature-timestamp") ?? "";
+        const tsNum = Number(ts);
+        if (!ts || !Number.isFinite(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > 300) {
+          return new Response("Invalid or expired request timestamp", { status: 401 });
+        }
         const rawBody = await req.text();
         const valid = await verifyDiscordEd25519Signature(discordPublicKey, sig, ts, rawBody);
         if (!valid) {
           return new Response("Invalid request signature", { status: 401 });
         }
-        const payload = JSON.parse(rawBody || "{}") as {
-          type?: number;
-          event?: { type?: string };
-        };
+        let payload: { type?: number; event?: { type?: string } };
+        try {
+          payload = JSON.parse(rawBody || "{}") as {
+            type?: number;
+            event?: { type?: string };
+          };
+        } catch {
+          return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
+        }
         if (payload.type === 1 && payload.event?.type) {
           logger.info("Discord Webhook Event received", { eventType: payload.event.type });
         }
@@ -808,6 +988,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           config,
           meta,
           presences,
+          voiceStates,
           rawTickets,
           openTicketsCount,
           moderationCases,
@@ -816,6 +997,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           store.getGuildConfig(guildId),
           getCachedGuildMeta(guildId),
           bus.getGuildPresences(guildId),
+          bus.getGuildVoiceStates(guildId),
           store.listGuildTickets(guildId, 100),
           store.countOpenTicketsByGuild(guildId),
           store.listModerationCases(guildId, { limit: 100 }).catch((err) => {
@@ -881,6 +1063,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           roles,
           overview,
           members,
+          voiceStates,
           tickets,
           openTicketsCount,
           moderationCases,
@@ -1134,6 +1317,47 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         return Response.json({ ok: true, ticket: updated, openCount });
       }
 
+      // 0e-quater-bis. API Dashboard : Vérification hiérarchie des rôles pour la modal d'installation
+      const setupCheckMatch = pathname.match(
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/setup-check$/,
+      );
+      if (req.method === "GET" && setupCheckMatch) {
+        const guildId = setupCheckMatch[1];
+        const session = await getActiveSession(req);
+        if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session.guilds.some((g) => g.id === guildId)) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const cfg = await store.getGuildConfig(guildId);
+        const requestedStaffRoleId = url.searchParams.get("staffRoleId")?.trim() ||
+          cfg.staffRoleId;
+        if (discordApi?.fetchGuildRoleHierarchy && deps.discordClientId) {
+          const hierarchy = await discordApi.fetchGuildRoleHierarchy(
+            guildId,
+            deps.discordClientId,
+          );
+          if (hierarchy) {
+            const staffRole = requestedStaffRoleId
+              ? hierarchy.roles.find((r) => r.id === requestedStaffRoleId)
+              : undefined;
+            const isValid = !staffRole ||
+              hierarchy.botHighestPosition > (staffRole.position ?? 0);
+            return Response.json({
+              checked: true,
+              isValid,
+              botHighestPosition: hierarchy.botHighestPosition,
+              staffRolePosition: staffRole?.position,
+              staffRoleName: staffRole?.name,
+            });
+          }
+        }
+        return Response.json({
+          checked: false,
+          isValid: true,
+          botHighestPosition: 0,
+        });
+      }
+
       // 0e-quinquies. API Dashboard : Assistant Première Installation (Hiérarchie + Permissions Salons)
       const setupServerMatch = pathname.match(
         /^\/api\/dashboard\/guilds\/([0-9]+)\/setup-server$/,
@@ -1145,12 +1369,42 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         if (!session.guilds.some((g) => g.id === guildId)) {
           return Response.json({ error: "Forbidden" }, { status: 403 });
         }
-        const body = (await req.json().catch(() => null)) as { csrfToken?: string } | null;
+        const body = (await req.json().catch(() => null)) as {
+          csrfToken?: string;
+          staffRoleId?: string;
+          verifiedRoleId?: string;
+          quarantineRoleId?: string;
+          modLogChannelId?: string;
+          verificationChannelId?: string;
+          ticketLogChannelId?: string;
+        } | null;
         if (!body || body.csrfToken !== session.csrfToken) {
           return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
         }
 
-        const cfg = await store.getGuildConfig(guildId);
+        const setupPatch: Record<string, string> = {};
+        if (typeof body.staffRoleId === "string" && body.staffRoleId.trim()) {
+          setupPatch.staffRoleId = body.staffRoleId.trim();
+        }
+        if (typeof body.verifiedRoleId === "string" && body.verifiedRoleId.trim()) {
+          setupPatch.verifiedRoleId = body.verifiedRoleId.trim();
+        }
+        if (typeof body.quarantineRoleId === "string" && body.quarantineRoleId.trim()) {
+          setupPatch.quarantineRoleId = body.quarantineRoleId.trim();
+        }
+        if (typeof body.modLogChannelId === "string" && body.modLogChannelId.trim()) {
+          setupPatch.modLogChannelId = body.modLogChannelId.trim();
+        }
+        if (typeof body.verificationChannelId === "string" && body.verificationChannelId.trim()) {
+          setupPatch.verificationChannelId = body.verificationChannelId.trim();
+        }
+        if (typeof body.ticketLogChannelId === "string" && body.ticketLogChannelId.trim()) {
+          setupPatch.ticketLogChannelId = body.ticketLogChannelId.trim();
+        }
+
+        const cfg = Object.keys(setupPatch).length > 0
+          ? await store.upsertGuildConfig(guildId, setupPatch)
+          : await store.getGuildConfig(guildId);
         if (discordApi?.fetchGuildRoleHierarchy && deps.discordClientId) {
           const hierarchy = await discordApi.fetchGuildRoleHierarchy(
             guildId,
@@ -1234,6 +1488,12 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         }
 
         await store.upsertGuildConfig(guildId, { initialSetupCompleted: true });
+        guildMetaCache.delete(guildId);
+        await bus.publishEvent({
+          type: "dashboard.sync",
+          guildId,
+          scope: "config",
+        }).catch(() => {});
         return Response.json({
           ok: true,
           applied,
@@ -1404,6 +1664,21 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         return Response.json({ ok: true });
       }
 
+      // 0b-bis. Sondages Publics : Flux SSE + Endpoint Live ETag
+      if (req.method === "GET" && pathname === "/api/polls/events") {
+        return await createSseStreamResponse(req, (push) => {
+          ssePollClients.add(push);
+          return () => {
+            ssePollClients.delete(push);
+          };
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/polls/live") {
+        const polls = await store.listPolls({ publicOnly: true });
+        return jsonWithEtag(req, { polls });
+      }
+
       // 0e-octies. API Dashboard : Flux SSE temps réel (Server-Sent Events)
       const sseMatch = pathname.match(/^\/api\/dashboard\/guilds\/([0-9]+)\/events$/);
       if (req.method === "GET" && sseMatch) {
@@ -1414,75 +1689,31 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           return new Response("Forbidden", { status: 403 });
         }
 
-        await ensureSseSubscription();
-        const encoder = new TextEncoder();
-        let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-        let pushClient: ((frame: string) => void) | undefined;
+        const existingClients = sseClientsByGuild.get(guildId);
+        if (existingClients && existingClients.size >= MAX_SSE_CLIENTS_PER_GUILD) {
+          return new Response("Too many active SSE streams for this guild", { status: 429 });
+        }
 
-        const cleanup = () => {
-          if (heartbeatTimer !== undefined) {
-            clearInterval(heartbeatTimer);
-            heartbeatTimer = undefined;
+        return await createSseStreamResponse(req, (push) => {
+          let set = sseClientsByGuild.get(guildId);
+          if (!set) {
+            set = new Set();
+            sseClientsByGuild.set(guildId, set);
           }
-          if (pushClient) {
-            const set = sseClientsByGuild.get(guildId);
-            if (set) {
-              set.delete(pushClient);
-              if (set.size === 0) sseClientsByGuild.delete(guildId);
+          set.add(push);
+          return () => {
+            const current = sseClientsByGuild.get(guildId);
+            if (current) {
+              current.delete(push);
+              if (current.size === 0) sseClientsByGuild.delete(guildId);
             }
-            pushClient = undefined;
-          }
-        };
-
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            pushClient = (frame: string) => {
-              controller.enqueue(encoder.encode(frame));
-            };
-            let set = sseClientsByGuild.get(guildId);
-            if (!set) {
-              set = new Set();
-              sseClientsByGuild.set(guildId, set);
-            }
-            set.add(pushClient);
-            controller.enqueue(encoder.encode(`event: connected\ndata: {"ok":true}\n\n`));
-
-            heartbeatTimer = setInterval(() => {
-              try {
-                controller.enqueue(encoder.encode(`: ping\n\n`));
-              } catch {
-                cleanup();
-              }
-            }, 25_000);
-
-            req.signal.addEventListener("abort", () => {
-              cleanup();
-              try {
-                controller.close();
-              } catch {
-                // Déjà fermé
-              }
-            });
-          },
-          cancel() {
-            cleanup();
-          },
-        });
-
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/event-stream; charset=utf-8",
-            "Cache-Control": "no-cache, no-transform",
-            Connection: "keep-alive",
-            "X-Accel-Buffering": "no",
-          },
+          };
         });
       }
 
       // 0e-nonies. API Dashboard : Endpoints d'Islands légers avec ETag / 304 Not Modified
       const islandMatch = pathname.match(
-        /^\/api\/dashboard\/guilds\/([0-9]+)\/islands\/(overview|tickets|moderation)$/,
+        /^\/api\/dashboard\/guilds\/([0-9]+)\/islands\/(overview|tickets|moderation|config)$/,
       );
       if (req.method === "GET" && islandMatch) {
         const [, guildId, scope] = islandMatch;
@@ -1492,24 +1723,52 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           return Response.json({ error: "Forbidden" }, { status: 403 });
         }
 
+        if (scope === "config") {
+          const config = await store.getGuildConfig(guildId);
+          return jsonWithEtag(req, { config });
+        }
+
         if (scope === "overview") {
-          const [meta, presences] = await Promise.all([
+          const [meta, presences, voiceStates] = await Promise.all([
             getCachedGuildMeta(guildId),
             bus.getGuildPresences(guildId),
+            bus.getGuildVoiceStates(guildId),
           ]);
           const members = meta.members.map((m) => ({
             id: m.id,
+            displayName: m.displayName,
+            avatarUrl: m.avatarUrl,
             status: presences[m.id] ?? m.status ?? "offline",
           }));
+          const memberById = new Map(members.map((m) => [m.id, m]));
+          const voiceMembersByChannel: Record<
+            string,
+            Array<{ id: string; displayName: string; avatarUrl?: string }>
+          > = {};
+          for (const [uid, vcId] of Object.entries(voiceStates)) {
+            if (!vcId) continue;
+            const m = memberById.get(uid);
+            const list = voiceMembersByChannel[vcId] ?? [];
+            list.push({
+              id: uid,
+              displayName: m?.displayName ?? uid,
+              avatarUrl: m?.avatarUrl,
+            });
+            voiceMembersByChannel[vcId] = list;
+          }
           const trackedOnline = members.filter((m) => m.status !== "offline").length;
           const totalMembers = meta.overview?.approximateMemberCount ?? members.length;
-          const onlineCount = meta.overview?.approximatePresenceCount ?? trackedOnline;
+          const onlineCount = Math.max(
+            trackedOnline,
+            meta.overview?.approximatePresenceCount ?? 0,
+          );
           const offlineCount = Math.max(0, totalMembers - onlineCount);
           return jsonWithEtag(req, {
             totalMembers,
             onlineCount,
             offlineCount,
             presences: Object.fromEntries(members.map((m) => [m.id, m.status])),
+            voiceMembersByChannel,
           });
         }
 
@@ -1888,6 +2147,9 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         const sigHeader = req.headers.get("x-hub-signature-256") ??
           req.headers.get("x-sentinel-signature") ?? "";
         const rawBody = await req.text();
+        if (new TextEncoder().encode(rawBody).length > 262_144) {
+          return Response.json({ error: "Payload too large" }, { status: 413 });
+        }
 
         const validSig = sigHeader
           ? await verifyHmacSha256Hex(newsWebhookSecret, rawBody, sigHeader)
@@ -1965,5 +2227,32 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         500,
       );
     }
+  };
+
+  return async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    const baseUrl = resolveBaseUrl(url);
+    const allowedOrigins = resolveAllowedOrigins(baseUrl);
+
+    if (req.method === "OPTIONS") {
+      const origin = req.headers.get("origin");
+      if (origin && !allowedOrigins.has(origin)) {
+        return new Response("CORS origin denied", { status: 403 });
+      }
+      const preflightHeaders = new Headers({
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+        "Access-Control-Max-Age": "600",
+        "Vary": "Origin",
+      });
+      if (origin) {
+        preflightHeaders.set("Access-Control-Allow-Origin", origin);
+        preflightHeaders.set("Access-Control-Allow-Credentials", "true");
+      }
+      return new Response(null, { status: 204, headers: preflightHeaders });
+    }
+
+    const res = await handleRequest(req);
+    return applySecurityAndCorsHeaders(req, res, allowedOrigins);
   };
 }

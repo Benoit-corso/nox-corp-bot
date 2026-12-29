@@ -146,3 +146,30 @@ consigné conformément au protocole d'apprentissage.
   constructeur d'embeds avec aperçu temps réel, refonte Material Design Outlined + DA Nox Corp du
   moteur `Trigger → Action`, et validation complète (`81 passed | 0 failed`, `fmt:check`, `lint`,
   `check` verts).
+
+---
+
+## [2026-12-29T14:00:00+01:00] Cycle PRAR #5 — Preact Islands (Phases 1 & 2), Durcissement Gateway/CORS/SSE/Redis, Nouveaux Déclencheurs & Setup Wizard Obligatoire
+
+### 1. Perceive & Reason
+
+- **Hydratation Preact Islands** : séparer strictement `apps/portal/src/client/` (navigateur pur,
+  zéro import serveur `postgres`/`ioredis`) permet à `deno bundle --platform browser` de produire un
+  bundle léger (`32.89KB`) tout en conservant le rendu SSR isomorphe dans `dashboard.tsx`.
+- **Stabilité Temps Réel & Sécurité** :
+  - `RedisCoordBus` doit utiliser `maxRetriesPerRequest: null` sur le client Pub/Sub `#sub` et un
+    ré-abonnement sur `ready` pour survivre aux redémarrages Redis sans erreur non gérée.
+  - Les endpoints Discord (`/api/discord/interactions`, `/api/discord/webhooks`) doivent valider la
+    fenêtre temporelle `x-signature-timestamp` (±300s) en plus de la signature Ed25519 pour bloquer
+    le replay, et `createPortalHandler` doit appliquer un contrôle CORS strict et des en-têtes
+    défensifs.
+- **Première Installation Obligatoire** : remplacer le bandeau informatif par une modal bloquante
+  (`data-mandatory="1"`) en 4 étapes garantit la configuration du rôle Staff et de la hiérarchie
+  avant toute administration.
+
+### 2. Act & Refine
+
+- Extraction des îlots `LiveStatusPill`, `OverviewIsland`, `TicketsIsland` et `ModerationIsland`,
+  ajout des déclencheurs `member_leave`, `voice_leave`, `ticket_closed`, `caps_flood` et
+  `attachment_flood`, sidebar d'aide droite, modal d'installation obligatoire, et validation
+  complète (`deno task build:islands`, `fmt:check`, `lint`, `check`, `89 passed | 0 failed`).

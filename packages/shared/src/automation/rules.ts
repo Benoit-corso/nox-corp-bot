@@ -8,12 +8,17 @@ export type RuleTriggerType =
   | "spam_repeat_strikes"
   | "mention_flood"
   | "link_flood"
+  | "caps_flood"
+  | "attachment_flood"
   | "warn_threshold"
   | "invite_link"
   | "member_join"
   | "member_join_suspect"
+  | "member_leave"
   | "ticket_opened"
-  | "voice_join";
+  | "ticket_closed"
+  | "voice_join"
+  | "voice_leave";
 
 export type RuleActionType =
   | "delete_warn"
@@ -43,8 +48,11 @@ export function triggerUsesThreshold(trigger: RuleTriggerType): boolean {
   return (
     trigger !== "member_join" &&
     trigger !== "member_join_suspect" &&
+    trigger !== "member_leave" &&
     trigger !== "ticket_opened" &&
-    trigger !== "voice_join"
+    trigger !== "ticket_closed" &&
+    trigger !== "voice_join" &&
+    trigger !== "voice_leave"
   );
 }
 
@@ -54,6 +62,7 @@ export function triggerUsesWindow(trigger: RuleTriggerType): boolean {
     trigger === "spam_repeat_strikes" ||
     trigger === "mention_flood" ||
     trigger === "link_flood" ||
+    trigger === "attachment_flood" ||
     trigger === "invite_link"
   );
 }
@@ -89,12 +98,17 @@ const VALID_TRIGGER_TYPES = new Set<RuleTriggerType>([
   "spam_repeat_strikes",
   "mention_flood",
   "link_flood",
+  "caps_flood",
+  "attachment_flood",
   "warn_threshold",
   "invite_link",
   "member_join",
   "member_join_suspect",
+  "member_leave",
   "ticket_opened",
+  "ticket_closed",
   "voice_join",
+  "voice_leave",
 ]);
 
 const VALID_ACTION_TYPES = new Set<RuleActionType>([

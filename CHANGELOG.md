@@ -4,6 +4,31 @@ Toutes les modifications notables de ce projet sont documentées dans ce fichier
 sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère au
 [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.5.0] - 2026-12-29
+
+### Ajouté
+
+- **Architecture Preact Islands (Phases 1 & 2)** : bundle client `deno task build:islands`
+  (`apps/portal/static/islands/dashboard.js`), signaux réactifs (`signal` / `useSignalValue`),
+  `GuildRealtimeStore` et îlots isomorphes SSR + hydratés (`LiveStatusPill`, `OverviewIsland`,
+  `TicketsIsland`, `ModerationIsland`) avec endpoints ETag `304` et flux SSE.
+- **Sécurisation Gateway, Webhooks, CORS & Caches** :
+  - Gateway Discord : synchronisation unique des commandes Slash au démarrage (`commandsSynced`),
+    handler `guildMemberRemove` et purge mémoire sur `guildDelete`.
+  - Middleware CORS strict (`PORTAL_BASE_URL` + `CORS_ALLOWED_ORIGINS`) et en-têtes de sécurité
+    (`nosniff`, `DENY`, `Referrer-Policy`, `Vary: Origin`).
+  - Protection anti-replay Ed25519 (±300s) sur `/api/discord/interactions` et
+    `/api/discord/webhooks`, et limite de payload (256 KiB) sur `/api/webhooks/news/:sourceKey`.
+  - Résilience Redis Pub/Sub (`retryStrategy`, `maxRetriesPerRequest: null`, ré-abonnement `ready`),
+    caches L1 bornés avec déduplication anti-stampede (`inFlightGuildMeta`), et resynchronisation
+    SSE automatique après reconnexion.
+- **Nouveaux Déclencheurs & Sidebar d'Aide** : ajout de `member_leave`, `voice_leave`,
+  `ticket_closed`, `caps_flood` et `attachment_flood`, regroupement par `<optgroup>` et tiroir
+  d'aide escamotable à droite (variables copiables, constantes, guide).
+- **Modal Obligatoire de Première Installation** : assistant bloquant en 4 étapes (Hiérarchie via
+  `GET /setup-check`, Rôles, Salons, Validation via `POST /setup-server`) tant que
+  `initialSetupCompleted` est faux.
+
 ## [0.4.0] - 2026-12-28
 
 ### Ajouté

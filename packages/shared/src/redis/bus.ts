@@ -203,6 +203,10 @@ export interface RuntimeCoordBus {
   ): Promise<void>;
   getGuildPresences(guildId: string): Promise<Record<string, GuildPresenceStatus>>;
 
+  setGuildVoiceStates(guildId: string, voiceStates: Record<string, string>): Promise<void>;
+  updateGuildVoiceState(guildId: string, userId: string, channelId?: string): Promise<void>;
+  getGuildVoiceStates(guildId: string): Promise<Record<string, string>>;
+
   publishEvent(event: SentinelEvent): Promise<void>;
   subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void>;
   close(): Promise<void>;
@@ -227,6 +231,7 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
   readonly #mediaCards = new Map<string, { data: SocialCardPayload; exp: number }>();
   #xApiTokenState?: XApiTokenState;
   readonly #guildPresences = new Map<string, Map<string, GuildPresenceStatus>>();
+  readonly #guildVoiceStates = new Map<string, Map<string, string>>();
   readonly #subscribers: Array<(event: SentinelEvent) => Promise<void> | void> = [];
 
   ping(): Promise<boolean> {
@@ -548,6 +553,35 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
     return Promise.resolve(Object.fromEntries(map.entries()));
   }
 
+  setGuildVoiceStates(guildId: string, voiceStates: Record<string, string>): Promise<void> {
+    const map = new Map<string, string>();
+    for (const [uid, chId] of Object.entries(voiceStates)) {
+      if (chId) map.set(uid, chId);
+    }
+    this.#guildVoiceStates.set(guildId, map);
+    return Promise.resolve();
+  }
+
+  updateGuildVoiceState(guildId: string, userId: string, channelId?: string): Promise<void> {
+    let map = this.#guildVoiceStates.get(guildId);
+    if (!map) {
+      map = new Map<string, string>();
+      this.#guildVoiceStates.set(guildId, map);
+    }
+    if (!channelId) {
+      map.delete(userId);
+    } else {
+      map.set(userId, channelId);
+    }
+    return Promise.resolve();
+  }
+
+  getGuildVoiceStates(guildId: string): Promise<Record<string, string>> {
+    const map = this.#guildVoiceStates.get(guildId);
+    if (!map) return Promise.resolve({});
+    return Promise.resolve(Object.fromEntries(map.entries()));
+  }
+
   async publishEvent(event: SentinelEvent): Promise<void> {
     for (const sub of this.#subscribers) {
       await sub(event);
@@ -574,7 +608,14 @@ export class RedisCoordBus implements RuntimeCoordBus {
   #sub?: Redis;
 
   constructor(redisUrl: string) {
-    this.#cmd = new Redis(redisUrl, { maxRetriesPerRequest: 3 });
+    this.#cmd = new Redis(redisUrl, {
+      maxRetriesPerRequest: 3,
+      retryStrategy: (times: number) => Math.min(times * 250, 5_000),
+      reconnectOnError: () => true,
+    });
+    this.#cmd.on("error", (err: Error) => {
+      console.error("Redis command client error:", err.message);
+    });
   }
 
   async ping(): Promise<boolean> {
@@ -886,6 +927,7 @@ export class RedisCoordBus implements RuntimeCoordBus {
     const keysToDelete: string[] = [
       `sentinel:raid_joins:${guildId}`,
       `sentinel:presences:${guildId}`,
+      `sentinel:voice_states:${guildId}`,
     ];
 
     let cursor = "0";
@@ -1001,13 +1043,57 @@ export class RedisCoordBus implements RuntimeCoordBus {
     return out;
   }
 
+  async setGuildVoiceStates(
+    guildId: string,
+    voiceStates: Record<string, string>,
+  ): Promise<void> {
+    const key = `sentinel:voice_states:${guildId}`;
+    await this.#cmd.del(key);
+    const entries = Object.entries(voiceStates).filter(([, ch]) => Boolean(ch));
+    if (entries.length > 0) {
+      const args: string[] = [];
+      for (const [uid, ch] of entries) {
+        args.push(uid, ch);
+      }
+      await this.#cmd.hset(key, ...args);
+      await this.#cmd.expire(key, 86400);
+    }
+  }
+
+  async updateGuildVoiceState(
+    guildId: string,
+    userId: string,
+    channelId?: string,
+  ): Promise<void> {
+    const key = `sentinel:voice_states:${guildId}`;
+    if (!channelId) {
+      await this.#cmd.hdel(key, userId);
+    } else {
+      await this.#cmd.hset(key, userId, channelId);
+      await this.#cmd.expire(key, 86400);
+    }
+  }
+
+  async getGuildVoiceStates(guildId: string): Promise<Record<string, string>> {
+    return await this.#cmd.hgetall(`sentinel:voice_states:${guildId}`);
+  }
+
   async publishEvent(event: SentinelEvent): Promise<void> {
     await this.#cmd.publish(EVENTS_CHANNEL, JSON.stringify(event));
   }
 
   async subscribeEvents(handler: (event: SentinelEvent) => Promise<void> | void): Promise<void> {
     if (!this.#sub) {
-      this.#sub = this.#cmd.duplicate();
+      this.#sub = this.#cmd.duplicate({
+        maxRetriesPerRequest: null,
+        retryStrategy: (times: number) => Math.min(times * 250, 5_000),
+      });
+      this.#sub.on("error", (err: Error) => {
+        console.error("Redis subscriber client error:", err.message);
+      });
+      this.#sub.on("ready", () => {
+        void this.#sub?.subscribe(EVENTS_CHANNEL).catch(() => {});
+      });
       await this.#sub.subscribe(EVENTS_CHANNEL);
     }
     this.#sub.on("message", (channel, message) => {

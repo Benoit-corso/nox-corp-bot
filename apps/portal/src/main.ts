@@ -51,6 +51,7 @@ if (import.meta.main) {
     discordInviteUrl: config.discordInviteUrl || undefined,
     discordApi,
     botOwnerDiscordId: config.botOwnerDiscordId,
+    corsAllowedOrigins: config.corsAllowedOrigins,
   });
 
   const server = Deno.serve(

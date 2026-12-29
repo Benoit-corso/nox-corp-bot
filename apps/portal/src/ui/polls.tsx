@@ -26,12 +26,20 @@ function PollCard(props: {
     );
 
   return (
-    <article class="nox-card" style="display:flex;flex-direction:column;gap:1rem;">
+    <article
+      class="nox-card"
+      data-poll-card-id={poll.id}
+      style="display:flex;flex-direction:column;gap:1rem;"
+    >
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
         <div style="space-y:0.25rem;">
           <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.4rem;">
             {statusBadge}
-            <span class="nox-mono" style="font-size:0.75rem;color:var(--nox-text-muted);">
+            <span
+              class="nox-mono"
+              data-poll-meta={poll.id}
+              style="font-size:0.75rem;color:var(--nox-text-muted);"
+            >
               {poll.totalVotes} vote(s) · {poll.guildCount} communauté(s)
             </span>
           </div>
@@ -57,11 +65,18 @@ function PollCard(props: {
           const cnt = poll.counts[idx] ?? 0;
           const pct = poll.totalVotes > 0 ? Math.round((cnt / poll.totalVotes) * 100) : 0;
           return (
-            <div key={idx} style="display:flex;flex-direction:column;gap:0.35rem;">
+            <div
+              key={idx}
+              data-poll-opt-index={String(idx)}
+              style="display:flex;flex-direction:column;gap:0.35rem;"
+            >
               <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;font-size:0.875rem;">
                 <span style="font-weight:600;">{opt}</span>
                 <div style="display:flex;align-items:center;gap:0.6rem;">
-                  <span class="nox-mono" style="font-size:0.78rem;color:var(--nox-text-secondary);">
+                  <span
+                    class="nox-mono poll-opt-stats"
+                    style="font-size:0.78rem;color:var(--nox-text-secondary);"
+                  >
                     {pct}% ({cnt})
                   </span>
                   {isActive && session && (
@@ -259,7 +274,7 @@ export function renderPollsPage(params: {
       });
       if (res.ok) {
         window.noxToast('Vote enregistré et synchronisé !');
-        setTimeout(function() { location.reload(); }, 600);
+        refreshPollsLive(true);
       } else {
         window.noxToast('Impossible d\\'enregistrer le vote.', 'error');
       }
@@ -324,6 +339,46 @@ export function renderPollsPage(params: {
         var err = await res.json().catch(function() { return {}; });
         window.noxToast(err.error || 'Erreur lors de la création du sondage.', 'error');
       }
+    });
+  }
+
+  var pollsEtag = '';
+  async function refreshPollsLive(force) {
+    var headers = {};
+    if (!force && pollsEtag) headers['If-None-Match'] = pollsEtag;
+    try {
+      var res = await fetch('/api/polls/live', { headers: headers });
+      if (res.status === 304 || !res.ok) return;
+      var newEtag = res.headers.get('ETag');
+      if (newEtag) pollsEtag = newEtag;
+      var json = await res.json();
+      var pollsList = Array.isArray(json.polls) ? json.polls : [];
+      pollsList.forEach(function(p) {
+        var card = document.querySelector('[data-poll-card-id="' + p.id + '"]');
+        if (!card) return;
+        var meta = card.querySelector('[data-poll-meta="' + p.id + '"]');
+        if (meta) {
+          meta.textContent = p.totalVotes + ' vote(s) · ' + p.guildCount + ' communauté(s)';
+        }
+        (p.counts || []).forEach(function(cnt, idx) {
+          var optEl = card.querySelector('[data-poll-opt-index="' + idx + '"]');
+          if (!optEl) return;
+          var pct = p.totalVotes > 0 ? Math.round((cnt / p.totalVotes) * 100) : 0;
+          var statEl = optEl.querySelector('.poll-opt-stats');
+          if (statEl) statEl.textContent = pct + '% (' + cnt + ')';
+          var barEl = optEl.querySelector('.nox-poll-bar-fill');
+          if (barEl) barEl.style.width = pct + '%';
+        });
+      });
+    } catch {
+      // Ignore network hiccups
+    }
+  }
+
+  if (typeof EventSource !== 'undefined') {
+    var pollEs = new EventSource('/api/polls/events');
+    pollEs.addEventListener('poll_sync', function() {
+      if (!document.hidden) refreshPollsLive(false);
     });
   }
 })();

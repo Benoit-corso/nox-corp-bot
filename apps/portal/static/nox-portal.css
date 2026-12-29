@@ -762,10 +762,27 @@ a {
 }
 
 .nox-cat-group {
-  border: 1px solid var(--nox-border);
-  border-radius: 6px;
-  background: var(--nox-bg-elevated);
-  padding: 0.65rem 0.75rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.25rem 0;
+}
+
+.nox-voice-members {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-left: 1.55rem;
+  margin-top: 0.15rem;
+}
+
+.nox-voice-member-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.77rem;
+  color: var(--nox-text-secondary);
+  padding: 0.12rem 0.25rem;
 }
 
 .nox-cat-title {
@@ -1133,4 +1150,133 @@ a {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+/* ==========================================================================
+   Sidebar d'Aide droite (Variables, Constantes & Guide)
+   ========================================================================== */
+.nox-help-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 880;
+  background: rgba(7, 7, 9, 0.55);
+  display: none;
+}
+.nox-help-drawer-backdrop.is-open {
+  display: block;
+}
+
+.nox-help-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 92vw);
+  z-index: 890;
+  background: var(--nox-bg-surface);
+  border-left: 1px solid var(--nox-border-strong);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+}
+.nox-help-drawer.is-open {
+  transform: translateX(0);
+}
+
+.nox-help-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid var(--nox-border);
+}
+
+.nox-help-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem 1.15rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.nox-help-var-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  border-radius: 7px;
+  border: 1px solid var(--nox-border);
+  background: var(--nox-bg-elevated);
+  color: var(--nox-text-primary);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.nox-help-var-btn:hover {
+  border-color: var(--nox-accent-amber-border);
+  background: var(--nox-accent-amber-soft);
+}
+
+/* ==========================================================================
+   Modal Obligatoire de Première Installation (Setup Wizard)
+   ========================================================================== */
+.nox-setup-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(7, 7, 9, 0.86);
+  backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.nox-setup-modal-backdrop.is-open {
+  display: flex;
+}
+
+.nox-setup-modal {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--nox-bg-surface);
+  border: 1px solid var(--nox-border-strong);
+  border-radius: 12px;
+  padding: 1.35rem 1.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.nox-wizard-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+}
+
+.nox-wizard-step {
+  padding: 0.45rem 0.55rem;
+  border-radius: 7px;
+  border: 1px solid var(--nox-border);
+  background: var(--nox-bg-elevated);
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--nox-text-muted);
+  text-align: center;
+}
+.nox-wizard-step.is-active {
+  border-color: var(--nox-accent-amber-border);
+  background: var(--nox-accent-amber-soft);
+  color: var(--nox-accent-amber);
+}
+.nox-wizard-step.is-done {
+  border-color: var(--nox-accent-sage-border);
+  color: var(--nox-accent-sage);
 }

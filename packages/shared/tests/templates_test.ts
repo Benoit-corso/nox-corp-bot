@@ -29,8 +29,8 @@ Deno.test("templates - renderTemplate replaces double-brace variables and legacy
     "⚠️ <@123> (Nox) dans <#456> sur Nox Corp : 7 msgs -> 5m [Anti-Spam Niveau 1]",
   );
 
-  const legacy = renderTemplate("🔊 Salon de {user}", { user: "Nox" });
-  assertEquals(legacy, "🔊 Salon de Nox");
+  const legacy = renderTemplate("Salon de {user}", { user: "Nox" });
+  assertEquals(legacy, "Salon de Nox");
 });
 
 Deno.test("automation - sanitizeAutomationRules validates chained rules and clamps values", () => {
@@ -130,4 +130,50 @@ Deno.test("automation - sanitizeAutomationRules validates chained rules and clam
   assertEquals(multiEvents[1].trigger.type, "ticket_opened");
   assertEquals(multiEvents[2].trigger.type, "voice_join");
   assertEquals(sanitizeAutomationRules([]), []);
+
+  const newTriggers = sanitizeAutomationRules([
+    {
+      id: "leave_log",
+      name: "Départ",
+      enabled: true,
+      trigger: { type: "member_leave", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", targetChannelId: "chan_logs" },
+    },
+    {
+      id: "v_leave",
+      name: "Sortie vocal",
+      enabled: true,
+      trigger: { type: "voice_leave", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", targetChannelId: "chan_logs" },
+    },
+    {
+      id: "t_close",
+      name: "Ticket fermé",
+      enabled: true,
+      trigger: { type: "ticket_closed", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", targetChannelId: "chan_logs" },
+    },
+    {
+      id: "caps",
+      name: "Majuscules",
+      enabled: true,
+      trigger: { type: "caps_flood", threshold: 75, windowSeconds: 10 },
+      action: { type: "delete_warn" },
+    },
+    {
+      id: "atts",
+      name: "Pièces jointes",
+      enabled: true,
+      trigger: { type: "attachment_flood", threshold: 3, windowSeconds: 10 },
+      action: { type: "timeout", value: 60 },
+    },
+  ]);
+  assertEquals(newTriggers.length, 5);
+  assertEquals(triggerUsesThreshold("member_leave"), false);
+  assertEquals(triggerUsesThreshold("voice_leave"), false);
+  assertEquals(triggerUsesThreshold("ticket_closed"), false);
+  assertEquals(triggerUsesThreshold("caps_flood"), true);
+  assertEquals(triggerUsesThreshold("attachment_flood"), true);
+  assertEquals(triggerUsesWindow("attachment_flood"), true);
+  assertEquals(triggerUsesWindow("caps_flood"), false);
 });

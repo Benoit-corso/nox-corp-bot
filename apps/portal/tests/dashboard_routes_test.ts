@@ -460,13 +460,16 @@ Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519
     return bytesToHex(sig);
   }
 
+  const nowTs = String(Math.floor(Date.now() / 1000));
+  const nowTs2 = String(Math.floor(Date.now() / 1000) + 1);
+
   // 1. Interactions invalid signature -> 401
   const badInter = await handler(
     new Request("https://discord.nox-corp.net/api/discord/interactions", {
       method: "POST",
       headers: {
         "x-signature-ed25519": "00".repeat(64),
-        "x-signature-timestamp": "1735390000",
+        "x-signature-timestamp": nowTs,
       },
       body: JSON.stringify({ type: 1 }),
     }),
@@ -475,13 +478,13 @@ Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519
 
   // 2. Interactions valid PING -> 200 { type: 1 }
   const pingBody = JSON.stringify({ type: 1 });
-  const pingSig = await signReq("1735390000", pingBody);
+  const pingSig = await signReq(nowTs, pingBody);
   const okInter = await handler(
     new Request("https://discord.nox-corp.net/api/discord/interactions", {
       method: "POST",
       headers: {
         "x-signature-ed25519": pingSig,
-        "x-signature-timestamp": "1735390000",
+        "x-signature-timestamp": nowTs,
         "content-type": "application/json",
       },
       body: pingBody,
@@ -496,7 +499,7 @@ Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519
       method: "POST",
       headers: {
         "x-signature-ed25519": "00".repeat(64),
-        "x-signature-timestamp": "1735390001",
+        "x-signature-timestamp": nowTs2,
       },
       body: JSON.stringify({ type: 0 }),
     }),
@@ -505,13 +508,13 @@ Deno.test("dashboard - Discord Interactions & Webhooks endpoints enforce Ed25519
 
   // 4. Webhooks valid PING -> 204
   const whBody = JSON.stringify({ version: 1, type: 0 });
-  const whSig = await signReq("1735390001", whBody);
+  const whSig = await signReq(nowTs2, whBody);
   const okWh = await handler(
     new Request("https://discord.nox-corp.net/api/discord/webhooks", {
       method: "POST",
       headers: {
         "x-signature-ed25519": whSig,
-        "x-signature-timestamp": "1735390001",
+        "x-signature-timestamp": nowTs2,
         "content-type": "application/json",
       },
       body: whBody,
@@ -867,6 +870,7 @@ Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync s
     reason: "Test SSE",
   });
   await bus.updateGuildMemberPresence("111111", "u1", "online");
+  await bus.updateGuildVoiceState("111111", "u1", "vc_1");
 
   let discordMemberCalls = 0;
   const handler = createPortalHandler({
@@ -883,12 +887,17 @@ Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync s
       fetchCurrentUser: () => Promise.resolve({ id: "u1", username: "Admin" }),
       fetchUserGuilds: () => Promise.resolve([]),
       checkBotInGuild: () => Promise.resolve(true),
-      fetchGuildChannels: () => Promise.resolve([{ id: "ch_t", name: "tickets", type: 0 }]),
+      fetchGuildChannels: () =>
+        Promise.resolve([
+          { id: "ch_t", name: "tickets", type: 0 },
+          { id: "vc_1", name: "Vocal Général", type: 2 },
+        ]),
       fetchGuildRoles: () => Promise.resolve([]),
       fetchGuildMembers: () => {
         discordMemberCalls++;
         return Promise.resolve([
           { id: "u1", username: "alice", displayName: "Alice", bot: false, roleIds: [] },
+          { id: "bot_1", username: "sentinel", displayName: "Sentinel", bot: true, roleIds: [] },
         ]);
       },
     },
@@ -912,6 +921,28 @@ Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync s
   assert(ovEtag);
   const ovJson = await ovRes.json();
   assertEquals(ovJson.onlineCount, 1);
+  assertEquals(ovJson.voiceMembersByChannel.vc_1.length, 1);
+  assertEquals(ovJson.voiceMembersByChannel.vc_1[0].displayName, "Alice");
+
+  // Overview SSR renders voice member under vc_1 and Bot pill using nox-role-pill
+  const ssrRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+    }),
+  );
+  assertEquals(ssrRes.status, 200);
+  const ssrHtml = await ssrRes.text();
+  assert(ssrHtml.includes('data-voice-channel-id="vc_1"'));
+  assert(ssrHtml.includes("Alice"));
+  assert(ssrHtml.includes('class="nox-role-pill"') && ssrHtml.includes(">Bot<"));
+  assert(ssrHtml.includes('id="__NOX_BOOTSTRAP__"'));
+  assert(ssrHtml.includes("/static/islands/dashboard.js"));
+
+  const bundleRes = await handler(
+    new Request("https://discord.nox-corp.net/static/islands/dashboard.js"),
+  );
+  assertEquals(bundleRes.status, 200);
+  assertEquals(bundleRes.headers.get("Content-Type"), "application/javascript; charset=utf-8");
 
   const ov304 = await handler(
     new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/overview", {
@@ -966,4 +997,190 @@ Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync s
 
   await reader.cancel();
   ac.abort();
+
+  // 4. Island config + ETag 304
+  const cfgRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/config", {
+      headers: { cookie: "sentinel_sid=sid_live" },
+    }),
+  );
+  assertEquals(cfgRes.status, 200);
+  const cfgEtag = cfgRes.headers.get("ETag");
+  assert(cfgEtag);
+  const cfg304 = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/111111/islands/config", {
+      headers: { cookie: "sentinel_sid=sid_live", "if-none-match": cfgEtag! },
+    }),
+  );
+  assertEquals(cfg304.status, 304);
+
+  // 5. Public Polls live ETag + SSE stream
+  await store.createPoll({
+    id: "poll_live_1",
+    slug: "poll-live-1",
+    title: "Sondage SSE",
+    description: "",
+    options: ["Oui", "Non"],
+    createdByUserId: "u1",
+    createdByUsername: "Admin",
+    isPublic: true,
+    status: "active",
+  });
+
+  const pollsLiveRes = await handler(new Request("https://discord.nox-corp.net/api/polls/live"));
+  assertEquals(pollsLiveRes.status, 200);
+  const pollsEtag = pollsLiveRes.headers.get("ETag");
+  assert(pollsEtag);
+  const polls304 = await handler(
+    new Request("https://discord.nox-corp.net/api/polls/live", {
+      headers: { "if-none-match": pollsEtag! },
+    }),
+  );
+  assertEquals(polls304.status, 304);
+
+  const pollAc = new AbortController();
+  const pollSseRes = await handler(
+    new Request("https://discord.nox-corp.net/api/polls/events", { signal: pollAc.signal }),
+  );
+  assertEquals(pollSseRes.status, 200);
+  const pReader = pollSseRes.body!.getReader();
+  const pFirst = await pReader.read();
+  assert(decoder.decode(pFirst.value).includes("event: connected"));
+
+  await bus.publishEvent({ type: "poll.updated", pollId: "poll_live_1" });
+  const pSync = await pReader.read();
+  const pSyncText = decoder.decode(pSync.value);
+  assert(pSyncText.includes("event: poll_sync"));
+  assert(pSyncText.includes('"pollId":"poll_live_1"'));
+
+  await pReader.cancel();
+  pollAc.abort();
+});
+
+Deno.test("portal/security - CORS, security headers, webhook replay/size limits, setup wizard & help drawer", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  await bus.saveDashboardSession("sid_sec", {
+    userId: "u_sec",
+    username: "SecAdmin",
+    csrfToken: "csrf_sec",
+    guilds: [{ id: "222222", name: "Sec Guild", permissions: "8", owner: true }],
+  });
+  await store.upsertGuildConfig("222222", { initialSetupCompleted: false });
+
+  const handler = createPortalHandler({
+    store,
+    bus,
+    registry: new OAuthProviderRegistry(),
+    oauthSybilPepper: "test-pepper-at-least-32-characters-long-1234",
+    newsWebhookSecret: "test-news-secret",
+    logger: new Logger("test", "error"),
+    portalBaseUrl: "https://discord.nox-corp.net",
+    discordPublicKey: "0".repeat(64),
+    discordClientId: "app_1",
+    corsAllowedOrigins: ["https://admin.nox-corp.net"],
+    discordApi: {
+      exchangeOAuthCode: () => Promise.reject(new Error("unused")),
+      fetchCurrentUser: () => Promise.reject(new Error("unused")),
+      fetchUserGuilds: () => Promise.reject(new Error("unused")),
+      checkBotInGuild: () => Promise.resolve(true),
+      fetchGuildChannels: () => Promise.resolve([{ id: "ch_1", name: "logs", type: 0 }]),
+      fetchGuildRoles: () =>
+        Promise.resolve([{ id: "r_staff", name: "Staff", position: 2, managed: false }]),
+      fetchGuildRoleHierarchy: () =>
+        Promise.resolve({
+          botHighestPosition: 5,
+          roles: [{ id: "r_staff", name: "Staff", position: 2, managed: false }],
+        }),
+    },
+  });
+
+  // 1. CORS OPTIONS preflight (allowed vs denied)
+  const optOk = await handler(
+    new Request("https://discord.nox-corp.net/api/polls/live", {
+      method: "OPTIONS",
+      headers: { Origin: "https://admin.nox-corp.net" },
+    }),
+  );
+  assertEquals(optOk.status, 204);
+  assertEquals(optOk.headers.get("Access-Control-Allow-Origin"), "https://admin.nox-corp.net");
+
+  const optDenied = await handler(
+    new Request("https://discord.nox-corp.net/api/polls/live", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+  );
+  assertEquals(optDenied.status, 403);
+
+  // 2. Security headers + Discord stale timestamp rejection
+  const staleTs = String(Math.floor(Date.now() / 1000) - 600);
+  const replayRes = await handler(
+    new Request("https://discord.nox-corp.net/api/discord/interactions", {
+      method: "POST",
+      headers: {
+        "x-signature-ed25519": "0".repeat(128),
+        "x-signature-timestamp": staleTs,
+      },
+      body: "{}",
+    }),
+  );
+  assertEquals(replayRes.status, 401);
+  assertEquals(replayRes.headers.get("X-Content-Type-Options"), "nosniff");
+  assertEquals(replayRes.headers.get("X-Frame-Options"), "DENY");
+
+  // 3. News webhook rejects oversized payloads (> 256 KiB)
+  const bigRes = await handler(
+    new Request("https://discord.nox-corp.net/api/webhooks/news/src1", {
+      method: "POST",
+      headers: { "x-hub-signature-256": "sha256=deadbeef" },
+      body: "a".repeat(270_000),
+    }),
+  );
+  assertEquals(bigRes.status, 413);
+
+  // 4. Dashboard renders mandatory setup modal & help drawer
+  const dashRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/222222", {
+      headers: { cookie: "sentinel_sid=sid_sec" },
+    }),
+  );
+  assertEquals(dashRes.status, 200);
+  const html = await dashRes.text();
+  assert(html.includes('id="nox-setup-modal-backdrop"'));
+  assert(html.includes('data-mandatory="1"'));
+  assert(html.includes('id="nox-help-drawer"'));
+  assert(html.includes('id="nox-help-toggle-btn"'));
+
+  // 5. Setup check & setup-server completion
+  const checkRes = await handler(
+    new Request(
+      "https://discord.nox-corp.net/api/dashboard/guilds/222222/setup-check?staffRoleId=r_staff",
+      { headers: { cookie: "sentinel_sid=sid_sec" } },
+    ),
+  );
+  assertEquals(checkRes.status, 200);
+  const checkJson = await checkRes.json();
+  assertEquals(checkJson.checked, true);
+  assertEquals(checkJson.isValid, true);
+
+  const setupRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/222222/setup-server", {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_sec",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        csrfToken: "csrf_sec",
+        staffRoleId: "r_staff",
+        modLogChannelId: "ch_1",
+      }),
+    }),
+  );
+  assertEquals(setupRes.status, 200);
+  const updatedCfg = await store.getGuildConfig("222222");
+  assertEquals(updatedCfg.initialSetupCompleted, true);
+  assertEquals(updatedCfg.staffRoleId, "r_staff");
+  assertEquals(updatedCfg.modLogChannelId, "ch_1");
 });

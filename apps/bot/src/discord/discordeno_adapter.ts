@@ -702,8 +702,16 @@ export function createSentinelDiscordenoBot(params: {
   } = params;
   const lastPresenceSyncByGuild = new Map<string, number>();
 
+  const normalizePresenceStatus = (rawStatus: unknown): GuildPresenceStatus => {
+    if (rawStatus === PresenceStatus.online || rawStatus === "online") return "online";
+    if (rawStatus === PresenceStatus.dnd || rawStatus === "dnd") return "dnd";
+    if (rawStatus === PresenceStatus.idle || rawStatus === "idle") return "idle";
+    return "offline";
+  };
+
   const voiceChannelByMember = new Map<string, string>();
   const knownGuildIds = new Set<string>();
+  let commandsSynced = false;
 
   const baseIntents = GatewayIntents.Guilds |
     GatewayIntents.GuildMembers |
@@ -717,6 +725,47 @@ export function createSentinelDiscordenoBot(params: {
     intents: enablePresenceIntent ? baseIntents | GatewayIntents.GuildPresences : baseIntents,
     desiredProperties: SENTINEL_DESIRED_PROPERTIES,
     events: {
+      raw: async (payload) => {
+        if (!bus || payload.t !== "GUILD_CREATE" || !payload.d) return;
+        try {
+          const d = payload.d as {
+            id?: string;
+            presences?: Array<{ user?: { id?: string }; status?: unknown }>;
+            voice_states?: Array<{ user_id?: string; channel_id?: string | null }>;
+          };
+          const guildId = d.id;
+          if (!guildId) return;
+
+          if (Array.isArray(d.presences)) {
+            const presencesMap: Record<string, GuildPresenceStatus> = {};
+            for (const p of d.presences) {
+              const uid = p.user?.id;
+              if (!uid) continue;
+              const st = normalizePresenceStatus(p.status);
+              if (st !== "offline") {
+                presencesMap[uid] = st;
+              }
+            }
+            await bus.setGuildPresences(guildId, presencesMap);
+          }
+
+          if (Array.isArray(d.voice_states)) {
+            const voiceMap: Record<string, string> = {};
+            for (const vs of d.voice_states) {
+              if (vs.user_id && vs.channel_id) {
+                voiceMap[vs.user_id] = vs.channel_id;
+                voiceChannelByMember.set(`${guildId}:${vs.user_id}`, vs.channel_id);
+              }
+            }
+            await bus.setGuildVoiceStates(guildId, voiceMap);
+          }
+
+          await bus.publishEvent({ type: "dashboard.sync", guildId, scope: "overview" });
+        } catch {
+          // Ne pas perturber le gateway si Redis est indisponible
+        }
+      },
+
       ready: async ({ shardId, user, guilds }) => {
         for (const gId of guilds) {
           knownGuildIds.add(gId.toString());
@@ -726,16 +775,47 @@ export function createSentinelDiscordenoBot(params: {
           botUser: user.username,
           guildCount: guilds.length,
         });
-        try {
-          if (devGuildId) {
-            await bot.helpers.upsertGuildApplicationCommands(devGuildId, SENTINEL_SLASH_COMMANDS);
-            logger.info("Synced Slash Commands to dev guild", { devGuildId });
-          } else {
-            await bot.helpers.upsertGlobalApplicationCommands(SENTINEL_SLASH_COMMANDS);
-            logger.info("Synced Global Slash Commands");
+        if (!commandsSynced) {
+          commandsSynced = true;
+          try {
+            if (devGuildId) {
+              await bot.helpers.upsertGuildApplicationCommands(devGuildId, SENTINEL_SLASH_COMMANDS);
+              logger.info("Synced Slash Commands to dev guild", { devGuildId });
+            } else {
+              await bot.helpers.upsertGlobalApplicationCommands(SENTINEL_SLASH_COMMANDS);
+              logger.info("Synced Global Slash Commands");
+            }
+          } catch (err) {
+            commandsSynced = false;
+            logger.error("Failed to sync Slash Commands", {
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
+        }
+      },
+
+      guildMemberRemove: async (user, guildId) => {
+        try {
+          const guildIdStr = guildId.toString();
+          const userId = user.id.toString();
+          const username = user.globalName ?? user.username;
+          voiceChannelByMember.delete(`${guildIdStr}:${userId}`);
+          if (bus) {
+            await bus.updateGuildMemberPresence(guildIdStr, userId, "offline").catch(() => {});
+            await bus.updateGuildVoiceState(guildIdStr, userId, undefined).catch(() => {});
+            await bus.publishEvent({
+              type: "dashboard.sync",
+              guildId: guildIdStr,
+              scope: "overview",
+            }).catch(() => {});
+          }
+          await engine.handleMemberLeave({
+            guildId: guildIdStr,
+            userId,
+            username,
+          });
         } catch (err) {
-          logger.error("Failed to sync Slash Commands", {
+          logger.error("Error in guildMemberRemove handler", {
             error: err instanceof Error ? err.message : String(err),
           });
         }
@@ -814,6 +894,15 @@ export function createSentinelDiscordenoBot(params: {
 
           if (oldChannelId === newChannelId) return;
 
+          if (bus) {
+            await bus.updateGuildVoiceState(guildId, userId, newChannelId).catch(() => {});
+            await bus.publishEvent({
+              type: "dashboard.sync",
+              guildId,
+              scope: "overview",
+            }).catch(() => {});
+          }
+
           const user = await bot.helpers.getUser(voiceState.userId).catch(() => undefined);
           const username = user?.globalName ?? user?.username ?? userId;
 
@@ -858,6 +947,13 @@ export function createSentinelDiscordenoBot(params: {
       guildDelete: async (id) => {
         const guildId = id.toString();
         knownGuildIds.delete(guildId);
+        lastPresenceSyncByGuild.delete(guildId);
+        const prefix = `${guildId}:`;
+        for (const key of voiceChannelByMember.keys()) {
+          if (key.startsWith(prefix)) {
+            voiceChannelByMember.delete(key);
+          }
+        }
         try {
           await engine.handleGuildLeave(guildId);
         } catch (err) {
@@ -1005,13 +1101,7 @@ export function createSentinelDiscordenoBot(params: {
           const userId = presence.user?.id?.toString();
           const rawStatus = presence.status;
           if (!guildId || !userId || rawStatus === undefined) return;
-          const status: GuildPresenceStatus = rawStatus === PresenceStatus.online
-            ? "online"
-            : rawStatus === PresenceStatus.dnd
-            ? "dnd"
-            : rawStatus === PresenceStatus.idle
-            ? "idle"
-            : "offline";
+          const status = normalizePresenceStatus(rawStatus);
           await bus.updateGuildMemberPresence(guildId, userId, status);
           const now = Date.now();
           const lastSync = lastPresenceSyncByGuild.get(guildId) ?? 0;

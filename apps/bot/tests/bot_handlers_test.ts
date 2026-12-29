@@ -1521,3 +1521,94 @@ Deno.test("bot/voice - claim when owner left, transfer to present member, delete
   });
   assertEquals(discord.deletedChannels.length, 1);
 });
+
+Deno.test("bot/automation - handles member_leave, voice_leave, caps_flood, and attachment_flood", async () => {
+  const { store, bus, discord, engine } = await setupEngine();
+
+  await store.upsertGuildConfig("guild_ev2", {
+    antiSpamEnabled: true,
+    modLogChannelId: "chan_logs",
+    automationRules: [
+      {
+        id: "r_leave",
+        name: "Log départ",
+        enabled: true,
+        trigger: { type: "member_leave", threshold: 1, windowSeconds: 1 },
+        action: {
+          type: "log_channel",
+          targetChannelId: "chan_logs",
+          messageTemplate: "Bye {{username}}",
+        },
+      },
+      {
+        id: "r_vleave",
+        name: "Log sortie vocal",
+        enabled: true,
+        trigger: { type: "voice_leave", threshold: 1, windowSeconds: 1 },
+        action: {
+          type: "log_channel",
+          targetChannelId: "chan_logs",
+          messageTemplate: "Left {{channel}}",
+        },
+      },
+      {
+        id: "r_caps",
+        name: "Anti-Caps",
+        enabled: true,
+        trigger: { type: "caps_flood", threshold: 70, windowSeconds: 10 },
+        action: { type: "delete_warn", messageTemplate: "No caps {{user}}" },
+      },
+      {
+        id: "r_att",
+        name: "Anti-Att",
+        enabled: true,
+        trigger: { type: "attachment_flood", threshold: 1, windowSeconds: 10 },
+        action: { type: "delete_warn", messageTemplate: "Too many files {{user}}" },
+      },
+    ],
+  });
+
+  await engine.handleMemberLeave({ guildId: "guild_ev2", userId: "u_1", username: "Alice" });
+  assertEquals(discord.sentMessages.some((m) => m.content === "Bye Alice"), true);
+
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_ev2",
+    userId: "u_1",
+    username: "Alice",
+    oldChannelId: "vc_99",
+  });
+  assertEquals(discord.sentMessages.some((m) => m.content === "Left <#vc_99>"), true);
+
+  await engine.handleMessageCreate({
+    guildId: "guild_ev2",
+    channelId: "chan_gen",
+    isThread: false,
+    messageId: "m_caps",
+    authorId: "u_1",
+    authorDisplayName: "Alice",
+    isBot: false,
+    isWebhook: false,
+    isStaff: false,
+    content: "CECI EST UN MESSAGE EN MAJUSCULES",
+    hasAttachments: false,
+  });
+  assertEquals(discord.deletedMessages.includes("m_caps"), true);
+
+  for (let i = 1; i <= 2; i++) {
+    await engine.handleMessageCreate({
+      guildId: "guild_ev2",
+      channelId: "chan_gen",
+      isThread: false,
+      messageId: `m_att_${i}`,
+      authorId: "u_2",
+      authorDisplayName: "Bob",
+      isBot: false,
+      isWebhook: false,
+      isStaff: false,
+      content: "file",
+      hasAttachments: true,
+    });
+  }
+  assertEquals(discord.deletedMessages.includes("m_att_2"), true);
+  await bus.close();
+});

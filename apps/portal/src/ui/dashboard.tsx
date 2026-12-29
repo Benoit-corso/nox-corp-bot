@@ -13,7 +13,17 @@ import type {
   DiscordGuildOverviewStats,
   DiscordGuildRoleSummary,
 } from "../discord_api.ts";
-import { NoxShell, renderNoxPage } from "./shell.tsx";
+import { NoxShell, PORTAL_ASSET_VERSION, renderNoxPage } from "./shell.tsx";
+import { OverviewIsland } from "../client/islands/OverviewIsland.tsx";
+import { TicketsIsland } from "../client/islands/TicketsIsland.tsx";
+import { ModerationIsland } from "../client/islands/ModerationIsland.tsx";
+import type {
+  ModerationIslandPayload,
+  OverviewIslandPayload,
+  OverviewStaticData,
+  TicketsIslandPayload,
+  VoiceMemberBrief,
+} from "../client/types.ts";
 
 const FEATURE_MODULES = [
   {
@@ -479,6 +489,7 @@ export function renderGuildSettingsPage(params: {
   roles: DiscordGuildRoleSummary[];
   overview?: DiscordGuildOverviewStats;
   members?: DiscordGuildMemberSummary[];
+  voiceStates?: Record<string, string>;
   tickets?: TicketRecord[];
   openTicketsCount?: number;
   moderationCases?: ModerationCaseRecord[];
@@ -493,6 +504,7 @@ export function renderGuildSettingsPage(params: {
 }): Response {
   const { session, guild, config, channels, roles, overview, roleHierarchyStatus } = params;
   const members = params.members ?? [];
+  const voiceStates = params.voiceStates ?? {};
   const tickets = params.tickets ?? [];
   const moderationCases = params.moderationCases ?? [];
   const openTicketsCount = params.openTicketsCount ??
@@ -501,32 +513,97 @@ export function renderGuildSettingsPage(params: {
   const voiceChannels = [2, 13];
   const categoryChannels = [4];
 
-  const categories = channels.filter((c) => c.type === 4);
-  const nonCategoryChannels = channels.filter((c) => c.type !== 4);
-  const roleMap = new Map(roles.map((r) => [r.id, r]));
+  const voiceMembersByChannel: Record<string, VoiceMemberBrief[]> = {};
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  for (const [uid, vcId] of Object.entries(voiceStates)) {
+    if (!vcId) continue;
+    const member = memberById.get(uid);
+    const brief: VoiceMemberBrief = {
+      id: uid,
+      displayName: member?.displayName ?? member?.username ?? uid,
+      avatarUrl: member?.avatarUrl,
+    };
+    const bucket = voiceMembersByChannel[vcId] ?? [];
+    bucket.push(brief);
+    voiceMembersByChannel[vcId] = bucket;
+  }
 
   const trackedOnlineCount = members.filter((m) => m.status && m.status !== "offline").length;
   const totalMembersCount = overview?.approximateMemberCount ?? members.length;
-  const onlineCount = overview?.approximatePresenceCount ?? trackedOnlineCount;
+  const onlineCount = Math.max(trackedOnlineCount, overview?.approximatePresenceCount ?? 0);
   const offlineCount = Math.max(0, totalMembersCount - onlineCount);
 
-  const channelTypeIcon = (type: number) => {
-    if (type === 2 || type === 13) return "volume_up";
-    if (type === 5) return "campaign";
-    if (type === 15) return "forum";
-    return "tag";
+  const presences: Record<string, "online" | "idle" | "dnd" | "offline"> = {};
+  for (const m of members) {
+    presences[m.id] = m.status ?? "offline";
+  }
+
+  const overviewStatic: OverviewStaticData = {
+    channels: channels.map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      parentId: c.parentId ?? null,
+    })),
+    roles: roles.map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: r.color ?? 0,
+      position: r.position ?? 0,
+    })),
+    members: members.map((m) => ({
+      id: m.id,
+      username: m.username,
+      displayName: m.displayName ?? null,
+      avatarUrl: m.avatarUrl ?? null,
+      bot: m.bot,
+      roleIds: m.roleIds,
+      status: m.status ?? "offline",
+    })),
   };
 
-  const formatRoleColor = (color?: number) => {
-    if (!color || color === 0) return "#9ca3af";
-    return `#${color.toString(16).padStart(6, "0")}`;
+  const initialOverview: OverviewIslandPayload = {
+    totalMembers: totalMembersCount,
+    onlineCount,
+    offlineCount,
+    presences,
+    voiceMembersByChannel,
   };
 
-  const statusLabel = (status?: string) => {
-    if (status === "online") return "En ligne";
-    if (status === "idle") return "Inactif";
-    if (status === "dnd") return "Ne pas déranger";
-    return "Hors ligne";
+  const initialTickets: TicketsIslandPayload = {
+    openCount: openTicketsCount,
+    nextTicketNumber: config.nextTicketNumber,
+    tickets: tickets.map((t) => ({
+      id: t.id,
+      ticketNumber: t.ticketNumber,
+      threadId: t.threadId,
+      authorId: t.authorId,
+      authorName: t.authorName,
+      threadName: t.threadName,
+      category: t.category,
+      subject: t.subject,
+      status: t.status,
+      claimedBy: t.claimedBy,
+      claimedByName: t.claimedByName,
+      closedBy: t.closedBy,
+      closedByName: t.closedByName,
+      attachmentCount: t.attachmentCount,
+    })),
+  };
+
+  const initialModeration: ModerationIslandPayload = {
+    cases: moderationCases.map((c) => ({
+      id: c.id,
+      caseNumber: c.caseNumber,
+      targetUserId: c.targetUserId,
+      targetUsername: memberById.get(c.targetUserId)?.displayName ?? c.targetUsername,
+      moderatorId: c.moderatorId,
+      moderatorUsername: memberById.get(c.moderatorId)?.displayName ?? c.moderatorUsername,
+      action: c.action,
+      reason: c.reason,
+      active: c.active,
+      createdAtIso: c.createdAtIso,
+    })),
   };
 
   const iconUrl = guild.icon
@@ -638,13 +715,25 @@ export function renderGuildSettingsPage(params: {
             </div>
 
             <div style="display:flex;align-items:center;gap:0.65rem;">
-              <span
-                id="nox-live-pill"
-                class="nox-badge nox-badge-sage"
-                title="Synchronisation temps réel SSE"
-              >
-                ● Live
+              <span id="nox-live-island-root">
+                <span
+                  id="nox-live-pill"
+                  class="nox-badge nox-badge-sage"
+                  title="Synchronisation temps réel SSE"
+                >
+                  ● Live
+                </span>
               </span>
+              <button
+                type="button"
+                id="nox-help-toggle-btn"
+                class="nox-btn"
+                title="Variables, constantes et guide d'utilisation"
+                style="padding:0.45rem 0.8rem;font-size:0.82rem;display:inline-flex;align-items:center;gap:0.35rem;"
+              >
+                <span class="material-symbols-outlined ms ms-sm">menu_book</span>
+                <span>Aide</span>
+              </button>
               <button
                 type="button"
                 id="nox-save-top-btn"
@@ -677,299 +766,16 @@ export function renderGuildSettingsPage(params: {
               </div>
             )}
 
-            {(!roleHierarchyStatus?.checked || roleHierarchyStatus.isValid) &&
-              !config.initialSetupCompleted && (
-              <div
-                id="nox-initial-setup-banner"
-                class="nox-card"
-                style="margin-bottom:1rem;border-color:var(--nox-accent-amber-border);background:var(--nox-accent-amber-soft);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;"
-              >
-                <div style="font-size:0.85rem;">
-                  <strong style="color:var(--nox-accent-amber);display:inline-flex;align-items:center;gap:0.3rem;">
-                    <span class="material-symbols-outlined ms ms-sm">rocket_launch</span>{" "}
-                    Première installation :
-                  </strong>{" "}
-                  organisez automatiquement la hiérarchie des rôles et verrouillez les permissions
-                  des salons de modération et de vérification.
-                </div>
-                <button
-                  type="button"
-                  id="nox-run-setup-btn"
-                  class="nox-btn nox-btn-primary"
-                  style="padding:0.42rem 0.9rem;font-size:0.8rem;"
-                >
-                  Appliquer la configuration recommandée
-                </button>
-              </div>
-            )}
-
             <form id="nox-guild-form" data-guild-id={guild.id}>
               <input type="hidden" name="csrf_token" value={session.csrfToken} />
 
               {/* ONGLET 0 : VUE DU SERVEUR (Catégories, Canaux, Membres, Statuts, Rôles) */}
               <section class="nox-tab-panel is-active" data-panel="overview">
-                <div style="display:flex;flex-direction:column;gap:1.15rem;">
-                  <div class="nox-grid-4">
-                    <div class="nox-kpi-card">
-                      <span class="nox-kpi-label">Membres totaux</span>
-                      <span id="nox-kpi-total" class="nox-kpi-value">{totalMembersCount}</span>
-                      <span style="font-size:0.75rem;color:var(--nox-text-muted);">
-                        {members.length} chargé(s) dans l'annuaire
-                      </span>
-                    </div>
-                    <div class="nox-kpi-card">
-                      <span class="nox-kpi-label">En ligne</span>
-                      <span
-                        class="nox-kpi-value"
-                        style="display:flex;align-items:center;gap:0.5rem;"
-                      >
-                        <span class="nox-status-dot is-online" />
-                        <span id="nox-kpi-online">{onlineCount}</span>
-                      </span>
-                      <span style="font-size:0.75rem;color:var(--nox-text-muted);">
-                        Actifs / Inactifs / NPD
-                      </span>
-                    </div>
-                    <div class="nox-kpi-card">
-                      <span class="nox-kpi-label">Hors ligne</span>
-                      <span
-                        class="nox-kpi-value"
-                        style="display:flex;align-items:center;gap:0.5rem;"
-                      >
-                        <span class="nox-status-dot is-offline" />
-                        <span id="nox-kpi-offline">{offlineCount}</span>
-                      </span>
-                      <span style="font-size:0.75rem;color:var(--nox-text-muted);">
-                        Invisibles ou déconnectés
-                      </span>
-                    </div>
-                    <div class="nox-kpi-card">
-                      <span class="nox-kpi-label">Structure</span>
-                      <span class="nox-kpi-value">{nonCategoryChannels.length}</span>
-                      <span style="font-size:0.75rem;color:var(--nox-text-muted);">
-                        {categories.length} catégorie(s) · {roles.length} rôle(s)
-                      </span>
-                    </div>
-                  </div>
-
-                  <div class="nox-overview-split">
-                    {/* Colonne gauche : Canaux */}
-                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.65rem;">
-                      <div style="display:flex;align-items:center;justify-content:space-between;">
-                        <h2 style="margin:0;font-size:0.98rem;">Canaux</h2>
-                        <span
-                          class="nox-mono"
-                          style="font-size:0.75rem;color:var(--nox-text-muted);"
-                        >
-                          {channels.length} total
-                        </span>
-                      </div>
-
-                      <div class="nox-scroll-box">
-                        {channels.length === 0
-                          ? (
-                            <div style="font-size:0.85rem;color:var(--nox-text-muted);padding:1rem 0;">
-                              Aucun salon récupéré pour ce serveur.
-                            </div>
-                          )
-                          : (
-                            <>
-                              {nonCategoryChannels.filter((c) => !c.parentId).length > 0 && (
-                                <div class="nox-cat-group">
-                                  <div class="nox-cat-title">
-                                    <span>Sans catégorie</span>
-                                    <span class="nox-mono">
-                                      {nonCategoryChannels.filter((c) => !c.parentId).length}
-                                    </span>
-                                  </div>
-                                  {nonCategoryChannels
-                                    .filter((c) => !c.parentId)
-                                    .map((ch) => (
-                                      <div key={ch.id} class="nox-chan-row">
-                                        <span style="display:inline-flex;align-items:center;gap:0.4rem;">
-                                          <span
-                                            class="material-symbols-outlined ms ms-sm"
-                                            style="color:var(--nox-text-muted);"
-                                          >
-                                            {channelTypeIcon(ch.type)}
-                                          </span>
-                                          {ch.name}
-                                        </span>
-                                      </div>
-                                    ))}
-                                </div>
-                              )}
-
-                              {categories.map((cat) => {
-                                const children = nonCategoryChannels.filter(
-                                  (c) => c.parentId === cat.id,
-                                );
-                                return (
-                                  <div key={cat.id} class="nox-cat-group">
-                                    <div class="nox-cat-title">
-                                      <span style="display:inline-flex;align-items:center;gap:0.35rem;">
-                                        <span class="material-symbols-outlined ms ms-sm">
-                                          folder
-                                        </span>
-                                        {cat.name}
-                                      </span>
-                                      <span class="nox-mono">{children.length}</span>
-                                    </div>
-                                    {children.length === 0
-                                      ? (
-                                        <div style="font-size:0.78rem;color:var(--nox-text-muted);padding:0.2rem 0.4rem;">
-                                          Catégorie vide
-                                        </div>
-                                      )
-                                      : children.map((ch) => (
-                                        <div key={ch.id} class="nox-chan-row">
-                                          <span style="display:inline-flex;align-items:center;gap:0.4rem;">
-                                            <span
-                                              class="material-symbols-outlined ms ms-sm"
-                                              style="color:var(--nox-text-muted);"
-                                            >
-                                              {channelTypeIcon(ch.type)}
-                                            </span>
-                                            {ch.name}
-                                          </span>
-                                        </div>
-                                      ))}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
-                      </div>
-                    </div>
-
-                    {/* Colonne droite : Membres */}
-                    <div class="nox-card" style="display:flex;flex-direction:column;gap:0.65rem;">
-                      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                        <h2 style="margin:0;font-size:0.98rem;">Membres</h2>
-                        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-                          <button
-                            type="button"
-                            class="nox-chip nox-member-filter is-active"
-                            data-filter="all"
-                          >
-                            Tous ({members.length})
-                          </button>
-                          <button
-                            type="button"
-                            class="nox-chip nox-member-filter"
-                            data-filter="online"
-                          >
-                            En ligne ({trackedOnlineCount})
-                          </button>
-                          <button
-                            type="button"
-                            class="nox-chip nox-member-filter"
-                            data-filter="offline"
-                          >
-                            Hors ligne ({members.length - trackedOnlineCount})
-                          </button>
-                          <button
-                            type="button"
-                            class="nox-chip nox-member-filter"
-                            data-filter="bot"
-                          >
-                            Bots ({members.filter((m) => m.bot).length})
-                          </button>
-                        </div>
-                      </div>
-
-                      <input
-                        type="search"
-                        id="nox-member-search"
-                        class="nox-input"
-                        placeholder="Rechercher un membre (@pseudo, nom ou rôle)..."
-                      />
-
-                      <div id="nox-member-list" class="nox-scroll-box">
-                        {members.length === 0
-                          ? (
-                            <div style="font-size:0.85rem;color:var(--nox-text-muted);padding:1rem 0;">
-                              Aucun membre récupéré (vérifiez l'intent Server Members sur le bot).
-                            </div>
-                          )
-                          : members.map((m) => {
-                            const st = m.status ?? "offline";
-                            const isOnline = st !== "offline";
-                            const memberRoles = m.roleIds
-                              .map((rid) => roleMap.get(rid))
-                              .filter((r): r is DiscordGuildRoleSummary => Boolean(r));
-                            const searchText = [
-                              m.displayName,
-                              m.username,
-                              ...memberRoles.map((r) => r.name),
-                            ].join(" ").toLowerCase();
-
-                            return (
-                              <div
-                                key={m.id}
-                                class="nox-member-row"
-                                data-member-id={m.id}
-                                data-search={searchText}
-                                data-status={isOnline ? "online" : "offline"}
-                                data-bot={m.bot ? "1" : "0"}
-                              >
-                                <div style="display:flex;align-items:center;gap:0.65rem;min-width:0;">
-                                  {m.avatarUrl
-                                    ? (
-                                      <img
-                                        src={m.avatarUrl}
-                                        alt={m.displayName}
-                                        width="32"
-                                        height="32"
-                                        style="border-radius:999px;flex-shrink:0;"
-                                      />
-                                    )
-                                    : (
-                                      <div style="width:32px;height:32px;border-radius:999px;background:var(--nox-bg-surface);border:1px solid var(--nox-border-strong);display:flex;align-items:center;justify-content:center;font-size:0.72rem;font-weight:700;flex-shrink:0;">
-                                        {m.displayName.slice(0, 2).toUpperCase()}
-                                      </div>
-                                    )}
-                                  <div style="min-width:0;">
-                                    <div style="display:flex;align-items:center;gap:0.45rem;">
-                                      <span
-                                        class={`nox-status-dot is-${st}`}
-                                        title={statusLabel(st)}
-                                      />
-                                      <strong style="font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                                        {m.displayName}
-                                      </strong>
-                                      {m.bot && <span class="nox-badge">BOT</span>}
-                                    </div>
-                                    <div
-                                      class="nox-mono"
-                                      style="font-size:0.72rem;color:var(--nox-text-muted);"
-                                    >
-                                      @{m.username} · {statusLabel(st)}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div style="display:flex;gap:0.3rem;flex-wrap:wrap;justify-content:flex-end;max-width:48%;">
-                                  {memberRoles.slice(0, 4).map((r) => (
-                                    <span key={r.id} class="nox-role-pill">
-                                      <span
-                                        style={`width:7px;height:7px;border-radius:999px;background:${
-                                          formatRoleColor(r.color)
-                                        };`}
-                                      />
-                                      {r.name}
-                                    </span>
-                                  ))}
-                                  {memberRoles.length > 4 && (
-                                    <span class="nox-role-pill">+{memberRoles.length - 4}</span>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  </div>
+                <div id="nox-overview-island-root">
+                  <OverviewIsland
+                    staticData={overviewStatic}
+                    initialData={initialOverview}
+                  />
                 </div>
               </section>
 
@@ -1347,135 +1153,12 @@ export function renderGuildSettingsPage(params: {
                     </div>
                   </div>
 
-                  <div class="nox-card" style="display:flex;flex-direction:column;gap:0.75rem;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                      <h2 id="nox-tickets-title" style="margin:0;font-size:1rem;">
-                        Tickets du serveur ({tickets.length})
-                      </h2>
-                      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-                        <button
-                          type="button"
-                          class="nox-chip nox-ticket-filter is-active"
-                          data-filter="all"
-                        >
-                          Tous ({tickets.length})
-                        </button>
-                        <button
-                          type="button"
-                          class="nox-chip nox-ticket-filter"
-                          data-filter="open"
-                        >
-                          Ouverts (<span id="nox-open-tickets-count">{openTicketsCount}</span>)
-                        </button>
-                        <button
-                          type="button"
-                          class="nox-chip nox-ticket-filter"
-                          data-filter="closed"
-                        >
-                          Fermés ({tickets.length - openTicketsCount})
-                        </button>
-                      </div>
-                    </div>
-
-                    <div id="nox-tickets-list" class="nox-scroll-box">
-                      {tickets.length === 0
-                        ? (
-                          <div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">
-                            Aucun ticket enregistré sur ce serveur.
-                          </div>
-                        )
-                        : tickets.map((t) => {
-                          const badgeClass = t.status === "closed"
-                            ? "nox-badge-red"
-                            : t.status === "claimed"
-                            ? "nox-badge-sage"
-                            : "nox-badge-orange";
-                          const claimedLabel = t.claimedByName || t.claimedBy || "Modérateur";
-                          const closedLabel = t.closedByName || t.closedBy || "Staff";
-                          const statusTxt = t.status === "closed"
-                            ? `Fermé par ${closedLabel}`
-                            : t.status === "claimed"
-                            ? `Pris en charge · ${claimedLabel}`
-                            : "Ouvert — En attente";
-                          const authorDisplay = t.authorName || t.authorId;
-                          const threadDisplay = t.threadName ? `#${t.threadName}` : t.threadId;
-                          return (
-                            <div
-                              key={t.threadId}
-                              class="nox-ticket-row"
-                              data-thread-id={t.threadId}
-                              data-ticket-status={t.status === "closed" ? "closed" : "open"}
-                            >
-                              <div style="min-width:0;flex:1;">
-                                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-                                  <span class="nox-mono" style="font-size:0.75rem;font-weight:700;">
-                                    #{t.ticketNumber}
-                                  </span>
-                                  <strong style="font-size:0.85rem;">{t.subject}</strong>
-                                  <span class={`nox-badge ${badgeClass} nox-ticket-status-badge`}>
-                                    {statusTxt}
-                                  </span>
-                                  <span class="nox-badge">{t.category}</span>
-                                  {t.attachmentCount > 0 && (
-                                    <span class="nox-badge">
-                                      <span class="material-symbols-outlined ms ms-sm">
-                                        attach_file
-                                      </span>
-                                      {t.attachmentCount} pièce{t.attachmentCount > 1 ? "s" : ""}
-                                      {" "}
-                                      jointe{t.attachmentCount > 1 ? "s" : ""}
-                                    </span>
-                                  )}
-                                </div>
-                                <div
-                                  class="nox-mono"
-                                  style="font-size:0.72rem;color:var(--nox-text-muted);margin-top:0.2rem;"
-                                >
-                                  Auteur : {authorDisplay} · Fil : {threadDisplay}
-                                </div>
-                              </div>
-
-                              <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-                                {t.status !== "closed" && (
-                                  <>
-                                    {t.status === "open" && (
-                                      <button
-                                        type="button"
-                                        class="nox-btn nox-ticket-act"
-                                        data-action="claim"
-                                        data-thread={t.threadId}
-                                        style="padding:0.25rem 0.55rem;font-size:0.74rem;"
-                                      >
-                                        Claim
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      class="nox-btn nox-btn-danger nox-ticket-act"
-                                      data-action="close"
-                                      data-thread={t.threadId}
-                                      style="padding:0.25rem 0.55rem;font-size:0.74rem;"
-                                    >
-                                      Fermer
-                                    </button>
-                                  </>
-                                )}
-                                {t.status === "closed" && (
-                                  <button
-                                    type="button"
-                                    class="nox-btn nox-btn-sage nox-ticket-act"
-                                    data-action="reopen"
-                                    data-thread={t.threadId}
-                                    style="padding:0.25rem 0.55rem;font-size:0.74rem;"
-                                  >
-                                    Rouvrir
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
+                  <div id="nox-tickets-island-root">
+                    <TicketsIsland
+                      guildId={guild.id}
+                      csrfToken={session.csrfToken}
+                      initialData={initialTickets}
+                    />
                   </div>
                 </div>
               </section>
@@ -1678,117 +1361,12 @@ export function renderGuildSettingsPage(params: {
 
               {/* ONGLET 6 : HISTORIQUE DE MODÉRATION */}
               <section class="nox-tab-panel" data-panel="moderation">
-                <div class="nox-card" style="display:flex;flex-direction:column;gap:0.9rem;">
-                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
-                    <div>
-                      <h2 id="nox-mod-title" style="margin:0;font-size:1.05rem;">
-                        Historique de Modération ({moderationCases.length})
-                      </h2>
-                      <p style="margin:0.2rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);">
-                        Avertissements (<code class="nox-mono">/warn</code>), expulsions (
-                        <code class="nox-mono">/kick</code>), bannissements (
-                        <code class="nox-mono">/ban</code>) et sanctions automatiques.
-                      </p>
-                    </div>
-                    <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-                      <button
-                        type="button"
-                        class="nox-chip nox-mod-filter is-active"
-                        data-filter="all"
-                      >
-                        Tous
-                      </button>
-                      <button type="button" class="nox-chip nox-mod-filter" data-filter="warn">
-                        Warn
-                      </button>
-                      <button type="button" class="nox-chip nox-mod-filter" data-filter="timeout">
-                        Timeout
-                      </button>
-                      <button type="button" class="nox-chip nox-mod-filter" data-filter="kick">
-                        Kick
-                      </button>
-                      <button type="button" class="nox-chip nox-mod-filter" data-filter="ban">
-                        Ban
-                      </button>
-                    </div>
-                  </div>
-
-                  <label class="md-field">
-                    <span class="md-field-label">Rechercher (membre, modérateur, motif)</span>
-                    <input
-                      type="search"
-                      id="nox-mod-search"
-                      class="md-input"
-                      placeholder="Filtrer l'historique..."
-                    />
-                  </label>
-
-                  <div id="nox-mod-list" class="nox-scroll-box">
-                    {moderationCases.length === 0
-                      ? (
-                        <div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">
-                          Aucune sanction enregistrée sur ce serveur.
-                        </div>
-                      )
-                      : moderationCases.map((c) => {
-                        const actionBadge = c.action === "ban"
-                          ? "nox-badge-red"
-                          : c.action === "kick"
-                          ? "nox-badge-orange"
-                          : c.action === "timeout"
-                          ? "nox-badge-amber"
-                          : "nox-badge-sage";
-                        const targetDisplay = members.find((m) =>
-                          m.id === c.targetUserId
-                        )?.displayName ??
-                          c.targetUsername;
-                        const modDisplay =
-                          members.find((m) => m.id === c.moderatorId)?.displayName ??
-                            c.moderatorUsername;
-                        return (
-                          <div
-                            key={c.id}
-                            class="nox-ticket-row nox-mod-row"
-                            data-mod-action={c.action}
-                            data-search={`${targetDisplay} ${modDisplay} ${c.reason}`.toLowerCase()}
-                          >
-                            <div style="min-width:0;flex:1;">
-                              <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-                                <span class="nox-mono" style="font-size:0.75rem;font-weight:700;">
-                                  #{c.caseNumber}
-                                </span>
-                                <span class={`nox-badge ${actionBadge}`}>
-                                  {c.action.toUpperCase()}
-                                </span>
-                                <strong style="font-size:0.85rem;">{targetDisplay}</strong>
-                                {!c.active && c.action === "warn" && (
-                                  <span class="nox-badge">Révoqué</span>
-                                )}
-                              </div>
-                              <div style="font-size:0.8rem;color:var(--nox-text-secondary);margin-top:0.2rem;">
-                                {c.reason}
-                              </div>
-                              <div
-                                class="nox-mono"
-                                style="font-size:0.71rem;color:var(--nox-text-muted);margin-top:0.15rem;"
-                              >
-                                Par : {modDisplay} · {c.createdAtIso.slice(0, 16).replace("T", " ")}
-                              </div>
-                            </div>
-                            {c.action === "warn" && c.active && (
-                              <button
-                                type="button"
-                                class="nox-btn nox-mod-revoke"
-                                data-case-id={String(c.id)}
-                                style="padding:0.25rem 0.55rem;font-size:0.74rem;"
-                              >
-                                Révoquer
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
+                <div id="nox-moderation-island-root">
+                  <ModerationIsland
+                    guildId={guild.id}
+                    csrfToken={session.csrfToken}
+                    initialData={initialModeration}
+                  />
                 </div>
               </section>
             </form>
@@ -1839,6 +1417,9 @@ export function renderGuildSettingsPage(params: {
         panel.classList.add('is-active');
         panel.querySelectorAll('.nox-textarea').forEach(autoResizeTextarea);
       }
+      if (target && window.__NOX_STORE__) {
+        window.__NOX_STORE__.setActiveTab(target);
+      }
     });
   });
 
@@ -1870,14 +1451,18 @@ export function renderGuildSettingsPage(params: {
   function triggerUsesThreshold(triggerType) {
     return triggerType !== 'member_join' &&
       triggerType !== 'member_join_suspect' &&
+      triggerType !== 'member_leave' &&
       triggerType !== 'ticket_opened' &&
-      triggerType !== 'voice_join';
+      triggerType !== 'ticket_closed' &&
+      triggerType !== 'voice_join' &&
+      triggerType !== 'voice_leave';
   }
   function triggerUsesWindow(triggerType) {
     return triggerType === 'spam_messages' ||
       triggerType === 'spam_repeat_strikes' ||
       triggerType === 'mention_flood' ||
       triggerType === 'link_flood' ||
+      triggerType === 'attachment_flood' ||
       triggerType === 'invite_link';
   }
 
@@ -1923,15 +1508,28 @@ export function renderGuildSettingsPage(params: {
     var triggerOptions = isChild
       ? '<option value="spam_repeat_strikes" ' + (rule.trigger.type === 'spam_repeat_strikes' ? 'selected' : '') + '>Si récidive (N fois dans fenêtre)</option>' +
         '<option value="member_join" ' + (rule.trigger.type !== 'spam_repeat_strikes' ? 'selected' : '') + '>Immédiatement après l\\'étape précédente</option>'
-      : '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Message · Rafale de messages</option>' +
-        '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Message · Flood de mentions</option>' +
-        '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Message · Flood de liens</option>' +
-        '<option value="invite_link" ' + (rule.trigger.type === 'invite_link' ? 'selected' : '') + '>Message · Invitation Discord</option>' +
-        '<option value="warn_threshold" ' + (rule.trigger.type === 'warn_threshold' ? 'selected' : '') + '>Modération · Seuil d\\'avertissements</option>' +
-        '<option value="member_join" ' + (rule.trigger.type === 'member_join' ? 'selected' : '') + '>Membre · Nouveau membre rejoint</option>' +
-        '<option value="member_join_suspect" ' + (rule.trigger.type === 'member_join_suspect' ? 'selected' : '') + '>Gatekeeper · Arrivée suspecte</option>' +
-        '<option value="ticket_opened" ' + (rule.trigger.type === 'ticket_opened' ? 'selected' : '') + '>Tickets · Ouverture d\\'un ticket</option>' +
-        '<option value="voice_join" ' + (rule.trigger.type === 'voice_join' ? 'selected' : '') + '>Vocal · Connexion à un salon vocal</option>';
+      : '<optgroup label="Messages &amp; Anti-Spam">' +
+          '<option value="spam_messages" ' + (rule.trigger.type === 'spam_messages' ? 'selected' : '') + '>Rafale de messages</option>' +
+          '<option value="mention_flood" ' + (rule.trigger.type === 'mention_flood' ? 'selected' : '') + '>Flood de mentions</option>' +
+          '<option value="link_flood" ' + (rule.trigger.type === 'link_flood' ? 'selected' : '') + '>Flood de liens</option>' +
+          '<option value="caps_flood" ' + (rule.trigger.type === 'caps_flood' ? 'selected' : '') + '>Abus de majuscules (%)</option>' +
+          '<option value="attachment_flood" ' + (rule.trigger.type === 'attachment_flood' ? 'selected' : '') + '>Spam de pièces jointes</option>' +
+          '<option value="invite_link" ' + (rule.trigger.type === 'invite_link' ? 'selected' : '') + '>Invitation Discord</option>' +
+        '</optgroup>' +
+        '<optgroup label="Membres &amp; Gatekeeper">' +
+          '<option value="member_join" ' + (rule.trigger.type === 'member_join' ? 'selected' : '') + '>Nouveau membre rejoint</option>' +
+          '<option value="member_join_suspect" ' + (rule.trigger.type === 'member_join_suspect' ? 'selected' : '') + '>Arrivée suspecte (quarantaine)</option>' +
+          '<option value="member_leave" ' + (rule.trigger.type === 'member_leave' ? 'selected' : '') + '>Départ d\\'un membre</option>' +
+        '</optgroup>' +
+        '<optgroup label="Vocal">' +
+          '<option value="voice_join" ' + (rule.trigger.type === 'voice_join' ? 'selected' : '') + '>Connexion à un salon vocal</option>' +
+          '<option value="voice_leave" ' + (rule.trigger.type === 'voice_leave' ? 'selected' : '') + '>Sortie d\\'un salon vocal</option>' +
+        '</optgroup>' +
+        '<optgroup label="Tickets &amp; Modération">' +
+          '<option value="ticket_opened" ' + (rule.trigger.type === 'ticket_opened' ? 'selected' : '') + '>Ouverture d\\'un ticket</option>' +
+          '<option value="ticket_closed" ' + (rule.trigger.type === 'ticket_closed' ? 'selected' : '') + '>Clôture d\\'un ticket</option>' +
+          '<option value="warn_threshold" ' + (rule.trigger.type === 'warn_threshold' ? 'selected' : '') + '>Seuil d\\'avertissements</option>' +
+        '</optgroup>';
 
     card.innerHTML =
       '<div class="md-rule-header" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
@@ -1988,7 +1586,7 @@ export function renderGuildSettingsPage(params: {
               '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
             '</label>' +
             '<label class="md-field">' +
-              '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
+              '<span class="md-field-label">Message</span>' +
               '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
             '</label>' +
           '</div>' +
@@ -2279,55 +1877,9 @@ export function renderGuildSettingsPage(params: {
   var saveBtn = document.getElementById('nox-save-top-btn');
   if (saveBtn) saveBtn.addEventListener('click', saveDashboard);
 
-  // 5. Filtrage temps réel de l'annuaire des membres (Onglet Vue du serveur)
-  var memberSearch = document.getElementById('nox-member-search');
-  var activeMemberFilter = 'all';
-  function applyMemberFilters() {
-    var q = memberSearch ? memberSearch.value.trim().toLowerCase() : '';
-    document.querySelectorAll('#nox-member-list .nox-member-row').forEach(function(row) {
-      var hay = row.getAttribute('data-search') || '';
-      var st = row.getAttribute('data-status') || 'offline';
-      var isBot = row.getAttribute('data-bot') === '1';
-      var matchQuery = !q || hay.indexOf(q) !== -1;
-      var matchFilter =
-        activeMemberFilter === 'all' ||
-        (activeMemberFilter === 'online' && st === 'online') ||
-        (activeMemberFilter === 'offline' && st === 'offline') ||
-        (activeMemberFilter === 'bot' && isBot);
-      row.style.display = (matchQuery && matchFilter) ? '' : 'none';
-    });
-  }
-  if (memberSearch) {
-    memberSearch.addEventListener('input', applyMemberFilters);
-  }
-  document.querySelectorAll('.nox-member-filter').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      document.querySelectorAll('.nox-member-filter').forEach(function(b) {
-        b.classList.remove('is-active');
-      });
-      btn.classList.add('is-active');
-      activeMemberFilter = btn.getAttribute('data-filter') || 'all';
-      applyMemberFilters();
-    });
-  });
-
-  // 6. Gestion interactive des Tickets (Filtres, Claim/Fermer/Rouvrir, Reset compteur)
+  // 5. Reset compteur des Tickets
   var csrfEl = document.querySelector('input[name="csrf_token"]');
   var csrfTokenVal = csrfEl ? csrfEl.value : '';
-
-  document.querySelectorAll('.nox-ticket-filter').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      document.querySelectorAll('.nox-ticket-filter').forEach(function(b) {
-        b.classList.remove('is-active');
-      });
-      btn.classList.add('is-active');
-      var f = btn.getAttribute('data-filter') || 'all';
-      document.querySelectorAll('#nox-tickets-list .nox-ticket-row').forEach(function(row) {
-        var st = row.getAttribute('data-ticket-status') || 'open';
-        row.style.display = (f === 'all' || f === st) ? '' : 'none';
-      });
-    });
-  });
 
   var resetTicketsBtn = document.getElementById('nox-reset-tickets-btn');
   if (resetTicketsBtn) {
@@ -2339,39 +1891,184 @@ export function renderGuildSettingsPage(params: {
       });
       var json = await res.json().catch(function() { return {}; });
       if (res.ok) {
-        var badge = document.getElementById('nox-next-ticket-badge');
-        if (badge) badge.textContent = 'Prochain : #1';
-        var listBox = document.getElementById('nox-tickets-list');
-        if (listBox) {
-          listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucun ticket enregistré sur ce serveur.</div>';
-        }
         window.noxToast('Tickets archivés supprimés (Discord & Dashboard) et compteur remis à #1.');
+        if (window.__NOX_STORE__) {
+          window.__NOX_STORE__.hydrateScope('tickets', true);
+        }
       } else {
         window.noxToast(json.error || 'Impossible de réinitialiser le compteur.', 'error');
       }
     });
   }
 
-  // 7. Assistant Première Installation (Hiérarchie + Permissions Salons)
-  async function runServerSetup() {
-    var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/setup-server', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ csrfToken: csrfTokenVal })
+  // 7. Assistant Obligatoire de Première Installation (Modal 4 étapes) + Sidebar d'Aide
+  var helpToggleBtn = document.getElementById('nox-help-toggle-btn');
+  var helpDrawer = document.getElementById('nox-help-drawer');
+  var helpBackdrop = document.getElementById('nox-help-drawer-backdrop');
+  var helpCloseBtn = document.getElementById('nox-help-close-btn');
+  function setHelpOpen(open) {
+    if (!helpDrawer || !helpBackdrop) return;
+    helpDrawer.classList.toggle('is-open', open);
+    helpBackdrop.classList.toggle('is-open', open);
+    helpDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+  if (helpToggleBtn) helpToggleBtn.addEventListener('click', function() { setHelpOpen(true); });
+  if (helpCloseBtn) helpCloseBtn.addEventListener('click', function() { setHelpOpen(false); });
+  if (helpBackdrop) helpBackdrop.addEventListener('click', function() { setHelpOpen(false); });
+  document.querySelectorAll('.nox-help-var-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var token = btn.getAttribute('data-token') || '';
+      if (token && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(token).catch(function() {});
+      }
+      window.noxToast('Variable copiée : ' + token);
     });
-    var json = await res.json().catch(function() { return {}; });
-    if (res.ok) {
-      var banner = document.getElementById('nox-initial-setup-banner');
-      if (banner) banner.style.display = 'none';
-      window.noxToast(json.message || 'Configuration des rôles et salons appliquée.');
-    } else {
-      window.noxToast(json.error || 'Erreur lors de la configuration des permissions.', 'error');
+  });
+
+  var setupBackdrop = document.getElementById('nox-setup-modal-backdrop');
+  var setupCloseBtn = document.getElementById('nox-setup-close-btn');
+  var setupStepIdx = 1;
+  function renderWizardStep() {
+    document.querySelectorAll('.nox-wizard-step').forEach(function(el) {
+      var s = Number(el.getAttribute('data-step') || '1');
+      el.classList.toggle('is-active', s === setupStepIdx);
+      el.classList.toggle('is-done', s < setupStepIdx);
+    });
+    document.querySelectorAll('.nox-wizard-pane').forEach(function(pane) {
+      var s = Number(pane.getAttribute('data-step') || '1');
+      pane.style.display = s === setupStepIdx ? 'flex' : 'none';
+    });
+    if (setupStepIdx === 4) {
+      var sum = document.getElementById('nox-wizard-summary');
+      if (sum) {
+        var staffSel = document.getElementById('nox-wiz-staff-role');
+        var verSel = document.getElementById('nox-wiz-verified-role');
+        var quarSel = document.getElementById('nox-wiz-quarantine-role');
+        var modCh = document.getElementById('nox-wiz-mod-channel');
+        var verCh = document.getElementById('nox-wiz-verify-channel');
+        var tktCh = document.getElementById('nox-wiz-ticket-channel');
+        var labelOf = function(el) {
+          return (el && el.selectedIndex >= 0 && el.value) ? el.options[el.selectedIndex].text : 'Non défini';
+        };
+        sum.innerHTML =
+          '<div><strong>Rôle Modération :</strong> ' + labelOf(staffSel) + '</div>' +
+          '<div><strong>Rôle Vérifié :</strong> ' + labelOf(verSel) + '</div>' +
+          '<div><strong>Rôle Quarantaine :</strong> ' + labelOf(quarSel) + '</div>' +
+          '<div><strong>Logs Modération :</strong> ' + labelOf(modCh) + '</div>' +
+          '<div><strong>Salon Vérification :</strong> ' + labelOf(verCh) + '</div>' +
+          '<div><strong>Archivage Tickets :</strong> ' + labelOf(tktCh) + '</div>';
+      }
     }
   }
-  var setupBtn = document.getElementById('nox-run-setup-btn');
-  if (setupBtn) setupBtn.addEventListener('click', runServerSetup);
+  function openSetupModal(mandatory) {
+    if (!setupBackdrop) return;
+    setupBackdrop.setAttribute('data-mandatory', mandatory ? '1' : '0');
+    if (setupCloseBtn) setupCloseBtn.style.display = mandatory ? 'none' : 'inline-flex';
+    setupStepIdx = 1;
+    renderWizardStep();
+    setupBackdrop.classList.add('is-open');
+  }
+  if (setupCloseBtn) {
+    setupCloseBtn.addEventListener('click', function() {
+      if (setupBackdrop && setupBackdrop.getAttribute('data-mandatory') !== '1') {
+        setupBackdrop.classList.remove('is-open');
+      }
+    });
+  }
+  document.querySelectorAll('.nox-wiz-prev').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (setupStepIdx > 1) { setupStepIdx--; renderWizardStep(); }
+    });
+  });
+  document.querySelectorAll('.nox-wiz-next').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (setupStepIdx === 2) {
+        var staffSel = document.getElementById('nox-wiz-staff-role');
+        if (!staffSel || !staffSel.value) {
+          window.noxToast('Sélectionnez un rôle de modération / staff pour continuer.', 'error');
+          return;
+        }
+      }
+      if (setupStepIdx < 4) { setupStepIdx++; renderWizardStep(); }
+    });
+  });
+  var recheckBtn = document.getElementById('nox-wiz-recheck-btn');
+  if (recheckBtn) {
+    recheckBtn.addEventListener('click', async function() {
+      var staffSel = document.getElementById('nox-wiz-staff-role');
+      var q = staffSel && staffSel.value ? ('?staffRoleId=' + encodeURIComponent(staffSel.value)) : '';
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/setup-check' + q);
+      var json = await res.json().catch(function() { return {}; });
+      var box = document.getElementById('nox-wiz-hierarchy-status');
+      if (box) {
+        if (!json.checked) {
+          box.className = 'nox-badge nox-badge-amber';
+          box.textContent = 'Vérification indisponible hors ligne — assurez-vous que le rôle du bot est en haut de la liste.';
+        } else if (json.isValid) {
+          box.className = 'nox-badge nox-badge-sage';
+          box.textContent = 'Hiérarchie valide (Bot pos #' + json.botHighestPosition + ').';
+        } else {
+          box.className = 'nox-badge nox-badge-red';
+          box.textContent = 'Placez le rôle du bot au-dessus de « ' + (json.staffRoleName || 'Staff') + ' » dans Discord.';
+        }
+      }
+    });
+  }
+  var finishSetupBtn = document.getElementById('nox-wiz-finish-btn');
+  if (finishSetupBtn) {
+    finishSetupBtn.addEventListener('click', async function() {
+      var valOf = function(id) { var el = document.getElementById(id); return el ? el.value : ''; };
+      var staffRoleId = valOf('nox-wiz-staff-role');
+      if (!staffRoleId) {
+        window.noxToast('Le rôle de modération est requis.', 'error');
+        setupStepIdx = 2;
+        renderWizardStep();
+        return;
+      }
+      var body = {
+        csrfToken: csrfTokenVal,
+        staffRoleId: staffRoleId,
+        verifiedRoleId: valOf('nox-wiz-verified-role'),
+        quarantineRoleId: valOf('nox-wiz-quarantine-role'),
+        modLogChannelId: valOf('nox-wiz-mod-channel'),
+        verificationChannelId: valOf('nox-wiz-verify-channel'),
+        ticketLogChannelId: valOf('nox-wiz-ticket-channel')
+      };
+      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/setup-server', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var json = await res.json().catch(function() { return {}; });
+      if (res.ok) {
+        var syncSelect = function(name, val) {
+          if (!val) return;
+          var sel = document.querySelector('#nox-guild-form select[name="' + name + '"]');
+          if (sel) sel.value = val;
+        };
+        syncSelect('staff_role_id', body.staffRoleId);
+        syncSelect('verified_role_id', body.verifiedRoleId);
+        syncSelect('quarantine_role_id', body.quarantineRoleId);
+        syncSelect('mod_log_channel_id', body.modLogChannelId);
+        syncSelect('verification_channel_id', body.verificationChannelId);
+        syncSelect('ticket_log_channel_id', body.ticketLogChannelId);
+        if (setupBackdrop) {
+          setupBackdrop.setAttribute('data-mandatory', '0');
+          setupBackdrop.classList.remove('is-open');
+        }
+        window.noxToast(json.message || 'Installation initiale terminée !');
+      } else {
+        window.noxToast(json.error || 'Erreur lors de la configuration.', 'error');
+      }
+    });
+  }
   var reapplySetupBtn = document.getElementById('nox-reapply-setup-btn');
-  if (reapplySetupBtn) reapplySetupBtn.addEventListener('click', runServerSetup);
+  if (reapplySetupBtn) {
+    reapplySetupBtn.addEventListener('click', function() { openSetupModal(false); });
+  }
+  if (setupBackdrop && setupBackdrop.getAttribute('data-mandatory') === '1') {
+    openSetupModal(true);
+  }
 
   // 8. Constructeur d'Embeds + Aperçu temps réel
   var embFields = [];
@@ -2535,271 +2232,305 @@ export function renderGuildSettingsPage(params: {
     });
   }
 
-  // 9. Filtres & Révocation Historique de Modération
-  var modSearch = document.getElementById('nox-mod-search');
-  var activeModFilter = 'all';
-  function applyModFilters() {
-    var q = modSearch ? modSearch.value.trim().toLowerCase() : '';
-    document.querySelectorAll('#nox-mod-list .nox-mod-row').forEach(function(row) {
-      var act = row.getAttribute('data-mod-action') || '';
-      var hay = row.getAttribute('data-search') || '';
-      var ok = (activeModFilter === 'all' || act === activeModFilter) && (!q || hay.indexOf(q) !== -1);
-      row.style.display = ok ? '' : 'none';
-    });
-  }
-  if (modSearch) modSearch.addEventListener('input', applyModFilters);
-  document.querySelectorAll('.nox-mod-filter').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      document.querySelectorAll('.nox-mod-filter').forEach(function(b) { b.classList.remove('is-active'); });
-      btn.classList.add('is-active');
-      activeModFilter = btn.getAttribute('data-filter') || 'all';
-      applyModFilters();
-    });
-  });
-  function bindModRevokeButtons() {
-    document.querySelectorAll('.nox-mod-revoke').forEach(function(btn) {
-      btn.addEventListener('click', async function() {
-        var caseId = btn.getAttribute('data-case-id');
-        if (!caseId) return;
-        var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/moderation/' + encodeURIComponent(caseId) + '/revoke', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ csrfToken: csrfTokenVal })
-        });
-        if (res.ok) {
-          window.noxToast('Avertissement révoqué.');
-          hydrateIsland('moderation', true);
-        } else {
-          window.noxToast('Impossible de révoquer ce cas.', 'error');
-        }
-      });
-    });
-  }
-  bindModRevokeButtons();
-
-  function bindTicketActions() {
-    document.querySelectorAll('.nox-ticket-act').forEach(function(btn) {
-      btn.addEventListener('click', async function() {
-        var threadId = btn.getAttribute('data-thread');
-        var action = btn.getAttribute('data-action');
-        if (!threadId || !action) return;
-        var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/tickets/' + encodeURIComponent(threadId) + '/' + action, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ csrfToken: csrfTokenVal })
-        });
-        if (res.ok) {
-          window.noxToast('Ticket mis à jour.');
-          hydrateIsland('tickets', true);
-        } else {
-          window.noxToast('Action impossible sur ce ticket.', 'error');
-        }
-      });
-    });
-  }
-  bindTicketActions();
-
-  // 10. Island Hydration & Live Sync SSE (ETag 304 + rafraîchissement paresseux par onglet)
-  var activeTabName = 'overview';
-  var staleIslands = new Set();
-  var etagByIsland = {};
-
-  function escHtml(s) {
-    return String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  function hydrateOverviewIsland(data) {
-    var kTot = document.getElementById('nox-kpi-total');
-    var kOn = document.getElementById('nox-kpi-online');
-    var kOff = document.getElementById('nox-kpi-offline');
-    if (kTot && data.totalMembers !== undefined) kTot.textContent = String(data.totalMembers);
-    if (kOn && data.onlineCount !== undefined) kOn.textContent = String(data.onlineCount);
-    if (kOff && data.offlineCount !== undefined) kOff.textContent = String(data.offlineCount);
-
-    var presences = data.presences || {};
-    document.querySelectorAll('#nox-member-list .nox-member-row').forEach(function(row) {
-      var mid = row.getAttribute('data-member-id');
-      if (!mid || !presences[mid]) return;
-      var st = presences[mid];
-      row.setAttribute('data-status', st === 'offline' ? 'offline' : 'online');
-      var dot = row.querySelector('.nox-status-dot');
-      if (dot) {
-        dot.className = 'nox-status-dot is-' + st;
-      }
-    });
-    applyMemberFilters();
-  }
-
-  function hydrateTicketsIsland(data) {
-    var listBox = document.getElementById('nox-tickets-list');
-    var titleEl = document.getElementById('nox-tickets-title');
-    var openCountEl = document.getElementById('nox-open-tickets-count');
-    var nextBadge = document.getElementById('nox-next-ticket-badge');
-    var tickets = Array.isArray(data.tickets) ? data.tickets : [];
-
-    if (titleEl) titleEl.textContent = 'Tickets du serveur (' + tickets.length + ')';
-    if (openCountEl && data.openCount !== undefined) openCountEl.textContent = String(data.openCount);
-    if (nextBadge && data.nextTicketNumber !== undefined) nextBadge.textContent = 'Prochain : #' + data.nextTicketNumber;
-    if (!listBox) return;
-
-    if (tickets.length === 0) {
-      listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucun ticket enregistré sur ce serveur.</div>';
-      return;
-    }
-
-    listBox.innerHTML = tickets.map(function(t) {
-      var badgeClass = t.status === 'closed' ? 'nox-badge-red' : (t.status === 'claimed' ? 'nox-badge-sage' : 'nox-badge-orange');
-      var statusTxt = t.status === 'closed'
-        ? ('Fermé par ' + escHtml(t.closedByName || t.closedBy || 'Staff'))
-        : (t.status === 'claimed'
-          ? ('Pris en charge · ' + escHtml(t.claimedByName || t.claimedBy || 'Modérateur'))
-          : 'Ouvert — En attente');
-      var attBadge = t.attachmentCount > 0
-        ? '<span class="nox-badge"><span class="material-symbols-outlined ms ms-sm">attach_file</span> ' + t.attachmentCount + ' pièce' + (t.attachmentCount > 1 ? 's' : '') + ' jointe' + (t.attachmentCount > 1 ? 's' : '') + '</span>'
-        : '';
-      var btns = t.status !== 'closed'
-        ? ((t.status === 'open'
-            ? '<button type="button" class="nox-btn nox-ticket-act" data-action="claim" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Claim</button>'
-            : '') +
-          '<button type="button" class="nox-btn nox-btn-danger nox-ticket-act" data-action="close" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Fermer</button>')
-        : '<button type="button" class="nox-btn nox-btn-sage nox-ticket-act" data-action="reopen" data-thread="' + escHtml(t.threadId) + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Rouvrir</button>';
-
-      return '<div class="nox-ticket-row" data-thread-id="' + escHtml(t.threadId) + '" data-ticket-status="' + (t.status === 'closed' ? 'closed' : 'open') + '">' +
-        '<div style="min-width:0;flex:1;">' +
-          '<div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">' +
-            '<span class="nox-mono" style="font-size:0.75rem;font-weight:700;">#' + t.ticketNumber + '</span>' +
-            '<strong style="font-size:0.85rem;">' + escHtml(t.subject) + '</strong>' +
-            '<span class="nox-badge ' + badgeClass + ' nox-ticket-status-badge">' + statusTxt + '</span>' +
-            '<span class="nox-badge">' + escHtml(t.category) + '</span>' +
-            attBadge +
-          '</div>' +
-          '<div class="nox-mono" style="font-size:0.72rem;color:var(--nox-text-muted);margin-top:0.2rem;">' +
-            'Auteur : ' + escHtml(t.authorName || t.authorId) + ' · Fil : ' + escHtml(t.threadName ? '#' + t.threadName : t.threadId) +
-          '</div>' +
-        '</div>' +
-        '<div style="display:flex;gap:0.35rem;flex-wrap:wrap;">' + btns + '</div>' +
-      '</div>';
-    }).join('');
-
-    bindTicketActions();
-  }
-
-  function hydrateModerationIsland(data) {
-    var listBox = document.getElementById('nox-mod-list');
-    var titleEl = document.getElementById('nox-mod-title');
-    var cases = Array.isArray(data.cases) ? data.cases : [];
-    if (titleEl) titleEl.textContent = 'Historique de Modération (' + cases.length + ')';
-    if (!listBox) return;
-
-    if (cases.length === 0) {
-      listBox.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.75rem 0;">Aucune sanction enregistrée sur ce serveur.</div>';
-      return;
-    }
-
-    listBox.innerHTML = cases.map(function(c) {
-      var badge = c.action === 'ban' ? 'nox-badge-red' : (c.action === 'kick' ? 'nox-badge-orange' : (c.action === 'timeout' ? 'nox-badge-amber' : 'nox-badge-sage'));
-      var revoked = (!c.active && c.action === 'warn') ? '<span class="nox-badge">Révoqué</span>' : '';
-      var revokeBtn = (c.action === 'warn' && c.active)
-        ? '<button type="button" class="nox-btn nox-mod-revoke" data-case-id="' + c.id + '" style="padding:0.25rem 0.55rem;font-size:0.74rem;">Révoquer</button>'
-        : '';
-      var hay = (c.targetUsername + ' ' + c.moderatorUsername + ' ' + c.reason).toLowerCase();
-      return '<div class="nox-ticket-row nox-mod-row" data-mod-action="' + escHtml(c.action) + '" data-search="' + escHtml(hay) + '">' +
-        '<div style="min-width:0;flex:1;">' +
-          '<div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">' +
-            '<span class="nox-mono" style="font-size:0.75rem;font-weight:700;">#' + c.caseNumber + '</span>' +
-            '<span class="nox-badge ' + badge + '">' + escHtml(c.action).toUpperCase() + '</span>' +
-            '<strong style="font-size:0.85rem;">' + escHtml(c.targetUsername) + '</strong>' +
-            revoked +
-          '</div>' +
-          '<div style="font-size:0.8rem;color:var(--nox-text-secondary);margin-top:0.2rem;">' + escHtml(c.reason) + '</div>' +
-          '<div class="nox-mono" style="font-size:0.71rem;color:var(--nox-text-muted);margin-top:0.15rem;">' +
-            'Par : ' + escHtml(c.moderatorUsername) + ' · ' + escHtml((c.createdAtIso || '').slice(0, 16).replace('T', ' ')) +
-          '</div>' +
-        '</div>' +
-        revokeBtn +
-      '</div>';
-    }).join('');
-
-    applyModFilters();
-    bindModRevokeButtons();
-  }
-
-  async function hydrateIsland(scope, force) {
-    if (scope !== 'overview' && scope !== 'tickets' && scope !== 'moderation') return;
-    staleIslands.delete(scope);
-    var headers = {};
-    if (!force && etagByIsland[scope]) {
-      headers['If-None-Match'] = etagByIsland[scope];
-    }
-    try {
-      var res = await fetch('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/islands/' + scope, { headers: headers });
-      if (res.status === 304 || !res.ok) return;
-      var newEtag = res.headers.get('ETag');
-      if (newEtag) etagByIsland[scope] = newEtag;
-      var data = await res.json();
-      if (scope === 'overview') hydrateOverviewIsland(data);
-      else if (scope === 'tickets') hydrateTicketsIsland(data);
-      else if (scope === 'moderation') hydrateModerationIsland(data);
-    } catch {
-      // Silencieux en cas de micro-coupure réseau
-    }
-  }
-
-  document.querySelectorAll('.nox-tab').forEach(function(tab) {
-    tab.addEventListener('click', function() {
-      activeTabName = tab.getAttribute('data-tab') || 'overview';
-      if (staleIslands.has(activeTabName)) {
-        hydrateIsland(activeTabName, false);
-      }
-    });
-  });
-
-  document.addEventListener('visibilitychange', function() {
-    if (!document.hidden && staleIslands.has(activeTabName)) {
-      hydrateIsland(activeTabName, false);
-    }
-  });
-
-  if (typeof EventSource !== 'undefined') {
-    var livePill = document.getElementById('nox-live-pill');
-    var es = new EventSource('/api/dashboard/guilds/' + encodeURIComponent(guildId) + '/events');
-    es.addEventListener('open', function() {
-      if (livePill) {
-        livePill.className = 'nox-badge nox-badge-sage';
-        livePill.textContent = '● Live';
-      }
-    });
-    es.addEventListener('error', function() {
-      if (livePill) {
-        livePill.className = 'nox-badge nox-badge-amber';
-        livePill.textContent = '○ Reconnexion...';
-      }
-    });
-    es.addEventListener('sync', function(ev) {
-      try {
-        var payload = JSON.parse(ev.data || '{}');
-        var scope = payload.scope;
-        if (scope === 'overview' || scope === 'tickets' || scope === 'moderation') {
-          if (!document.hidden && activeTabName === scope) {
-            hydrateIsland(scope, false);
-          } else {
-            staleIslands.add(scope);
-          }
-        }
-      } catch {
-        // Ignore malformed frame
-      }
-    });
-  }
-
   ${params.saved ? "window.noxToast('Paramètres enregistrés avec succès.');" : ""}
 })();
 `,
         }}
+      />
+      <script
+        id="__NOX_BOOTSTRAP__"
+        type="application/json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            guildId: guild.id,
+            csrfToken: session.csrfToken,
+            initialTab: "overview",
+            overviewStatic,
+            initialOverview,
+            initialTickets,
+            initialModeration,
+          }).replace(/</g, "\\u003c"),
+        }}
+      />
+      <div id="nox-help-drawer-backdrop" class="nox-help-drawer-backdrop" />
+      <aside id="nox-help-drawer" class="nox-help-drawer" aria-hidden="true">
+        <div class="nox-help-drawer-head">
+          <div style="display:flex;align-items:center;gap:0.45rem;font-weight:700;font-size:0.95rem;">
+            <span class="material-symbols-outlined ms ms-sm" style="color:var(--nox-accent-amber);">
+              menu_book
+            </span>
+            <span>Référence &amp; Variables</span>
+          </div>
+          <button
+            type="button"
+            id="nox-help-close-btn"
+            class="nox-btn"
+            style="padding:0.25rem 0.55rem;font-size:0.75rem;"
+          >
+            Fermer
+          </button>
+        </div>
+        <div class="nox-help-drawer-body">
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Variables dynamiques (cliquer pour copier)
+            </h3>
+            <div style="display:flex;flex-direction:column;gap:0.35rem;">
+              {AVAILABLE_TEMPLATE_VARIABLES.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  class="nox-help-var-btn"
+                  data-token={v.token}
+                >
+                  <code class="nox-mono" style="color:var(--nox-accent-amber);">{v.label}</code>
+                  <span style="color:var(--nox-text-secondary);font-size:0.74rem;">
+                    {v.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Constantes &amp; Limites
+            </h3>
+            <div
+              class="nox-mono"
+              style="font-size:0.74rem;color:var(--nox-text-secondary);display:flex;flex-direction:column;gap:0.35rem;background:var(--nox-bg-elevated);padding:0.65rem;border-radius:8px;border:1px solid var(--nox-border);"
+            >
+              <div>• Timeout max : 2419200s (28 jours)</div>
+              <div>• Fenêtre de détection : 1s à 86400s (24h)</div>
+              <div>• Seuil majuscules : % (min 10 lettres)</div>
+              <div>• Tickets simultanés max : 1 à 50</div>
+              <div>• Format durées : 300s → 5m, 3600s → 1h</div>
+            </div>
+          </div>
+
+          <div>
+            <h3 style="margin:0 0 0.45rem;font-size:0.86rem;color:var(--nox-accent-amber);">
+              Fonctionnement des chaînes
+            </h3>
+            <p style="margin:0;font-size:0.79rem;color:var(--nox-text-secondary);line-height:1.5;">
+              Chaque chaîne démarre sur un <strong>événement déclencheur</strong>{" "}
+              (message, arrivée, départ, vocal, ticket, avertissement). Ajoutez des{" "}
+              <strong>sous-règles</strong>{" "}
+              pour escalader automatiquement (ex: avertir puis timeout après N récidives).
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      <div
+        id="nox-setup-modal-backdrop"
+        class={`nox-setup-modal-backdrop ${!config.initialSetupCompleted ? "is-open" : ""}`}
+        data-mandatory={!config.initialSetupCompleted ? "1" : "0"}
+      >
+        <div
+          class="nox-setup-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="nox-wiz-title"
+        >
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+            <div>
+              <h2
+                id="nox-wiz-title"
+                style="margin:0;font-size:1.05rem;display:flex;align-items:center;gap:0.45rem;"
+              >
+                <span
+                  class="material-symbols-outlined ms ms-sm"
+                  style="color:var(--nox-accent-amber);"
+                >
+                  rocket_launch
+                </span>
+                Configuration initiale obligatoire
+              </h2>
+              <p style="margin:0.2rem 0 0;font-size:0.8rem;color:var(--nox-text-secondary);">
+                Terminez cet assistant pour sécuriser les rôles et salons de {guild.name}.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="nox-setup-close-btn"
+              class="nox-btn"
+              style={`padding:0.25rem 0.6rem;font-size:0.76rem;display:${
+                !config.initialSetupCompleted ? "none" : "inline-flex"
+              };`}
+            >
+              Fermer
+            </button>
+          </div>
+
+          <div class="nox-wizard-steps">
+            <div class="nox-wizard-step is-active" data-step="1">1. Hiérarchie</div>
+            <div class="nox-wizard-step" data-step="2">2. Rôles</div>
+            <div class="nox-wizard-step" data-step="3">3. Salons</div>
+            <div class="nox-wizard-step" data-step="4">4. Validation</div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="1"
+            style="display:flex;flex-direction:column;gap:0.75rem;"
+          >
+            <p style="margin:0;font-size:0.83rem;color:var(--nox-text-secondary);">
+              Dans les paramètres Discord de votre serveur, le rôle du bot <strong>Sentinel</strong>
+              {" "}
+              doit être placé au-dessus des rôles de modération et de vérification.
+            </p>
+            <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+              <span
+                id="nox-wiz-hierarchy-status"
+                class={`nox-badge ${
+                  roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
+                    ? "nox-badge-red"
+                    : "nox-badge-sage"
+                }`}
+              >
+                {roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid
+                  ? `Position bot #${roleHierarchyStatus.botHighestPosition} insuffisante`
+                  : "Hiérarchie prête pour l'installation"}
+              </span>
+              <button
+                type="button"
+                id="nox-wiz-recheck-btn"
+                class="nox-btn"
+                style="padding:0.3rem 0.7rem;font-size:0.76rem;"
+              >
+                Revérifier la hiérarchie
+              </button>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="2"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <label style="display:block;">
+              <span class="nox-label">Rôle Modération / Staff (obligatoire)</span>
+              <select id="nox-wiz-staff-role" class="nox-select">
+                <option value="">— Choisir un rôle —</option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id} selected={config.staffRoleId === r.id}>
+                    @{r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div class="nox-grid-2">
+              <label style="display:block;">
+                <span class="nox-label">Rôle Membre Vérifié</span>
+                <select id="nox-wiz-verified-role" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id} selected={config.verifiedRoleId === r.id}>
+                      @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style="display:block;">
+                <span class="nox-label">Rôle Quarantaine</span>
+                <select id="nox-wiz-quarantine-role" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id} selected={config.quarantineRoleId === r.id}>
+                      @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="3"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <label style="display:block;">
+              <span class="nox-label">Salon Logs Modération</span>
+              <select id="nox-wiz-mod-channel" class="nox-select">
+                <option value="">— Optionnel —</option>
+                {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                  <option key={c.id} value={c.id} selected={config.modLogChannelId === c.id}>
+                    #{c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div class="nox-grid-2">
+              <label style="display:block;">
+                <span class="nox-label">Salon Vérification OAuth</span>
+                <select id="nox-wiz-verify-channel" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      selected={config.verificationChannelId === c.id}
+                    >
+                      #{c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style="display:block;">
+                <span class="nox-label">Salon Archivage Tickets</span>
+                <select id="nox-wiz-ticket-channel" class="nox-select">
+                  <option value="">— Optionnel —</option>
+                  {channels.filter((c) => textChannels.includes(c.type)).map((c) => (
+                    <option key={c.id} value={c.id} selected={config.ticketLogChannelId === c.id}>
+                      #{c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" class="nox-btn nox-btn-primary nox-wiz-next">
+                Suivant →
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="nox-wizard-pane"
+            data-step="4"
+            style="display:none;flex-direction:column;gap:0.75rem;"
+          >
+            <div
+              id="nox-wizard-summary"
+              style="background:var(--nox-bg-elevated);border:1px solid var(--nox-border);border-radius:8px;padding:0.85rem;font-size:0.82rem;display:flex;flex-direction:column;gap:0.35rem;"
+            />
+            <div style="display:flex;justify-content:space-between;">
+              <button type="button" class="nox-btn nox-wiz-prev">← Précédent</button>
+              <button type="button" id="nox-wiz-finish-btn" class="nox-btn nox-btn-primary">
+                Finaliser et sécuriser le serveur
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <script
+        type="module"
+        src={`/static/islands/dashboard.js?v=${PORTAL_ASSET_VERSION}`}
       />
     </NoxShell>,
   );

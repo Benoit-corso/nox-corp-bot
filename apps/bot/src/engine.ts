@@ -383,6 +383,23 @@ export class SentinelBotEngine {
     );
   }
 
+  async handleMemberLeave(event: {
+    guildId: string;
+    userId: string;
+    username: string;
+  }): Promise<void> {
+    const cfg = await this.#store.getGuildConfig(event.guildId);
+    await this.#evaluateEventChains(
+      "member_leave",
+      {
+        guildId: event.guildId,
+        userId: event.userId,
+        username: event.username,
+      },
+      cfg,
+    );
+  }
+
   // ===========================================================================
   // Module C — Anti-Spam + Link Fixer (Webhook Transparent + Repli Pièces Jointes)
   // ===========================================================================
@@ -494,17 +511,30 @@ export class SentinelBotEngine {
   async handleVoiceStateUpdate(event: VoiceStateEvent): Promise<void> {
     if (event.oldChannelId === event.newChannelId) return;
 
-    if (event.oldChannelId && await this.#bus.isDynamicVoiceChannel(event.oldChannelId)) {
-      const remaining = await this.#bus.trackDynamicVoiceLeave(event.oldChannelId, event.userId);
-      if (remaining <= 0) {
-        await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty")
-          .catch(() => {});
-        await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
+    const cfg = await this.#store.getGuildConfig(event.guildId);
+
+    if (event.oldChannelId) {
+      await this.#evaluateEventChains(
+        "voice_leave",
+        {
+          guildId: event.guildId,
+          userId: event.userId,
+          username: event.username,
+          channelId: event.oldChannelId,
+        },
+        cfg,
+      );
+      if (await this.#bus.isDynamicVoiceChannel(event.oldChannelId)) {
+        const remaining = await this.#bus.trackDynamicVoiceLeave(event.oldChannelId, event.userId);
+        if (remaining <= 0) {
+          await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty")
+            .catch(() => {});
+          await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
+        }
       }
     }
 
     if (event.newChannelId) {
-      const cfg = await this.#store.getGuildConfig(event.guildId);
       await this.#evaluateEventChains(
         "voice_join",
         {
@@ -992,6 +1022,17 @@ export class SentinelBotEngine {
 
         const cfg = await this.#store.getGuildConfig(event.guildId);
         const closedAtIso = closed.closedAtIso ?? new Date().toISOString();
+        await this.#evaluateEventChains(
+          "ticket_closed",
+          {
+            guildId: event.guildId,
+            userId: event.userId,
+            username: event.username,
+            channelId: event.channelId,
+            extraVars: { category: closed.category, subject: closed.subject },
+          },
+          cfg,
+        );
 
         if (cfg.ticketLogChannelId) {
           await this.#discord.sendMessage(cfg.ticketLogChannelId, {
@@ -2059,6 +2100,8 @@ export class SentinelBotEngine {
         (r.trigger.type === "spam_messages" ||
           r.trigger.type === "mention_flood" ||
           r.trigger.type === "link_flood" ||
+          r.trigger.type === "caps_flood" ||
+          r.trigger.type === "attachment_flood" ||
           r.trigger.type === "invite_link"),
     );
 
@@ -2119,6 +2162,26 @@ export class SentinelBotEngine {
           `links:${rule.id}`,
           rule.trigger.windowSeconds,
         );
+      } else if (rule.trigger.type === "caps_flood") {
+        const letters = event.content.match(/[a-zA-ZÀ-ÿ]/g) ?? [];
+        if (letters.length < 10) continue;
+        const upperCount = letters.filter((ch) =>
+          ch === ch.toUpperCase() && ch !== ch.toLowerCase()
+        ).length;
+        const ratio = Math.round((upperCount / letters.length) * 100);
+        if (ratio >= rule.trigger.threshold) {
+          count = ratio;
+        } else {
+          continue;
+        }
+      } else if (rule.trigger.type === "attachment_flood") {
+        if (!event.hasAttachments) continue;
+        count = await this.#bus.recordRuleTriggerAndCount(
+          event.guildId!,
+          event.authorId,
+          `attachments:${rule.id}`,
+          rule.trigger.windowSeconds,
+        );
       } else if (rule.trigger.type === "invite_link") {
         if (
           !/(?:discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[a-zA-Z0-9-]+/i.test(
@@ -2135,7 +2198,10 @@ export class SentinelBotEngine {
         );
       }
 
-      if (count > rule.trigger.threshold) {
+      const triggered = rule.trigger.type === "caps_flood"
+        ? count >= rule.trigger.threshold
+        : count > rule.trigger.threshold;
+      if (triggered) {
         anyTriggered = true;
         await this.#executeRuleAction(event, cfg, rule, count);
         await this.#triggerChainedRules(event, cfg, rule.id);

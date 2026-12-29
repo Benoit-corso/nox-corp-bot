@@ -16,14 +16,14 @@
       Atom et webhook entrant signé HMAC.
 - [x] **Embeds Sociaux Autonomes** : extraction directe X (4 niveaux), Instagram, Threads, Facebook,
       TikTok, Reddit et Bluesky, fallback multi-bitrate et carte `/m/:cardId`.
-- [x] **Console Web SPA Nox Corp 2027 & Sondages Distribués** : dashboard modulaire sans
+- [x] **Console Web PWA Nox Corp 2027 & Sondages Distribués** : dashboard modulaire sans
       rechargement, règles chaînables `Trigger → Action & Value`, variables de templates et sondages
       multi-communautés validés par le développeur (`/polls`).
-- [x] **Embeds Sociaux Autonomes** : extraction directe X (4 niveaux), Instagram, Threads, Facebook,
-      TikTok, Reddit et Bluesky, fallback multi-bitrate et carte `/m/:cardId`.
-- [x] **Console Web SPA Nox Corp 2027 & Sondages Distribués** : dashboard modulaire sans
-      rechargement, règles chaînables `Trigger → Action & Value`, variables de templates et sondages
-      multi-communautés validés par le développeur (`/polls`).
+- [x] **Preact Islands Temps Réel & Durcissement Production** : îlots isomorphes SSR + hydratés
+      (`OverviewIsland`, `TicketsIsland`, `ModerationIsland`, `LiveStatusPill`), SSE + `ETag 304`,
+      Gateway/CORS/Webhooks durcis, déclencheurs étendus (`member_leave`, `voice_leave`,
+      `ticket_closed`, `caps_flood`, `attachment_flood`), sidebar d'aide et modal obligatoire de
+      première installation.
 - [x] Conteneurisation `Dockerfile` + `docker-compose.yml` & pipeline CI GitHub Actions.
 
 ## Jalon 2 — Extension des Fournisseurs OAuth (Voir `OAuth/PROVIDERS.md`)

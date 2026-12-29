@@ -10,4 +10,4 @@ ALTER TABLE guild_configs
   ADD COLUMN IF NOT EXISTS anti_spam_action TEXT NOT NULL DEFAULT 'delete_warn',
   ADD COLUMN IF NOT EXISTS dynamic_voice_lobby_channel_id TEXT,
   ADD COLUMN IF NOT EXISTS dynamic_voice_category_id TEXT,
-  ADD COLUMN IF NOT EXISTS dynamic_voice_name_template TEXT NOT NULL DEFAULT '🔊 Salon de {user}';
+  ADD COLUMN IF NOT EXISTS dynamic_voice_name_template TEXT NOT NULL DEFAULT 'Salon de {user}';

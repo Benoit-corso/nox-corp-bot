@@ -222,7 +222,17 @@ export class MultiRegionStore implements SentinelStore {
   }
 
   #applyInvalidateScope(scopeKey: string, fenceUntilMs: number): void {
-    if (fenceUntilMs > Date.now()) {
+    const now = Date.now();
+    if (fenceUntilMs > now) {
+      if (this.#writeFences.size >= 1000) {
+        for (const [k, until] of this.#writeFences.entries()) {
+          if (until <= now) this.#writeFences.delete(k);
+        }
+        if (this.#writeFences.size >= 1000) {
+          const oldest = this.#writeFences.keys().next().value;
+          if (oldest !== undefined) this.#writeFences.delete(oldest);
+        }
+      }
       this.#writeFences.set(scopeKey, fenceUntilMs);
     }
     if (scopeKey.startsWith("guild:")) {
@@ -319,9 +329,19 @@ export class MultiRegionStore implements SentinelStore {
     const fetched = await this.#executeRead(["guild:" + guildId], (s) => s.getGuildConfig(guildId));
 
     if (this.#cacheTtlMs > 0) {
+      const now = Date.now();
+      if (this.#guildConfigCache.size >= 500) {
+        for (const [k, entry] of this.#guildConfigCache.entries()) {
+          if (entry.expiresAtMs <= now) this.#guildConfigCache.delete(k);
+        }
+        if (this.#guildConfigCache.size >= 500) {
+          const oldest = this.#guildConfigCache.keys().next().value;
+          if (oldest !== undefined) this.#guildConfigCache.delete(oldest);
+        }
+      }
       this.#guildConfigCache.set(guildId, {
         value: { ...fetched },
-        expiresAtMs: Date.now() + this.#cacheTtlMs,
+        expiresAtMs: now + this.#cacheTtlMs,
       });
     }
     return fetched;
