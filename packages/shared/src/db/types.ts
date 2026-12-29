@@ -62,7 +62,7 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     antiSpamWindowSeconds: 5,
     antiSpamAction: "delete_warn",
     dynamicVoiceEnabled: true,
-    dynamicVoiceNameTemplate: "🔊 Salon de {{username}}",
+    dynamicVoiceNameTemplate: "Salon de {{username}}",
     initialSetupCompleted: false,
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:

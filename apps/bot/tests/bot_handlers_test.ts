@@ -1388,3 +1388,136 @@ Deno.test("bot/automation - executes multiple independent chains across member_j
   });
   assert(discord.deletedMessages.some((d) => d === "msg_inv_1"));
 });
+
+Deno.test("bot/voice - claim when owner left, transfer to present member, delete when empty, and no emoji in title", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:bot:voice_owner", "error");
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://auth.example.com",
+    logger,
+  });
+
+  await store.upsertGuildConfig("guild_v", {
+    dynamicVoiceEnabled: true,
+    dynamicVoiceLobbyChannelId: "lobby_v",
+  });
+
+  // 1. Owner joins lobby -> channel created without emoji
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "owner_1",
+    username: "OwnerOne",
+    newChannelId: "lobby_v",
+  });
+  assertEquals(discord.createdVoiceChannels.length, 1);
+  const vcId = discord.createdVoiceChannels[0].channelId;
+  assertEquals(discord.createdVoiceChannels[0].name, "Salon de OwnerOne");
+
+  // 2. Guest joins dynamic channel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "guest_1",
+    username: "GuestOne",
+    newChannelId: vcId,
+  });
+
+  // 3. Guest tries /voice claim while owner is still present -> refused
+  await engine.handleSlashCommand({
+    interactionId: "i_c1",
+    interactionToken: "t_c1",
+    guildId: "guild_v",
+    channelId: "chan_gen",
+    userId: "guest_1",
+    username: "GuestOne",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    options: { action: "claim" },
+  });
+  assert(
+    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
+      "toujours présent",
+    ),
+  );
+  assertEquals(await bus.getDynamicVoiceOwner(vcId), "owner_1");
+
+  // 4. Owner transfers to absent user -> refused
+  await engine.handleSlashCommand({
+    interactionId: "i_t1",
+    interactionToken: "t_t1",
+    guildId: "guild_v",
+    channelId: "chan_gen",
+    userId: "owner_1",
+    username: "OwnerOne",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    options: { action: "transfer", membre: "absent_1" },
+  });
+  assert(
+    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
+      "doit être présent",
+    ),
+  );
+
+  // 5. Owner leaves -> guest can now /voice claim
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "owner_1",
+    username: "OwnerOne",
+    oldChannelId: vcId,
+  });
+  assertEquals(discord.deletedChannels.length, 0);
+
+  await engine.handleSlashCommand({
+    interactionId: "i_c2",
+    interactionToken: "t_c2",
+    guildId: "guild_v",
+    channelId: "chan_gen",
+    userId: "guest_1",
+    username: "GuestOne",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    options: { action: "claim" },
+  });
+  assertEquals(await bus.getDynamicVoiceOwner(vcId), "guest_1");
+
+  // 6. Guest_2 joins -> Guest_1 transfers ownership to Guest_2
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "guest_2",
+    username: "GuestTwo",
+    newChannelId: vcId,
+  });
+  await engine.handleSlashCommand({
+    interactionId: "i_t2",
+    interactionToken: "t_t2",
+    guildId: "guild_v",
+    channelId: "chan_gen",
+    userId: "guest_1",
+    username: "GuestOne",
+    isAdminOrStaff: false,
+    commandName: "voice",
+    options: { action: "transfer", membre: "guest_2" },
+  });
+  assertEquals(await bus.getDynamicVoiceOwner(vcId), "guest_2");
+
+  // 7. Everyone leaves -> channel is deleted
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "guest_1",
+    username: "GuestOne",
+    oldChannelId: vcId,
+  });
+  assertEquals(discord.deletedChannels.length, 0);
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_v",
+    userId: "guest_2",
+    username: "GuestTwo",
+    oldChannelId: vcId,
+  });
+  assertEquals(discord.deletedChannels.length, 1);
+});

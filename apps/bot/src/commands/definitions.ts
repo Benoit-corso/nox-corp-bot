@@ -319,7 +319,8 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
   },
   {
     name: "voice",
-    description: "Gérer votre salon vocal dynamique (rename, status, lock, limit, kick, ban)",
+    description:
+      "Gérer votre salon vocal dynamique (rename, status, lock, limit, kick, ban, claim, transfer)",
     options: [
       {
         type: ApplicationCommandOptionTypes.String,
@@ -333,6 +334,11 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
           { name: "limit — Limite de places (valeur: 0 à 99)", value: "limit" },
           { name: "kick — Expulser un membre", value: "kick" },
           { name: "ban — Bannir un membre du salon", value: "ban" },
+          { name: "claim — Récupérer la propriété (si le propriétaire a quitté)", value: "claim" },
+          {
+            name: "transfer — Donner la propriété à un membre présent",
+            value: "transfer",
+          },
         ],
       },
       {

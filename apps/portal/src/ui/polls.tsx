@@ -12,10 +12,18 @@ function PollCard(props: {
   const isPending = poll.status === "pending_approval";
 
   const statusBadge = isActive
-    ? <span class="nox-badge nox-badge-sage">● LIVE</span>
+    ? <span class="nox-badge nox-badge-sage">LIVE</span>
     : isPending
-    ? <span class="nox-badge nox-badge-amber">⏳ Validation Dev</span>
-    : <span class="nox-badge">🔒 Clôturé</span>;
+    ? (
+      <span class="nox-badge nox-badge-amber">
+        <span class="material-symbols-outlined ms ms-sm">schedule</span> Validation Dev
+      </span>
+    )
+    : (
+      <span class="nox-badge">
+        <span class="material-symbols-outlined ms ms-sm">lock</span> Clôturé
+      </span>
+    );
 
   return (
     <article class="nox-card" style="display:flex;flex-direction:column;gap:1rem;">
@@ -101,7 +109,7 @@ function PollCard(props: {
                 data-poll-id={poll.id}
                 style="padding:0.35rem 0.8rem;font-size:0.78rem;"
               >
-                ✓ Valider &amp; Diffuser
+                <span class="material-symbols-outlined ms ms-sm">check</span> Valider &amp; Diffuser
               </button>
             )}
             {isActive && (

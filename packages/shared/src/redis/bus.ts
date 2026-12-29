@@ -170,6 +170,13 @@ export interface RuntimeCoordBus {
   isDynamicVoiceChannel(channelId: string): Promise<boolean>;
   getDynamicVoiceOwner(channelId: string): Promise<string | undefined>;
   findDynamicVoiceChannelByOwner(guildId: string, ownerId: string): Promise<string | undefined>;
+  findDynamicVoiceChannelByMember(guildId: string, userId: string): Promise<string | undefined>;
+  isDynamicVoiceMember(channelId: string, userId: string): Promise<boolean>;
+  transferDynamicVoiceOwner(
+    channelId: string,
+    guildId: string,
+    newOwnerId: string,
+  ): Promise<boolean>;
   trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number>;
   trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number>;
   unregisterDynamicVoiceChannel(channelId: string): Promise<void>;
@@ -404,6 +411,30 @@ export class InMemoryCoordBus implements RuntimeCoordBus {
       }
     }
     return Promise.resolve(undefined);
+  }
+
+  findDynamicVoiceChannelByMember(guildId: string, userId: string): Promise<string | undefined> {
+    for (const [channelId, entry] of this.#dynamicVoiceChannels.entries()) {
+      if (entry.guildId === guildId && entry.members.has(userId)) {
+        return Promise.resolve(channelId);
+      }
+    }
+    return Promise.resolve(undefined);
+  }
+
+  isDynamicVoiceMember(channelId: string, userId: string): Promise<boolean> {
+    return Promise.resolve(Boolean(this.#dynamicVoiceChannels.get(channelId)?.members.has(userId)));
+  }
+
+  transferDynamicVoiceOwner(
+    channelId: string,
+    guildId: string,
+    newOwnerId: string,
+  ): Promise<boolean> {
+    const entry = this.#dynamicVoiceChannels.get(channelId);
+    if (!entry || entry.guildId !== guildId) return Promise.resolve(false);
+    entry.ownerId = newOwnerId;
+    return Promise.resolve(true);
   }
 
   trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
@@ -748,16 +779,88 @@ export class RedisCoordBus implements RuntimeCoordBus {
     return stillExists ? channelId : undefined;
   }
 
+  async findDynamicVoiceChannelByMember(
+    guildId: string,
+    userId: string,
+  ): Promise<string | undefined> {
+    const channelId = await this.#cmd.get(`sentinel:dyn_voice_member_ch:${guildId}:${userId}`);
+    if (!channelId) return undefined;
+    const stillExists = await this.isDynamicVoiceChannel(channelId);
+    return stillExists ? channelId : undefined;
+  }
+
+  async isDynamicVoiceMember(channelId: string, userId: string): Promise<boolean> {
+    const res = await this.#cmd.sismember(`sentinel:dyn_voice_members:${channelId}`, userId);
+    return res === 1;
+  }
+
+  async transferDynamicVoiceOwner(
+    channelId: string,
+    guildId: string,
+    newOwnerId: string,
+  ): Promise<boolean> {
+    const raw = await this.#cmd.get(`sentinel:dyn_voice:${channelId}`);
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as { guildId?: string; ownerId?: string };
+      if (parsed.ownerId && parsed.ownerId !== newOwnerId) {
+        await this.#cmd.del(`sentinel:dyn_voice_owner:${guildId}:${parsed.ownerId}`);
+      }
+    } catch {
+      // ignore
+    }
+    await this.#cmd.set(
+      `sentinel:dyn_voice:${channelId}`,
+      JSON.stringify({ guildId, ownerId: newOwnerId }),
+      "EX",
+      86400,
+    );
+    await this.#cmd.set(
+      `sentinel:dyn_voice_owner:${guildId}:${newOwnerId}`,
+      channelId,
+      "EX",
+      86400,
+    );
+    return true;
+  }
+
   async trackDynamicVoiceJoin(channelId: string, userId: string): Promise<number> {
     const key = `sentinel:dyn_voice_members:${channelId}`;
     await this.#cmd.sadd(key, userId);
     await this.#cmd.expire(key, 86400);
+    const raw = await this.#cmd.get(`sentinel:dyn_voice:${channelId}`);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { guildId?: string };
+        if (parsed.guildId) {
+          await this.#cmd.set(
+            `sentinel:dyn_voice_member_ch:${parsed.guildId}:${userId}`,
+            channelId,
+            "EX",
+            86400,
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }
     return await this.#cmd.scard(key);
   }
 
   async trackDynamicVoiceLeave(channelId: string, userId: string): Promise<number> {
     const key = `sentinel:dyn_voice_members:${channelId}`;
     await this.#cmd.srem(key, userId);
+    const raw = await this.#cmd.get(`sentinel:dyn_voice:${channelId}`);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { guildId?: string };
+        if (parsed.guildId) {
+          await this.#cmd.del(`sentinel:dyn_voice_member_ch:${parsed.guildId}:${userId}`);
+        }
+      } catch {
+        // ignore
+      }
+    }
     return await this.#cmd.scard(key);
   }
 

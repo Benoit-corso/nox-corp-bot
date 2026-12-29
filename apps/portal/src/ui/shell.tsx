@@ -4,7 +4,7 @@ import type { DashboardSession } from "@sentinel/shared";
 
 export type ActiveNavTab = "home" | "polls" | "dashboard";
 
-export const PORTAL_ASSET_VERSION = "20261229-chains1";
+export const PORTAL_ASSET_VERSION = "20261229-ms1";
 
 export function NoxShell(props: {
   title: string;
@@ -23,6 +23,10 @@ export function NoxShell(props: {
         <title>{props.title} — Sentinel | Nox Corp</title>
         <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg" />
         <link rel="manifest" href="/manifest.webmanifest" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400,0,0"
+        />
         <link rel="stylesheet" href={`/static/nox-portal.css?v=${PORTAL_ASSET_VERSION}`} />
       </head>
       <body class={props.fullViewport ? "nox-app-body" : "nox-page-body"}>

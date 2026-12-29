@@ -534,7 +534,7 @@ export class SentinelBotEngine {
         });
         try {
           const channelName = renderTemplate(
-            cfg.dynamicVoiceNameTemplate || "🔊 Salon de {{username}}",
+            cfg.dynamicVoiceNameTemplate || "Salon de {{username}}",
             {
               user: event.username,
               username: event.username,
@@ -1194,6 +1194,53 @@ export class SentinelBotEngine {
 
     // 00. /voice <action> [valeur] [membre] — réservé au propriétaire du salon vocal dynamique
     if (event.commandName === "voice") {
+      const action = String(event.options.action ?? event.subcommand ?? "").trim().toLowerCase();
+
+      if (action === "claim") {
+        const currentChannelId = await this.#bus.findDynamicVoiceChannelByMember(
+          event.guildId,
+          event.userId,
+        );
+        if (!currentChannelId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              "⛔ Vous devez vous trouver dans un salon vocal dynamique pour le récupérer (`/voice claim`).",
+          });
+          return;
+        }
+        const currentOwner = await this.#bus.getDynamicVoiceOwner(currentChannelId);
+        if (currentOwner === event.userId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Vous êtes déjà propriétaire de ce salon vocal.",
+          });
+          return;
+        }
+        if (currentOwner && await this.#bus.isDynamicVoiceMember(currentChannelId, currentOwner)) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `⛔ Impossible : le propriétaire actuel (<@${currentOwner}>) est toujours présent dans le salon.`,
+          });
+          return;
+        }
+        await this.#bus.transferDynamicVoiceOwner(currentChannelId, event.guildId, event.userId);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: false,
+          content: `👑 <@${event.userId}> est désormais propriétaire de ce salon vocal.`,
+        });
+        return;
+      }
+
       const targetChannelId = await this.#bus.findDynamicVoiceChannelByOwner(
         event.guildId,
         event.userId,
@@ -1204,12 +1251,42 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: true,
           content:
-            "⛔ Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice`.",
+            "⛔ Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice` (ou utilisez `/voice claim` si le propriétaire est parti).",
         });
         return;
       }
 
-      const action = String(event.options.action ?? event.subcommand ?? "").trim().toLowerCase();
+      if (action === "transfer") {
+        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
+        if (!targetUser || targetUser === event.userId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Sélectionnez un autre membre présent dans le salon via `membre`.",
+          });
+          return;
+        }
+        const isPresent = await this.#bus.isDynamicVoiceMember(targetChannelId, targetUser);
+        if (!isPresent) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `⛔ <@${targetUser}> doit être présent dans votre salon vocal pour recevoir la propriété.`,
+          });
+          return;
+        }
+        await this.#bus.transferDynamicVoiceOwner(targetChannelId, event.guildId, targetUser);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: false,
+          content: `👑 Propriété du salon transférée à <@${targetUser}> par <@${event.userId}>.`,
+        });
+        return;
+      }
 
       if (action === "rename") {
         const nextName = String(event.options.valeur ?? event.options.name ?? "").trim().slice(

@@ -913,14 +913,24 @@ a {
 }
 
 .md-rule-card {
-  background: var(--nox-bg-surface);
-  border: 1px solid var(--nox-border-strong);
-  border-radius: 10px;
-  padding: 1rem;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 0.25rem 0;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  gap: 0.75rem;
+  box-shadow: none;
+}
+
+.md-rule-card.is-collapsed .md-rule-body {
+  display: none;
+}
+
+.md-rule-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .md-rule-stage {
@@ -1054,4 +1064,73 @@ a {
   color: var(--nox-accent-sage);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* Material Symbols & Collapse controls */
+.ms {
+  font-family: 'Material Symbols Outlined';
+  font-weight: 400;
+  font-style: normal;
+  font-size: 1.05rem;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.ms-sm {
+  font-size: 0.9rem;
+}
+
+.md-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--nox-border);
+  background: var(--nox-bg-elevated);
+  color: var(--nox-text-secondary);
+  cursor: pointer;
+  transition: transform 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.md-collapse-btn:hover {
+  color: var(--nox-accent-amber);
+  border-color: var(--nox-accent-amber-border);
+}
+
+.md-collapse-btn .ms {
+  transition: transform 0.15s ease;
+}
+
+.md-chain-group.is-collapsed .md-chain-header {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.md-chain-group.is-collapsed .md-chain-header .md-collapse-btn .ms,
+.md-rule-card.is-collapsed .md-rule-header .md-collapse-btn .ms {
+  transform: rotate(-90deg);
+}
+
+.md-chain-group.is-collapsed .md-chain-body {
+  display: none;
+}
+
+.md-chain-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }

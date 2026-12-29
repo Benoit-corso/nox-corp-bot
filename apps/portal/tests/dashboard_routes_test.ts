@@ -274,7 +274,7 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assert(!dashHtml.includes("ID actuel :"));
   assert(dashHtml.includes("#mod-logs"));
   assert(dashHtml.includes("@Staff"));
-  assert(dashHtml.includes('<optgroup label="📁 Modération">'));
+  assert(dashHtml.includes('<optgroup label="Modération">'));
   assert(dashHtml.includes("nox-tab-viewport"));
   assert(dashHtml.includes("nox-section-disabled"));
   assert(dashHtml.includes("autoResizeTextarea"));
@@ -824,13 +824,23 @@ Deno.test("dashboard - setup-server, embeds/send, and moderation history API", a
   );
   assertEquals(dashHtmlRes.status, 200);
   const html = await dashHtmlRes.text();
-  assert(html.includes('data-label="Automatisations"'));
+  assert(
+    html.includes('data-label="Gestion d&#39;événements"') ||
+      html.includes('data-label="Gestion d\'événements"'),
+  );
+  assert(
+    html.includes("Gestionnaire d&#39;événements") || html.includes("Gestionnaire d'événements"),
+  );
+  assert(html.includes("Material+Symbols+Outlined"));
   assert(html.includes('data-label="Gatekeeper"'));
   assert(html.includes('data-label="Embeds"'));
   assert(html.includes('data-label="Modération"'));
   assert(html.includes("Activer la réécriture des liens sociaux"));
   assert(html.includes("md-chain-group"));
   assert(html.includes("nox-live-pill"));
+  for (const oldEmoji of ["🧭", "⚙️", "⚡", "🔐", "🎫", "✨", "⚖️", "📁", "📎", "📤"]) {
+    assertEquals(html.includes(oldEmoji), false);
+  }
 });
 
 Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync stream", async () => {

@@ -33,6 +33,10 @@ function PortalLayout({
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{title} — Sentinel | Nox Corp</title>
         <link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400,0,0"
+        />
         <link rel="stylesheet" href="/static/nox-portal.css" />
       </head>
       <body style="display:flex;align-items:center;justify-content:center;padding:1.5rem;">

@@ -404,7 +404,8 @@ export function renderLinkedRolesPage(params: {
         {params.linkedUsername && (
           <div class="nox-card-elevated" style="border-color:var(--nox-accent-sage-border);">
             <span class="nox-badge nox-badge-sage" style="margin-bottom:0.5rem;">
-              ✓ SYNCHRONISATION RÉUSSIE
+              <span class="material-symbols-outlined ms ms-sm">check_circle</span>{" "}
+              SYNCHRONISATION RÉUSSIE
             </span>
             <p style="margin:0;font-size:0.92rem;">
               Votre compte Discord <strong>{params.linkedUsername}</strong>{" "}
@@ -439,7 +440,8 @@ export function renderLinkedRolesPage(params: {
           {params.oauthConfigured
             ? (
               <a href="/linked-roles/start" class="nox-btn nox-btn-primary">
-                🔗 Vérifier et lier mon compte Discord
+                <span class="material-symbols-outlined ms">link</span>{" "}
+                Vérifier et lier mon compte Discord
               </a>
             )
             : (

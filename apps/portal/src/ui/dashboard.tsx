@@ -107,7 +107,8 @@ export function renderLandingPage(params: {
                 rel="noopener noreferrer"
                 class="nox-btn nox-btn-primary"
               >
-                ➕ Inviter le bot sur mon serveur
+                <span class="material-symbols-outlined ms">add_circle</span>{" "}
+                Inviter le bot sur mon serveur
               </a>
             )}
             <a
@@ -117,10 +118,10 @@ export function renderLandingPage(params: {
               {params.session ? "Gérer mes serveurs →" : "Ouvrir la Console Discord"}
             </a>
             <a href="/polls" class="nox-btn nox-btn-sage">
-              📊 Sondages publics
+              <span class="material-symbols-outlined ms">bar_chart</span> Sondages publics
             </a>
             <a href="/linked-roles" class="nox-btn">
-              🔗 Rôles Liés
+              <span class="material-symbols-outlined ms">link</span> Rôles Liés
             </a>
           </div>
         </section>
@@ -336,7 +337,8 @@ export function renderDashboardGuildListPage(params: {
                           rel="noopener noreferrer"
                           class="nox-btn nox-btn-sage"
                         >
-                          ➕ Inviter en 1 clic
+                          <span class="material-symbols-outlined ms ms-sm">add</span>{" "}
+                          Inviter en 1 clic
                         </a>
                       )}
                   </div>
@@ -362,7 +364,7 @@ function ChannelSelect(props: {
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
   const formatLabel = (ch: DiscordGuildChannelSummary) =>
-    ch.type === 4 ? `📁 ${ch.name}` : ch.type === 2 ? `🔊 ${ch.name}` : `#${ch.name}`;
+    ch.type === 4 ? `[Cat] ${ch.name}` : ch.type === 2 ? `[Vocal] ${ch.name}` : `#${ch.name}`;
 
   const grouped = new Map<string, DiscordGuildChannelSummary[]>();
   const uncategorized: DiscordGuildChannelSummary[] = [];
@@ -385,7 +387,7 @@ function ChannelSelect(props: {
       <select name={props.name} class="nox-select" disabled={props.disabled}>
         <option value="">— Aucun salon sélectionné —</option>
         {Array.from(grouped.entries()).map(([catName, items]) => (
-          <optgroup key={catName} label={`📁 ${catName}`}>
+          <optgroup key={catName} label={catName}>
             {items.map((ch) => (
               <option key={ch.id} value={ch.id} selected={props.value === ch.id}>
                 {formatLabel(ch)}
@@ -509,10 +511,10 @@ export function renderGuildSettingsPage(params: {
   const offlineCount = Math.max(0, totalMembersCount - onlineCount);
 
   const channelTypeIcon = (type: number) => {
-    if (type === 2 || type === 13) return "🔊";
-    if (type === 5) return "📣";
-    if (type === 15) return "💬";
-    return "#";
+    if (type === 2 || type === 13) return "volume_up";
+    if (type === 5) return "campaign";
+    if (type === 15) return "forum";
+    return "tag";
   };
 
   const formatRoleColor = (color?: number) => {
@@ -570,7 +572,7 @@ export function renderGuildSettingsPage(params: {
                 data-tab="overview"
                 data-label="Vue du serveur"
               >
-                <span>🧭</span>
+                <span class="material-symbols-outlined ms">explore</span>
                 <span>Vue du serveur</span>
               </button>
             </div>
@@ -578,17 +580,17 @@ export function renderGuildSettingsPage(params: {
             <div class="nox-sidebar-group" role="tablist">
               <div class="nox-sidebar-label">Configuration</div>
               <button type="button" class="nox-tab" data-tab="general" data-label="Général">
-                <span>⚙️</span>
+                <span class="material-symbols-outlined ms">tune</span>
                 <span>Général</span>
               </button>
               <button
                 type="button"
                 class="nox-tab"
                 data-tab="rules"
-                data-label="Automatisations"
+                data-label="Gestion d'événements"
               >
-                <span>⚡</span>
-                <span>Automatisations</span>
+                <span class="material-symbols-outlined ms">account_tree</span>
+                <span>Gestion d'événements</span>
               </button>
               <button
                 type="button"
@@ -596,19 +598,19 @@ export function renderGuildSettingsPage(params: {
                 data-tab="raid"
                 data-label="Gatekeeper"
               >
-                <span>🔐</span>
+                <span class="material-symbols-outlined ms">verified_user</span>
                 <span>Gatekeeper</span>
               </button>
               <button type="button" class="nox-tab" data-tab="tickets" data-label="Tickets">
-                <span>🎫</span>
+                <span class="material-symbols-outlined ms">confirmation_number</span>
                 <span>Tickets</span>
               </button>
               <button type="button" class="nox-tab" data-tab="embeds" data-label="Embeds">
-                <span>✨</span>
+                <span class="material-symbols-outlined ms">auto_awesome</span>
                 <span>Embeds</span>
               </button>
               <button type="button" class="nox-tab" data-tab="moderation" data-label="Modération">
-                <span>⚖️</span>
+                <span class="material-symbols-outlined ms">gavel</span>
                 <span>Modération</span>
               </button>
             </div>
@@ -661,8 +663,9 @@ export function renderGuildSettingsPage(params: {
                 style="margin-bottom:1rem;border-color:var(--nox-accent-red-border);background:var(--nox-accent-red-soft);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;"
               >
                 <div style="font-size:0.85rem;">
-                  <strong style="color:var(--nox-accent-red);">
-                    ⚠️ Hiérarchie des rôles insuffisante :
+                  <strong style="color:var(--nox-accent-red);display:inline-flex;align-items:center;gap:0.3rem;">
+                    <span class="material-symbols-outlined ms ms-sm">warning</span>{" "}
+                    Hiérarchie des rôles insuffisante :
                   </strong>{" "}
                   le rôle du bot (position{" "}
                   {roleHierarchyStatus.botHighestPosition}) doit être strictement au-dessus du rôle
@@ -682,8 +685,9 @@ export function renderGuildSettingsPage(params: {
                 style="margin-bottom:1rem;border-color:var(--nox-accent-amber-border);background:var(--nox-accent-amber-soft);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;"
               >
                 <div style="font-size:0.85rem;">
-                  <strong style="color:var(--nox-accent-amber);">
-                    🚀 Première installation :
+                  <strong style="color:var(--nox-accent-amber);display:inline-flex;align-items:center;gap:0.3rem;">
+                    <span class="material-symbols-outlined ms ms-sm">rocket_launch</span>{" "}
+                    Première installation :
                   </strong>{" "}
                   organisez automatiquement la hiérarchie des rôles et verrouillez les permissions
                   des salons de modération et de vérification.
@@ -782,8 +786,11 @@ export function renderGuildSettingsPage(params: {
                                     .filter((c) => !c.parentId)
                                     .map((ch) => (
                                       <div key={ch.id} class="nox-chan-row">
-                                        <span>
-                                          <span style="margin-right:0.4rem;color:var(--nox-text-muted);">
+                                        <span style="display:inline-flex;align-items:center;gap:0.4rem;">
+                                          <span
+                                            class="material-symbols-outlined ms ms-sm"
+                                            style="color:var(--nox-text-muted);"
+                                          >
                                             {channelTypeIcon(ch.type)}
                                           </span>
                                           {ch.name}
@@ -800,7 +807,12 @@ export function renderGuildSettingsPage(params: {
                                 return (
                                   <div key={cat.id} class="nox-cat-group">
                                     <div class="nox-cat-title">
-                                      <span>📁 {cat.name}</span>
+                                      <span style="display:inline-flex;align-items:center;gap:0.35rem;">
+                                        <span class="material-symbols-outlined ms ms-sm">
+                                          folder
+                                        </span>
+                                        {cat.name}
+                                      </span>
                                       <span class="nox-mono">{children.length}</span>
                                     </div>
                                     {children.length === 0
@@ -811,8 +823,11 @@ export function renderGuildSettingsPage(params: {
                                       )
                                       : children.map((ch) => (
                                         <div key={ch.id} class="nox-chan-row">
-                                          <span>
-                                            <span style="margin-right:0.4rem;color:var(--nox-text-muted);">
+                                          <span style="display:inline-flex;align-items:center;gap:0.4rem;">
+                                            <span
+                                              class="material-symbols-outlined ms ms-sm"
+                                              style="color:var(--nox-text-muted);"
+                                            >
                                               {channelTypeIcon(ch.type)}
                                             </span>
                                             {ch.name}
@@ -1014,7 +1029,8 @@ export function renderGuildSettingsPage(params: {
                           roleHierarchyStatus?.checked && !roleHierarchyStatus.isValid,
                         )}
                       >
-                        🛡️ Vérifier hiérarchie &amp; permissions salons
+                        <span class="material-symbols-outlined ms ms-sm">shield</span>{" "}
+                        Vérifier hiérarchie &amp; permissions salons
                       </button>
                     </div>
                   </div>
@@ -1133,18 +1149,17 @@ export function renderGuildSettingsPage(params: {
                 </div>
               </section>
 
-              {/* ONGLET 2 : AUTOMATISATIONS MULTI-CHAÎNES (TRIGGER -> ACTION) */}
+              {/* ONGLET 2 : GESTIONNAIRE D'ÉVÉNEMENTS */}
               <section class="nox-tab-panel" data-panel="rules">
                 <div class="nox-card" style="display:flex;flex-direction:column;gap:1.25rem;">
                   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
                     <div>
                       <h2 style="margin:0;font-size:1.1rem;">
-                        Automatisations Multi-Chaînes (Trigger → Action)
+                        Gestionnaire d'événements
                       </h2>
                       <p style="margin:0.25rem 0 0;font-size:0.85rem;color:var(--nox-text-secondary);">
-                        Créez plusieurs chaînes indépendantes à partir de n'importe quel événement
-                        (anti-spam, arrivées, tickets, vocaux, avertissements) et chaînez leurs
-                        étapes.
+                        Orchestrez des scénarios réactifs multi-étapes à partir des événements
+                        Discord du serveur.
                       </p>
                     </div>
                     <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.875rem;font-weight:600;cursor:pointer;">
@@ -1305,7 +1320,8 @@ export function renderGuildSettingsPage(params: {
                         value="1"
                         checked={config.ticketsLocked}
                       />
-                      🔒 Verrouiller l'ouverture de nouveaux tickets sur le serveur
+                      <span class="material-symbols-outlined ms ms-sm">lock</span>{" "}
+                      Verrouiller l'ouverture de nouveaux tickets sur le serveur
                     </label>
 
                     <div>
@@ -1402,7 +1418,10 @@ export function renderGuildSettingsPage(params: {
                                   <span class="nox-badge">{t.category}</span>
                                   {t.attachmentCount > 0 && (
                                     <span class="nox-badge">
-                                      📎 {t.attachmentCount} pièce{t.attachmentCount > 1 ? "s" : ""}
+                                      <span class="material-symbols-outlined ms ms-sm">
+                                        attach_file
+                                      </span>
+                                      {t.attachmentCount} pièce{t.attachmentCount > 1 ? "s" : ""}
                                       {" "}
                                       jointe{t.attachmentCount > 1 ? "s" : ""}
                                     </span>
@@ -1473,7 +1492,8 @@ export function renderGuildSettingsPage(params: {
                         class="nox-btn nox-btn-primary"
                         style="padding:0.42rem 0.9rem;font-size:0.8rem;"
                       >
-                        📤 Publier dans le salon
+                        <span class="material-symbols-outlined ms ms-sm">send</span>{" "}
+                        Publier dans le salon
                       </button>
                     </div>
 
@@ -1876,9 +1896,12 @@ export function renderGuildSettingsPage(params: {
     rules = rules.filter(function(r) { return !toDelete.has(r.id); });
   }
 
-  function buildRuleCardElement(rule, isChild) {
+  var collapsedChains = new Set();
+  var collapsedRules = new Set();
+
+  function buildRuleCardElement(rule, isChild, onRootNameChange) {
     var card = document.createElement('div');
-    card.className = 'md-rule-card';
+    card.className = 'md-rule-card' + (collapsedRules.has(rule.id) ? ' is-collapsed' : '');
 
     var hasThresh = triggerUsesThreshold(rule.trigger.type);
     var hasWin = triggerUsesWindow(rule.trigger.type);
@@ -1911,68 +1934,74 @@ export function renderGuildSettingsPage(params: {
         '<option value="voice_join" ' + (rule.trigger.type === 'voice_join' ? 'selected' : '') + '>Vocal · Connexion à un salon vocal</option>';
 
     card.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
-        '<div style="display:flex;align-items:center;gap:0.65rem;flex:1;min-width:220px;">' +
+      '<div class="md-rule-header" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">' +
+        '<div style="display:flex;align-items:center;gap:0.55rem;flex:1;min-width:220px;">' +
+          '<button type="button" class="md-collapse-btn rule-collapse-btn" title="Plier / Déplier">' +
+            '<span class="material-symbols-outlined ms ms-sm">expand_more</span>' +
+          '</button>' +
           '<input type="checkbox" class="rule-enabled" ' + (rule.enabled ? 'checked' : '') + ' />' +
           '<label class="md-field" style="flex:1;max-width:320px;">' +
-            '<span class="md-field-label">' + (isChild ? 'Nom de l\\'étape' : 'Nom de la règle racine') + '</span>' +
+            '<span class="md-field-label">' + (isChild ? 'Nom de la sous-règle' : 'Nom de la règle') + '</span>' +
             '<input type="text" class="md-input rule-name" value="' + rule.name.replace(/"/g, '&quot;') + '" style="font-weight:600;" />' +
           '</label>' +
+          '<span class="nox-badge rule-summary-badge">' + rule.action.type + '</span>' +
         '</div>' +
         '<button type="button" class="nox-btn nox-btn-danger rule-remove" style="padding:0.28rem 0.65rem;font-size:0.75rem;">' +
-          (isChild ? 'Supprimer l\\'étape' : 'Supprimer la chaîne') +
+          (isChild ? 'Supprimer la sous-règle' : 'Supprimer la chaîne') +
         '</button>' +
       '</div>' +
-      '<div class="md-rule-stage">' +
-        '<div class="md-rule-stage-head"><span class="md-stage-pill is-when">QUAND</span><span>' + (isChild ? 'Condition d\\'enchaînement' : 'Événement déclencheur') + '</span></div>' +
-        '<div class="nox-grid-3">' +
-          '<label class="md-field">' +
-            '<span class="md-field-label">Événement</span>' +
-            '<select class="md-select rule-trigger-type">' + triggerOptions + '</select>' +
-          '</label>' +
-          '<label class="md-field rule-thresh-wrap ' + (hasThresh ? '' : 'is-disabled') + '">' +
-            '<span class="md-field-label">Seuil</span>' +
-            '<input type="number" min="1" max="100" class="md-input rule-threshold" value="' + (hasThresh ? rule.trigger.threshold : '') + '" placeholder="' + (hasThresh ? '5' : 'Non applicable') + '" ' + (hasThresh ? '' : 'disabled') + ' />' +
-          '</label>' +
-          '<label class="md-field rule-window-wrap ' + (hasWin ? '' : 'is-disabled') + '">' +
-            '<span class="md-field-label">Fenêtre (secondes)</span>' +
-            '<input type="number" min="1" max="86400" class="md-input rule-window" value="' + (hasWin ? rule.trigger.windowSeconds : '') + '" placeholder="' + (hasWin ? '10' : 'Non applicable') + '" ' + (hasWin ? '' : 'disabled') + ' />' +
-          '</label>' +
+      '<div class="md-rule-body">' +
+        '<div class="md-rule-stage">' +
+          '<div class="md-rule-stage-head"><span class="md-stage-pill is-when">QUAND</span><span>' + (isChild ? 'Condition d\\'enchaînement' : 'Événement déclencheur') + '</span></div>' +
+          '<div class="nox-grid-3">' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Événement</span>' +
+              '<select class="md-select rule-trigger-type">' + triggerOptions + '</select>' +
+            '</label>' +
+            '<label class="md-field rule-thresh-wrap ' + (hasThresh ? '' : 'is-disabled') + '">' +
+              '<span class="md-field-label">Seuil</span>' +
+              '<input type="number" min="1" max="100" class="md-input rule-threshold" value="' + (hasThresh ? rule.trigger.threshold : '') + '" placeholder="' + (hasThresh ? '5' : 'Non applicable') + '" ' + (hasThresh ? '' : 'disabled') + ' />' +
+            '</label>' +
+            '<label class="md-field rule-window-wrap ' + (hasWin ? '' : 'is-disabled') + '">' +
+              '<span class="md-field-label">Fenêtre (secondes)</span>' +
+              '<input type="number" min="1" max="86400" class="md-input rule-window" value="' + (hasWin ? rule.trigger.windowSeconds : '') + '" placeholder="' + (hasWin ? '10' : 'Non applicable') + '" ' + (hasWin ? '' : 'disabled') + ' />' +
+            '</label>' +
+          '</div>' +
         '</div>' +
-      '</div>' +
-      '<div class="md-rule-stage">' +
-        '<div class="md-rule-stage-head"><span class="md-stage-pill is-then">ALORS</span><span>Action appliquée</span></div>' +
-        '<div class="nox-grid-3">' +
-          '<label class="md-field">' +
-            '<span class="md-field-label">Action</span>' +
-            '<select class="md-select rule-action-type">' +
-              '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer &amp; Avertir</option>' +
-              '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
-              '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
-              '<option value="add_role" ' + (rule.action.type === 'add_role' ? 'selected' : '') + '>Attribuer un rôle</option>' +
-              '<option value="log_channel" ' + (rule.action.type === 'log_channel' ? 'selected' : '') + '>Envoyer un message / log</option>' +
-              '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
-              '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
-            '</select>' +
-          '</label>' +
-          '<label class="md-field rule-value-wrap ' + (hasDur ? '' : 'is-disabled') + '">' +
-            '<span class="md-field-label">Valeur / Durée (secondes)</span>' +
-            '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
-          '</label>' +
-          '<label class="md-field">' +
-            '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
-            '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
-          '</label>' +
-        '</div>' +
-        '<div class="nox-grid-2">' +
-          '<label class="md-field rule-channel-wrap ' + (hasChan ? '' : 'is-disabled') + '" style="' + (hasChan ? '' : 'display:none;') + '">' +
-            '<span class="md-field-label">Salon cible</span>' +
-            '<select class="md-select rule-target-channel" ' + (hasChan ? '' : 'disabled') + '>' + channelOpts + '</select>' +
-          '</label>' +
-          '<label class="md-field rule-role-wrap ' + (hasRole ? '' : 'is-disabled') + '" style="' + (hasRole ? '' : 'display:none;') + '">' +
-            '<span class="md-field-label">Rôle à attribuer</span>' +
-            '<select class="md-select rule-target-role" ' + (hasRole ? '' : 'disabled') + '>' + roleOpts + '</select>' +
-          '</label>' +
+        '<div class="md-rule-stage">' +
+          '<div class="md-rule-stage-head"><span class="md-stage-pill is-then">ALORS</span><span>Action appliquée</span></div>' +
+          '<div class="nox-grid-3">' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Action</span>' +
+              '<select class="md-select rule-action-type">' +
+                '<option value="delete_warn" ' + (rule.action.type === 'delete_warn' ? 'selected' : '') + '>Supprimer &amp; Avertir</option>' +
+                '<option value="timeout" ' + (rule.action.type === 'timeout' ? 'selected' : '') + '>Exclusion temporaire (Timeout)</option>' +
+                '<option value="quarantine" ' + (rule.action.type === 'quarantine' ? 'selected' : '') + '>Quarantaine (Rôle)</option>' +
+                '<option value="add_role" ' + (rule.action.type === 'add_role' ? 'selected' : '') + '>Attribuer un rôle</option>' +
+                '<option value="log_channel" ' + (rule.action.type === 'log_channel' ? 'selected' : '') + '>Envoyer un message / log</option>' +
+                '<option value="kick" ' + (rule.action.type === 'kick' ? 'selected' : '') + '>Expulser (Kick)</option>' +
+                '<option value="ban" ' + (rule.action.type === 'ban' ? 'selected' : '') + '>Bannir (Ban)</option>' +
+              '</select>' +
+            '</label>' +
+            '<label class="md-field rule-value-wrap ' + (hasDur ? '' : 'is-disabled') + '">' +
+              '<span class="md-field-label">Valeur / Durée (secondes)</span>' +
+              '<input type="number" min="0" max="2419200" class="md-input rule-action-value" value="' + (hasDur ? (rule.action.value || 300) : '') + '" placeholder="' + (hasDur ? '300' : 'Non applicable') + '" ' + (hasDur ? '' : 'disabled') + ' />' +
+            '</label>' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Message ({{user}}, {{channel}}, {{duration}})</span>' +
+              '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
+            '</label>' +
+          '</div>' +
+          '<div class="nox-grid-2">' +
+            '<label class="md-field rule-channel-wrap ' + (hasChan ? '' : 'is-disabled') + '" style="' + (hasChan ? '' : 'display:none;') + '">' +
+              '<span class="md-field-label">Salon cible</span>' +
+              '<select class="md-select rule-target-channel" ' + (hasChan ? '' : 'disabled') + '>' + channelOpts + '</select>' +
+            '</label>' +
+            '<label class="md-field rule-role-wrap ' + (hasRole ? '' : 'is-disabled') + '" style="' + (hasRole ? '' : 'display:none;') + '">' +
+              '<span class="md-field-label">Rôle à attribuer</span>' +
+              '<select class="md-select rule-target-role" ' + (hasRole ? '' : 'disabled') + '>' + roleOpts + '</select>' +
+            '</label>' +
+          '</div>' +
         '</div>' +
       '</div>';
 
@@ -1986,9 +2015,20 @@ export function renderGuildSettingsPage(params: {
     var chanSelect = card.querySelector('.rule-target-channel');
     var roleWrap = card.querySelector('.rule-role-wrap');
     var roleSelect = card.querySelector('.rule-target-role');
+    var summaryBadge = card.querySelector('.rule-summary-badge');
 
+    card.querySelector('.rule-collapse-btn').addEventListener('click', function() {
+      var collapsed = card.classList.toggle('is-collapsed');
+      if (collapsed) collapsedRules.add(rule.id);
+      else collapsedRules.delete(rule.id);
+    });
     card.querySelector('.rule-enabled').addEventListener('change', function(e) { rule.enabled = e.target.checked; });
-    card.querySelector('.rule-name').addEventListener('input', function(e) { rule.name = e.target.value; });
+    card.querySelector('.rule-name').addEventListener('input', function(e) {
+      rule.name = e.target.value;
+      if (typeof onRootNameChange === 'function') {
+        onRootNameChange(rule.name);
+      }
+    });
     card.querySelector('.rule-trigger-type').addEventListener('change', function(e) {
       rule.trigger.type = e.target.value;
       var t = triggerUsesThreshold(rule.trigger.type);
@@ -2007,6 +2047,7 @@ export function renderGuildSettingsPage(params: {
     winInput.addEventListener('input', function(e) { rule.trigger.windowSeconds = Number(e.target.value) || 5; });
     card.querySelector('.rule-action-type').addEventListener('change', function(e) {
       rule.action.type = e.target.value;
+      if (summaryBadge) summaryBadge.textContent = rule.action.type;
       var d = actionHasDuration(rule.action.type);
       valInput.disabled = !d;
       valWrap.classList.toggle('is-disabled', !d);
@@ -2061,24 +2102,39 @@ export function renderGuildSettingsPage(params: {
 
     var roots = rules.filter(function(r) { return !r.trigger || !r.trigger.parentRuleId; });
     if (roots.length === 0) {
-      container.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.5rem 0;">Aucune chaîne d\\'automatisation configurée. Cliquez sur « + Nouvelle chaîne (Événement) » pour commencer.</div>';
+      container.innerHTML = '<div style="font-size:0.84rem;color:var(--nox-text-muted);padding:0.5rem 0;">Aucune chaîne d\\'événements configurée. Cliquez sur « + Nouvelle chaîne (Événement) » pour commencer.</div>';
       return;
     }
 
     roots.forEach(function(root, cIdx) {
       var group = document.createElement('div');
-      group.className = 'md-chain-group';
+      group.className = 'md-chain-group' + (collapsedChains.has(root.id) ? ' is-collapsed' : '');
 
       var header = document.createElement('div');
       header.className = 'md-chain-header';
       header.innerHTML =
-        '<div style="display:flex;align-items:center;gap:0.5rem;">' +
+        '<div style="display:flex;align-items:center;gap:0.5rem;min-width:0;">' +
+          '<button type="button" class="md-collapse-btn chain-collapse-btn" title="Plier / Déplier la chaîne">' +
+            '<span class="material-symbols-outlined ms ms-sm">expand_more</span>' +
+          '</button>' +
           '<span class="nox-badge nox-badge-amber">CHAÎNE #' + (cIdx + 1) + '</span>' +
-          '<strong style="font-size:0.9rem;">' + root.name.replace(/</g, '&lt;') + '</strong>' +
+          '<strong class="md-chain-title" style="font-size:0.9rem;">' + (root.name || 'Sans nom').replace(/</g, '&lt;') + '</strong>' +
         '</div>' +
-        '<button type="button" class="nox-btn nox-btn-sage chain-add-step" style="padding:0.28rem 0.65rem;font-size:0.75rem;">+ Ajouter une étape à cette chaîne</button>';
+        '<button type="button" class="nox-btn nox-btn-sage chain-add-step" style="padding:0.28rem 0.65rem;font-size:0.75rem;">+ Ajouter une sous-règle</button>';
       group.appendChild(header);
-      group.appendChild(buildRuleCardElement(root, false));
+
+      var titleEl = header.querySelector('.md-chain-title');
+      header.querySelector('.chain-collapse-btn').addEventListener('click', function() {
+        var collapsed = group.classList.toggle('is-collapsed');
+        if (collapsed) collapsedChains.add(root.id);
+        else collapsedChains.delete(root.id);
+      });
+
+      var bodyWrap = document.createElement('div');
+      bodyWrap.className = 'md-chain-body';
+      bodyWrap.appendChild(buildRuleCardElement(root, false, function(nextName) {
+        if (titleEl) titleEl.textContent = nextName.trim() || 'Sans nom';
+      }));
 
       var children = collectChainSteps(root.id);
       if (children.length > 0) {
@@ -2087,15 +2143,17 @@ export function renderGuildSettingsPage(params: {
         children.forEach(function(child, sIdx) {
           var conn = document.createElement('div');
           conn.className = 'md-chain-step-connector';
-          conn.textContent = '↳ Étape ' + (sIdx + 2) + ' (chaînée)';
+          conn.textContent = 'Étape ' + (sIdx + 2) + ' (sous-règle)';
           childWrap.appendChild(conn);
           childWrap.appendChild(buildRuleCardElement(child, true));
         });
-        group.appendChild(childWrap);
+        bodyWrap.appendChild(childWrap);
       }
+      group.appendChild(bodyWrap);
 
       var lastId = children.length > 0 ? children[children.length - 1].id : root.id;
       header.querySelector('.chain-add-step').addEventListener('click', function() {
+        collapsedChains.delete(root.id);
         rules.push({
           id: 'step_' + (rules.length + 1) + '_' + Date.now().toString(36).slice(-4),
           name: 'Étape ' + (children.length + 2) + ' — ' + root.name,
@@ -2109,7 +2167,7 @@ export function renderGuildSettingsPage(params: {
           action: {
             type: 'timeout',
             value: 600,
-            messageTemplate: '🔇 {{user}} sanctionné ({{duration}}) suite à {{rule}}.'
+            messageTemplate: '{{user}} sanctionné ({{duration}}) suite à {{rule}}.'
           }
         });
         renderRules();
@@ -2136,7 +2194,7 @@ export function renderGuildSettingsPage(params: {
         action: {
           type: 'log_channel',
           value: 0,
-          messageTemplate: '👋 Bienvenue {{user}} sur le serveur !'
+          messageTemplate: 'Bienvenue {{user}} sur le serveur !'
         }
       });
       renderRules();
@@ -2601,7 +2659,7 @@ export function renderGuildSettingsPage(params: {
           ? ('Pris en charge · ' + escHtml(t.claimedByName || t.claimedBy || 'Modérateur'))
           : 'Ouvert — En attente');
       var attBadge = t.attachmentCount > 0
-        ? '<span class="nox-badge">📎 ' + t.attachmentCount + ' pièce' + (t.attachmentCount > 1 ? 's' : '') + ' jointe' + (t.attachmentCount > 1 ? 's' : '') + '</span>'
+        ? '<span class="nox-badge"><span class="material-symbols-outlined ms ms-sm">attach_file</span> ' + t.attachmentCount + ' pièce' + (t.attachmentCount > 1 ? 's' : '') + ' jointe' + (t.attachmentCount > 1 ? 's' : '') + '</span>'
         : '';
       var btns = t.status !== 'closed'
         ? ((t.status === 'open'
