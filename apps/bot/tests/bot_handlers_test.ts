@@ -1612,3 +1612,95 @@ Deno.test("bot/automation - handles member_leave, voice_leave, caps_flood, and a
   assertEquals(discord.deletedMessages.includes("m_att_2"), true);
   await bus.close();
 });
+
+Deno.test("bot/voice_panel & messageFormat - sends control panel in dynamic voice channel, handles buttons/modals, and supports embed format", async () => {
+  const { store, bus, discord, engine } = await setupEngine();
+
+  await store.upsertGuildConfig("guild_vp", {
+    dynamicVoiceEnabled: true,
+    dynamicVoiceControlPanelEnabled: true,
+    dynamicVoiceLobbyChannelId: "vc_lobby",
+    dynamicVoiceNameTemplate: "Salon de {{username}}",
+    modLogChannelId: "ch_logs",
+    automationRules: [
+      {
+        id: "join_emb",
+        name: "Bienvenue Embed",
+        enabled: true,
+        trigger: { type: "member_join", threshold: 1, windowSeconds: 1 },
+        action: {
+          type: "log_channel",
+          targetChannelId: "ch_logs",
+          messageTemplate: "Bienvenue {{username}}",
+          messageFormat: "embed",
+        },
+      },
+    ],
+  });
+
+  // 1. Trigger member_join with embed format
+  await engine.handleMemberJoin({
+    guildId: "guild_vp",
+    userId: "175928847299117063",
+    username: "Nox",
+    hasCustomAvatar: true,
+    isBot: false,
+  });
+  const joinEmbedMsg = discord.sentMessages.find((m) => m.channelId === "ch_logs");
+  assertEquals(joinEmbedMsg?.embeds?.[0]?.description, "Bienvenue Nox");
+
+  // 2. Join dynamic voice lobby -> creates channel + posts control panel inside it
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_vp",
+    userId: "u_1",
+    username: "Nox",
+    newChannelId: "vc_lobby",
+  });
+  const createdVcId = discord.createdVoiceChannels[0].channelId;
+  const panelMsg = discord.sentMessages.find((m) => m.channelId === createdVcId);
+  assertEquals(panelMsg?.embeds?.[0]?.title, "Panneau du salon vocal");
+  assertEquals(panelMsg?.buttons?.length, 5);
+
+  // 3. Click Rename button -> opens modal -> submit modal
+  await engine.handleButtonInteraction({
+    interactionId: "i_ren",
+    interactionToken: "t_ren",
+    guildId: "guild_vp",
+    channelId: createdVcId,
+    userId: "u_1",
+    username: "Nox",
+    isStaff: false,
+    customId: "dvoice:rename",
+  });
+  assertEquals(discord.openedModals.at(-1)?.customId, "dvoice:rename_modal");
+
+  await engine.handleModalSubmit({
+    interactionId: "i_ren_sub",
+    interactionToken: "t_ren_sub",
+    guildId: "guild_vp",
+    channelId: createdVcId,
+    userId: "u_1",
+    username: "Nox",
+    isStaff: false,
+    customId: "dvoice:rename_modal",
+    fields: { name: "Lounge Privé" },
+  });
+  assert(
+    discord.interactionReplies.at(-1)?.content.includes("Lounge Privé"),
+  );
+
+  // 4. Click Toggle Lock button
+  await engine.handleButtonInteraction({
+    interactionId: "i_lock",
+    interactionToken: "t_lock",
+    guildId: "guild_vp",
+    channelId: createdVcId,
+    userId: "u_1",
+    username: "Nox",
+    isStaff: false,
+    customId: "dvoice:toggle_lock",
+  });
+  assert(discord.interactionReplies.at(-1)?.content.includes("verrouillé"));
+
+  await bus.close();
+});

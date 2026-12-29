@@ -31,6 +31,7 @@ export interface SentinelConfig {
   metaClientId?: string;
   metaClientSecret?: string;
   metaAccessToken?: string;
+  instagramLoginConfigId?: string;
   threadsClientId?: string;
   threadsClientSecret?: string;
   threadsAccessToken?: string;
@@ -143,6 +144,7 @@ export function loadConfig(
     metaClientId: env.META_CLIENT_ID || undefined,
     metaClientSecret: env.META_CLIENT_SECRET || undefined,
     metaAccessToken: env.META_ACCESS_TOKEN || undefined,
+    instagramLoginConfigId: env.INSTAGRAM_LOGIN_CONFIG_ID || undefined,
     threadsClientId: env.THREADS_CLIENT_ID || undefined,
     threadsClientSecret: env.THREADS_CLIENT_SECRET || undefined,
     threadsAccessToken: env.THREADS_ACCESS_TOKEN || undefined,

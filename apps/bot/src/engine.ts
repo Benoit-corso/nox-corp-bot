@@ -118,6 +118,7 @@ export class SentinelBotEngine {
   readonly #socialEmbedService: StandaloneSocialEmbedService;
   readonly #botOwnerDiscordId?: string;
   readonly #pollRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #lockedDynamicVoiceChannels = new Set<string>();
 
   constructor(deps: BotEngineDependencies) {
     this.#store = deps.store;
@@ -530,6 +531,12 @@ export class SentinelBotEngine {
           await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty")
             .catch(() => {});
           await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
+          this.#lockedDynamicVoiceChannels.delete(event.oldChannelId);
+          await this.#bus.publishEvent({
+            type: "dashboard.sync",
+            guildId: event.guildId,
+            scope: "overview",
+          }).catch(() => {});
         }
       }
     }
@@ -581,7 +588,38 @@ export class SentinelBotEngine {
 
           await this.#bus.registerDynamicVoiceChannel(createdId, event.guildId, event.userId);
           await this.#bus.trackDynamicVoiceJoin(createdId, event.userId);
+          await this.#bus.updateGuildVoiceState(event.guildId, event.userId, createdId).catch(
+            () => {},
+          );
           await this.#discord.moveMemberVoiceChannel(event.guildId, event.userId, createdId);
+          if (cfg.dynamicVoiceControlPanelEnabled) {
+            await this.#discord.sendMessage(createdId, {
+              embeds: [
+                {
+                  title: "Panneau du salon vocal",
+                  description:
+                    `Salon créé par <@${event.userId}>. Utilisez les boutons ci-dessous pour gérer votre salon sans taper de commande.`,
+                  color: 0xeab308,
+                },
+              ],
+              buttons: [
+                { customId: "dvoice:rename", label: "Renommer", style: "primary" },
+                { customId: "dvoice:status", label: "Statut", style: "secondary" },
+                {
+                  customId: "dvoice:toggle_lock",
+                  label: "Verrouiller / Ouvrir",
+                  style: "secondary",
+                },
+                { customId: "dvoice:limit", label: "Limite", style: "secondary" },
+                { customId: "dvoice:claim", label: "Claim", style: "success" },
+              ],
+            }).catch(() => {});
+          }
+          await this.#bus.publishEvent({
+            type: "dashboard.sync",
+            guildId: event.guildId,
+            scope: "overview",
+          }).catch(() => {});
         } catch (err) {
           this.#logger.error(
             "Failed to create or move member into dynamic voice channel (check Manage Channels & Move Members permissions)",
@@ -649,7 +687,9 @@ export class SentinelBotEngine {
       await this.#bus.saveVerificationSession(token, {
         guildId: event.guildId,
         discordUserId: event.userId,
-        allowedProviders: cfg.requiredOauthProviders,
+        allowedProviders: cfg.requiredOauthProviders.length > 0
+          ? cfg.requiredOauthProviders
+          : ["x", "twitch", "youtube", "reddit", "steam", "meta", "threads", "instagram"],
       });
 
       const verifyUrl = `${this.#portalBaseUrl}/verify?token=${encodeURIComponent(token)}`;
@@ -813,6 +853,153 @@ export class SentinelBotEngine {
           },
         ],
       });
+      return;
+    }
+
+    // 7. Panneau interactif des Salons Vocaux Dynamiques
+    if (event.customId.startsWith("dvoice:")) {
+      const targetChannelId = event.channelId;
+      const isDyn = await this.#bus.isDynamicVoiceChannel(targetChannelId);
+      if (!isDyn) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Ce bouton n'est plus lié à un salon vocal dynamique actif.",
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:claim") {
+        const currentOwner = await this.#bus.getDynamicVoiceOwner(targetChannelId);
+        if (currentOwner === event.userId) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Vous êtes déjà propriétaire de ce salon vocal.",
+          });
+          return;
+        }
+        const inChannel = await this.#bus.isDynamicVoiceMember(targetChannelId, event.userId);
+        if (!inChannel) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Rejoignez le salon vocal pour pouvoir le récupérer.",
+          });
+          return;
+        }
+        if (
+          currentOwner &&
+          await this.#bus.isDynamicVoiceMember(targetChannelId, currentOwner)
+        ) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `Impossible : le propriétaire actuel (<@${currentOwner}>) est toujours présent dans le salon.`,
+          });
+          return;
+        }
+        await this.#bus.transferDynamicVoiceOwner(targetChannelId, event.guildId, event.userId);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Vous êtes désormais propriétaire de ce salon vocal.",
+        });
+        return;
+      }
+
+      const ownerId = await this.#bus.getDynamicVoiceOwner(targetChannelId);
+      if (ownerId !== event.userId) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content:
+            "Seul le propriétaire actuel du salon peut utiliser ce contrôle (ou utilisez Claim s'il est parti).",
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:toggle_lock") {
+        const nextLocked = !this.#lockedDynamicVoiceChannels.has(targetChannelId);
+        if (nextLocked) {
+          this.#lockedDynamicVoiceChannels.add(targetChannelId);
+        } else {
+          this.#lockedDynamicVoiceChannels.delete(targetChannelId);
+        }
+        await this.#discord.setVoiceChannelLocked(event.guildId, targetChannelId, nextLocked);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: nextLocked
+            ? "Votre salon vocal est désormais **verrouillé**."
+            : "Votre salon vocal est désormais **ouvert**.",
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:rename") {
+        await this.#discord.openModal({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          customId: "dvoice:rename_modal",
+          title: "Renommer le salon vocal",
+          fields: [
+            {
+              customId: "name",
+              label: "Nouveau nom du salon",
+              style: "short",
+              required: true,
+              placeholder: "Ex : Session Gaming",
+            },
+          ],
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:status") {
+        await this.#discord.openModal({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          customId: "dvoice:status_modal",
+          title: "Statut du salon vocal",
+          fields: [
+            {
+              customId: "status",
+              label: "Statut (laisser vide pour effacer)",
+              style: "short",
+              required: false,
+              placeholder: "Ex : En partie classée",
+            },
+          ],
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:limit") {
+        await this.#discord.openModal({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          customId: "dvoice:limit_modal",
+          title: "Limite de places",
+          fields: [
+            {
+              customId: "limit",
+              label: "Nombre de places (0 = illimité, max 99)",
+              style: "short",
+              required: true,
+              placeholder: "Ex : 5",
+            },
+          ],
+        });
+      }
     }
   }
 
@@ -821,6 +1008,71 @@ export class SentinelBotEngine {
   // ===========================================================================
   async handleModalSubmit(event: ModalSubmitInteractionEvent): Promise<void> {
     if (!event.guildId) return;
+
+    // 0. Contrôles vocaux dynamiques via modales
+    if (event.customId.startsWith("dvoice:")) {
+      const targetChannelId = event.channelId;
+      const ownerId = await this.#bus.getDynamicVoiceOwner(targetChannelId);
+      if (ownerId !== event.userId) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Seul le propriétaire actuel du salon peut modifier ce paramètre.",
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:rename_modal") {
+        const nextName = (event.fields.name ?? "").trim().slice(0, 90);
+        if (!nextName) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: "Indiquez un nom valide.",
+          });
+          return;
+        }
+        await this.#discord.renameVoiceChannel(targetChannelId, nextName);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: `Salon renommé en **${nextName}**.`,
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:status_modal") {
+        const nextStatus = (event.fields.status ?? "").trim().slice(0, 120);
+        await this.#discord.setVoiceChannelStatus(targetChannelId, nextStatus);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: nextStatus
+            ? `Statut du salon mis à jour : **${nextStatus}**.`
+            : "Statut du salon effacé.",
+        });
+        return;
+      }
+
+      if (event.customId === "dvoice:limit_modal") {
+        const rawNum = Number.parseInt((event.fields.limit ?? "").trim(), 10);
+        const max = Number.isFinite(rawNum) ? Math.max(0, Math.min(99, rawNum)) : 0;
+        await this.#discord.setVoiceChannelLimit(targetChannelId, max);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: max === 0
+            ? "Limite de places supprimée (**illimité**)."
+            : `Limite fixée à **${max}** place(s).`,
+        });
+        return;
+      }
+    }
 
     // 1. Création effective d'un Ticket en Fil Privé (Private Thread)
     if (event.customId.startsWith("ticket:open_modal:")) {
@@ -913,16 +1165,19 @@ export class SentinelBotEngine {
           ? `\n\n**Pièces jointes :**\n${attachmentLines.join("\n")}`
           : "";
 
+        const baseMentions = `<@${event.userId}> ${staffPing}`.trim();
+        const isTicketEmbed = cfg.ticketWelcomeFormat === "embed";
         await this.#discord.sendMessage(threadId, {
-          content: `<@${event.userId}> ${staffPing}`.trim(),
+          content: isTicketEmbed ? baseMentions : `${baseMentions}\n${ticketIntro}`,
           allowRoleMentionIds: cfg.staffRoleId ? [cfg.staffRoleId] : [],
           embeds: [
             {
               title: `Ticket #${ticket.ticketNumber} — ${subject}`,
-              description:
-                `${ticketIntro}\n\n**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>${
-                  description ? `\n\n${description}` : ""
-                }${attachmentBlock}`,
+              description: `${
+                isTicketEmbed ? `${ticketIntro}\n\n` : ""
+              }**Catégorie :** \`${category}\`\n**Auteur :** <@${event.userId}>${
+                description ? `\n\n${description}` : ""
+              }${attachmentBlock}`,
               color: 0xeab308,
               imageUrl: firstImageAtt?.url,
               timestampIso: ticket.createdAtIso,
@@ -2248,6 +2503,19 @@ export class SentinelBotEngine {
       },
     );
 
+    const msgPayload = rule.action.messageFormat === "embed"
+      ? {
+        embeds: [
+          {
+            title: rule.name,
+            description: renderedMsg,
+            color: 0xeab308,
+            timestampIso: new Date().toISOString(),
+          },
+        ],
+      }
+      : { content: renderedMsg };
+
     await this.#discord.deleteMessage(
       event.channelId,
       event.messageId,
@@ -2261,7 +2529,7 @@ export class SentinelBotEngine {
         Math.max(5, durationSeconds) * 1000,
         `Sentinel Rule: ${rule.name}`,
       ).catch(() => {});
-      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+      await this.#discord.sendMessage(event.channelId, msgPayload).catch(() => {});
     } else if (rule.action.type === "quarantine" && cfg.quarantineRoleId) {
       await this.#discord.addRole(
         guildId,
@@ -2269,7 +2537,7 @@ export class SentinelBotEngine {
         cfg.quarantineRoleId,
         `Sentinel Rule: ${rule.name}`,
       ).catch(() => {});
-      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+      await this.#discord.sendMessage(event.channelId, msgPayload).catch(() => {});
     } else if (rule.action.type === "kick") {
       await this.#discord.kickMember(guildId, event.authorId, `Sentinel Rule: ${rule.name}`)
         .catch(() => {});
@@ -2278,7 +2546,7 @@ export class SentinelBotEngine {
         .catch(() => {});
     } else if (rule.action.type === "log_channel") {
       const targetCh = rule.action.targetChannelId ?? cfg.modLogChannelId ?? event.channelId;
-      await this.#discord.sendMessage(targetCh, { content: renderedMsg }).catch(() => {});
+      await this.#discord.sendMessage(targetCh, msgPayload).catch(() => {});
     } else if (rule.action.type === "add_role" && rule.action.targetRoleId) {
       await this.#discord.addRole(
         guildId,
@@ -2287,7 +2555,7 @@ export class SentinelBotEngine {
         `Sentinel Rule: ${rule.name}`,
       ).catch(() => {});
     } else {
-      await this.#discord.sendMessage(event.channelId, { content: renderedMsg }).catch(() => {});
+      await this.#discord.sendMessage(event.channelId, msgPayload).catch(() => {});
     }
 
     if (cfg.modLogChannelId) {
@@ -2417,6 +2685,19 @@ export class SentinelBotEngine {
       },
     );
 
+    const msgPayload = rule.action.messageFormat === "embed"
+      ? {
+        embeds: [
+          {
+            title: rule.name,
+            description: renderedMsg,
+            color: 0xeab308,
+            timestampIso: new Date().toISOString(),
+          },
+        ],
+      }
+      : { content: renderedMsg };
+
     if (rule.action.type === "timeout") {
       await this.#discord.timeoutMember(
         ctx.guildId,
@@ -2447,10 +2728,10 @@ export class SentinelBotEngine {
     } else if (rule.action.type === "log_channel") {
       const targetCh = rule.action.targetChannelId ?? cfg.modLogChannelId ?? ctx.channelId;
       if (targetCh) {
-        await this.#discord.sendMessage(targetCh, { content: renderedMsg }).catch(() => {});
+        await this.#discord.sendMessage(targetCh, msgPayload).catch(() => {});
       }
     } else if (ctx.channelId) {
-      await this.#discord.sendMessage(ctx.channelId, { content: renderedMsg }).catch(() => {});
+      await this.#discord.sendMessage(ctx.channelId, msgPayload).catch(() => {});
     }
   }
 

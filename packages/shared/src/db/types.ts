@@ -31,13 +31,16 @@ export interface GuildConfig {
   antiSpamWindowSeconds: number;
   antiSpamAction: AntiSpamAction;
   dynamicVoiceEnabled: boolean;
+  dynamicVoiceControlPanelEnabled: boolean;
   dynamicVoiceLobbyChannelId?: string;
   dynamicVoiceCategoryId?: string;
   dynamicVoiceNameTemplate: string;
   initialSetupCompleted: boolean;
   automationRules: AutomationRule[];
   welcomeMessageTemplate: string;
+  welcomeMessageFormat: "plain" | "embed";
   ticketWelcomeTemplate: string;
+  ticketWelcomeFormat: "plain" | "embed";
   distributedPollsEnabled: boolean;
   distributedPollsChannelId?: string;
 }
@@ -62,13 +65,16 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     antiSpamWindowSeconds: 5,
     antiSpamAction: "delete_warn",
     dynamicVoiceEnabled: true,
+    dynamicVoiceControlPanelEnabled: true,
     dynamicVoiceNameTemplate: "Salon de {{username}}",
     initialSetupCompleted: false,
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:
       "{{user}}, bienvenue sur **{{server}}** ! Merci de vérifier ton compte ici : {{verify_url}}",
+    welcomeMessageFormat: "plain",
     ticketWelcomeTemplate:
       "Bonjour {{user}}, votre ticket ({{category}}) **{{subject}}** a été créé. Un membre du staff va vous répondre.",
+    ticketWelcomeFormat: "plain",
     distributedPollsEnabled: false,
   };
 }

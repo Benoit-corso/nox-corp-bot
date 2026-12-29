@@ -213,3 +213,90 @@ Deno.test("oauth/x - XTokenManager rotates refresh_token and retries on 401 in S
   assertEquals(persisted?.accessToken, "access_tok_2");
   assertEquals(persisted?.refreshToken, "refresh_tok_2");
 });
+
+Deno.test("oauth/meta - MetaOAuthProvider supports both Facebook Graph and Threads OAuth flows", async () => {
+  const { MetaOAuthProvider } = await import("../mod.ts");
+
+  const fbProvider = new MetaOAuthProvider({
+    clientId: "fb_cid",
+    clientSecret: "fb_sec",
+    redirectUri: "https://discord.nox-corp.net/oauth/meta/callback",
+    mode: "facebook",
+    fetchFn: (input) => {
+      const url = String(input);
+      if (url.includes("graph.facebook.com/v22.0/oauth/access_token")) {
+        return Promise.resolve(Response.json({ access_token: "fb_tok" }));
+      }
+      if (url.includes("graph.facebook.com/v22.0/me")) {
+        return Promise.resolve(Response.json({ id: "fb_123", name: "Nox Meta" }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    },
+  });
+
+  const fbAuthUrl = fbProvider.buildAuthorizationUrl({ state: "st_1", codeChallenge: "cc_1" });
+  assertEquals(fbAuthUrl.startsWith("https://www.facebook.com/v22.0/dialog/oauth?"), true);
+  assertEquals(
+    fbAuthUrl.includes(
+      encodeURIComponent("https://discord.nox-corp.net/oauth/meta/callback"),
+    ),
+    true,
+  );
+  const fbProfile = await fbProvider.exchangeCodeForProfile({ code: "c_1", codeVerifier: "v_1" });
+  assertEquals(fbProfile, { provider: "meta", externalUserId: "fb_123", username: "Nox Meta" });
+
+  const thProvider = new MetaOAuthProvider({
+    clientId: "th_cid",
+    clientSecret: "th_sec",
+    redirectUri: "https://discord.nox-corp.net/oauth/threads/callback",
+    mode: "threads",
+    fetchFn: (input) => {
+      const url = String(input);
+      if (url.includes("graph.threads.net/oauth/access_token")) {
+        return Promise.resolve(Response.json({ access_token: "th_tok" }));
+      }
+      if (url.includes("graph.threads.net/v1.0/me")) {
+        return Promise.resolve(Response.json({ id: "th_456", username: "nox_threads" }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    },
+  });
+
+  const thAuthUrl = thProvider.buildAuthorizationUrl({ state: "st_2", codeChallenge: "cc_2" });
+  assertEquals(thAuthUrl.startsWith("https://threads.net/oauth/authorize?"), true);
+  assertEquals(thProvider.id, "threads");
+  const thProfile = await thProvider.exchangeCodeForProfile({ code: "c_2", codeVerifier: "v_2" });
+  assertEquals(thProfile, {
+    provider: "threads",
+    externalUserId: "th_456",
+    username: "nox_threads",
+  });
+
+  const igProvider = new MetaOAuthProvider({
+    clientId: "fb_cid",
+    clientSecret: "fb_sec",
+    redirectUri: "https://discord.nox-corp.net/oauth/instagram/callback",
+    mode: "instagram",
+    configId: "1733796315039539",
+    fetchFn: (input) => {
+      const url = String(input);
+      if (url.includes("graph.facebook.com/v22.0/oauth/access_token")) {
+        return Promise.resolve(Response.json({ access_token: "ig_tok" }));
+      }
+      if (url.includes("graph.facebook.com/v22.0/me")) {
+        return Promise.resolve(Response.json({ id: "ig_789", name: "Nox Instagram" }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    },
+  });
+
+  const igAuthUrl = igProvider.buildAuthorizationUrl({ state: "st_3", codeChallenge: "cc_3" });
+  assertEquals(igAuthUrl.includes("config_id=1733796315039539"), true);
+  assertEquals(igProvider.id, "instagram");
+  const igProfile = await igProvider.exchangeCodeForProfile({ code: "c_3", codeVerifier: "v_3" });
+  assertEquals(igProfile, {
+    provider: "instagram",
+    externalUserId: "ig_789",
+    username: "Nox Instagram",
+  });
+});

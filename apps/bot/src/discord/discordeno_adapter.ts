@@ -728,6 +728,28 @@ export function createSentinelDiscordenoBot(params: {
       raw: async (payload) => {
         if (!bus || !payload.d) return;
         try {
+          if (
+            payload.t === "CHANNEL_CREATE" ||
+            payload.t === "CHANNEL_UPDATE" ||
+            payload.t === "CHANNEL_DELETE" ||
+            payload.t === "GUILD_ROLE_CREATE" ||
+            payload.t === "GUILD_ROLE_UPDATE" ||
+            payload.t === "GUILD_ROLE_DELETE" ||
+            payload.t === "GUILD_MEMBER_ADD" ||
+            payload.t === "GUILD_MEMBER_UPDATE" ||
+            payload.t === "GUILD_MEMBER_REMOVE"
+          ) {
+            const ev = payload.d as { guild_id?: string };
+            if (ev.guild_id) {
+              await bus.publishEvent({
+                type: "dashboard.sync",
+                guildId: ev.guild_id,
+                scope: "overview",
+              });
+            }
+            return;
+          }
+
           if (payload.t === "PRESENCE_UPDATE") {
             const p = payload.d as {
               guild_id?: string;

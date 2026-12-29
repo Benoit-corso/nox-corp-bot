@@ -923,6 +923,9 @@ Deno.test("dashboard - island hydration endpoints (ETag 304) and SSE live sync s
   assertEquals(ovJson.onlineCount, 1);
   assertEquals(ovJson.voiceMembersByChannel.vc_1.length, 1);
   assertEquals(ovJson.voiceMembersByChannel.vc_1[0].displayName, "Alice");
+  assert(Array.isArray(ovJson.channels) && ovJson.channels.length >= 1);
+  assert(Array.isArray(ovJson.roles));
+  assert(Array.isArray(ovJson.members) && ovJson.members.length >= 1);
 
   // Overview SSR renders voice member under vc_1 and Bot pill using nox-role-pill
   const ssrRes = await handler(
@@ -1183,4 +1186,72 @@ Deno.test("portal/security - CORS, security headers, webhook replay/size limits,
   assertEquals(updatedCfg.initialSetupCompleted, true);
   assertEquals(updatedCfg.staffRoleId, "r_staff");
   assertEquals(updatedCfg.modLogChannelId, "ch_1");
+
+  // 6. Dashboard renders all 6 OAuth2 checkboxes, message formats, and voice control panel option
+  assert(html.includes('name="required_oauth_providers"'));
+  for (const pid of ["x", "twitch", "youtube", "reddit", "steam", "meta", "threads", "instagram"]) {
+    assert(html.includes(`value="${pid}"`));
+  }
+  assert(html.includes('name="welcome_message_format"'));
+  assert(html.includes('name="ticket_welcome_format"'));
+  assert(html.includes('name="dynamic_voice_control_panel_enabled"'));
+
+  // 7. Saving config allows empty requiredOauthProviders: [] + embed formats + voice panel toggle
+  const saveEmptyOauthRes = await handler(
+    new Request("https://discord.nox-corp.net/api/dashboard/guilds/222222/config", {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_sec",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        csrfToken: "csrf_sec",
+        raidModeActive: true,
+        requiredOauthProviders: [],
+        welcomeMessageFormat: "embed",
+        ticketWelcomeFormat: "embed",
+        dynamicVoiceControlPanelEnabled: false,
+        automationRules: [],
+      }),
+    }),
+  );
+  assertEquals(saveEmptyOauthRes.status, 200);
+  const savedCfg = await store.getGuildConfig("222222");
+  assertEquals(savedCfg.raidModeActive, true);
+  assertEquals(savedCfg.requiredOauthProviders, []);
+  assertEquals(savedCfg.welcomeMessageFormat, "embed");
+  assertEquals(savedCfg.ticketWelcomeFormat, "embed");
+  assertEquals(savedCfg.dynamicVoiceControlPanelEnabled, false);
+
+  // 8. Meta User Data Deletion page, callback & 1024x1024 PNG app icon
+  const delPageRes = await handler(
+    new Request("https://discord.nox-corp.net/data-deletion.html?code=del_test123"),
+  );
+  assertEquals(delPageRes.status, 200);
+  const delHtml = await delPageRes.text();
+  assert(delHtml.includes("del_test123"));
+
+  const delRedir = await handler(
+    new Request("https://discord.nox-corp.net/data-deletion"),
+  );
+  assertEquals(delRedir.status, 301);
+  assertEquals(delRedir.headers.get("Location"), "/data-deletion.html");
+
+  const metaDelRes = await handler(
+    new Request("https://discord.nox-corp.net/api/meta/data-deletion", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "signed_request=",
+    }),
+  );
+  assertEquals(metaDelRes.status, 200);
+  const metaDelJson = await metaDelRes.json();
+  assert(typeof metaDelJson.confirmation_code === "string");
+  assert(metaDelJson.url.includes("/data-deletion.html?code="));
+
+  const iconRes = await handler(
+    new Request("https://discord.nox-corp.net/static/brand/app-icon-1024.png"),
+  );
+  assertEquals(iconRes.status, 200);
+  assertEquals(iconRes.headers.get("Content-Type"), "image/png");
 });

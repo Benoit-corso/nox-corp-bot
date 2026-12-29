@@ -4,7 +4,7 @@ import type { DashboardSession } from "@sentinel/shared";
 
 export type ActiveNavTab = "home" | "polls" | "dashboard";
 
-export const PORTAL_ASSET_VERSION = "20261229-islands4";
+export const PORTAL_ASSET_VERSION = "20261229-islands6";
 
 export function NoxShell(props: {
   title: string;
@@ -105,6 +105,7 @@ export function NoxShell(props: {
               <div class="nox-footer-links">
                 <a href="/privacy-policy.html">Politique de Confidentialité</a>
                 <a href="/terms-of-service.html">Conditions d'Utilisation</a>
+                <a href="/data-deletion.html">Suppression des Données</a>
                 <a href="/linked-roles">Rôles Liés Discord</a>
               </div>
             </div>

@@ -44,9 +44,28 @@ export function OverviewIsland(
   >("all");
   const [memberSearch, setMemberSearch] = useState("");
 
-  const { channels, roles, members } = staticData;
-  const categories = channels.filter((c) => c.type === 4);
-  const nonCategoryChannels = channels.filter((c) => c.type !== 4);
+  const channels = data.channels ?? staticData.channels;
+  const roles = data.roles ?? staticData.roles;
+  const members = data.members ?? staticData.members;
+
+  const sortByChannelOrder = (
+    a: OverviewChannelItem,
+    b: OverviewChannelItem,
+  ): number => {
+    const aVoice = a.type === 2 || a.type === 13 ? 1 : 0;
+    const bVoice = b.type === 2 || b.type === 13 ? 1 : 0;
+    if (aVoice !== bVoice) return aVoice - bVoice;
+    return (a.position ?? 0) - (b.position ?? 0);
+  };
+
+  const categories = channels
+    .filter((c) => c.type === 4)
+    .slice()
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const nonCategoryChannels = channels
+    .filter((c) => c.type !== 4)
+    .slice()
+    .sort(sortByChannelOrder);
   const roleMap = new Map<string, OverviewRoleItem>(
     roles.map((r) => [r.id, r]),
   );
@@ -310,7 +329,8 @@ export function OverviewIsland(
                 const displayName = m.displayName ?? m.username;
                 const memberRoles = m.roleIds
                   .map((rid) => roleMap.get(rid))
-                  .filter((r): r is OverviewRoleItem => Boolean(r));
+                  .filter((r): r is OverviewRoleItem => Boolean(r))
+                  .sort((a, b) => (b.position ?? 0) - (a.position ?? 0));
 
                 return (
                   <div

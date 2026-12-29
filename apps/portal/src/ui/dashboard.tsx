@@ -211,7 +211,7 @@ export function renderLandingPage(params: {
               </h2>
             </div>
           </div>
-          <div class="nox-grid-3">
+          <div class="nox-grid-4">
             <a href="/privacy-policy.html" class="nox-card-elevated" style="display:block;">
               <strong style="font-size:0.95rem;">Politique de Confidentialité</strong>
               <p style="margin:0.35rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);line-height:1.5;">
@@ -222,6 +222,12 @@ export function renderLandingPage(params: {
               <strong style="font-size:0.95rem;">Conditions d'Utilisation</strong>
               <p style="margin:0.35rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);line-height:1.5;">
                 Règles d'utilisation du bot, modération et responsabilité des administrateurs.
+              </p>
+            </a>
+            <a href="/data-deletion.html" class="nox-card-elevated" style="display:block;">
+              <strong style="font-size:0.95rem;">Suppression des Données</strong>
+              <p style="margin:0.35rem 0 0;font-size:0.82rem;color:var(--nox-text-secondary);line-height:1.5;">
+                Procédure RGPD et callback officiel de suppression Meta / OAuth.
               </p>
             </a>
             <a href="/linked-roles" class="nox-card-elevated" style="display:block;">
@@ -544,6 +550,7 @@ export function renderGuildSettingsPage(params: {
       name: c.name,
       type: c.type,
       parentId: c.parentId ?? null,
+      position: c.position ?? 0,
     })),
     roles: roles.map((r) => ({
       id: r.id,
@@ -905,6 +912,16 @@ export function renderGuildSettingsPage(params: {
                           tokens={["{{username}}", "{{user}}", "{{server}}"]}
                         />
                       </div>
+                      <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                        <input
+                          type="checkbox"
+                          name="dynamic_voice_control_panel_enabled"
+                          value="1"
+                          checked={config.dynamicVoiceControlPanelEnabled}
+                          disabled={!config.dynamicVoiceEnabled}
+                        />
+                        Afficher le panneau de contrôle interactif dans la discussion du salon vocal
+                      </label>
                     </div>
                   </div>
 
@@ -1048,12 +1065,68 @@ export function renderGuildSettingsPage(params: {
                         value="1"
                         checked={config.raidModeActive}
                       />
-                      Mode Raid actif (OAuth forcé)
+                      Mode Raid actif (Quarantaine / Vérification)
                     </label>
                   </div>
 
+                  <div style="border:1px solid var(--nox-border);border-radius:8px;padding:0.85rem 1rem;background:var(--nox-bg-elevated);display:flex;flex-direction:column;gap:0.65rem;">
+                    <div>
+                      <span class="nox-label" style="margin:0;">
+                        Fournisseurs OAuth2 requis (optionnel)
+                      </span>
+                      <p style="margin:0.2rem 0 0;font-size:0.78rem;color:var(--nox-text-secondary);">
+                        Laissez toutes les cases décochées pour ne forcer aucun réseau tiers (même
+                        en mode raid) : les membres pourront tout de même lier des comptes
+                        volontairement.
+                      </p>
+                    </div>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.55rem;">
+                      {[
+                        { id: "x", label: "X / Twitter" },
+                        { id: "twitch", label: "Twitch" },
+                        { id: "youtube", label: "YouTube (Google)" },
+                        { id: "reddit", label: "Reddit" },
+                        { id: "steam", label: "Steam" },
+                        { id: "meta", label: "Meta (FB / IG)" },
+                        { id: "instagram", label: "Instagram" },
+                        { id: "threads", label: "Threads" },
+                      ].map((prov) => (
+                        <label
+                          key={prov.id}
+                          style="display:flex;align-items:center;gap:0.5rem;font-size:0.83rem;cursor:pointer;"
+                        >
+                          <input
+                            type="checkbox"
+                            name="required_oauth_providers"
+                            value={prov.id}
+                            checked={config.requiredOauthProviders.includes(
+                              prov.id as GuildConfig["requiredOauthProviders"][number],
+                            )}
+                          />
+                          {prov.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
                   <div>
-                    <label class="nox-label">Message d'accueil / quarantaine</label>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+                      <label class="nox-label" style="margin:0;">
+                        Message d'accueil / quarantaine
+                      </label>
+                      <select
+                        name="welcome_message_format"
+                        class="nox-select"
+                        style="width:auto;min-width:160px;padding:0.28rem 0.6rem;font-size:0.78rem;"
+                      >
+                        <option value="plain" selected={config.welcomeMessageFormat !== "embed"}>
+                          Message brut
+                        </option>
+                        <option value="embed" selected={config.welcomeMessageFormat === "embed"}>
+                          Embed
+                        </option>
+                      </select>
+                    </div>
                     <textarea
                       id="nox-welcome-template"
                       name="welcome_message_template"
@@ -1131,7 +1204,23 @@ export function renderGuildSettingsPage(params: {
                     </label>
 
                     <div>
-                      <label class="nox-label">Message d'ouverture de ticket</label>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+                        <label class="nox-label" style="margin:0;">
+                          Message d'ouverture de ticket
+                        </label>
+                        <select
+                          name="ticket_welcome_format"
+                          class="nox-select"
+                          style="width:auto;min-width:160px;padding:0.28rem 0.6rem;font-size:0.78rem;"
+                        >
+                          <option value="plain" selected={config.ticketWelcomeFormat !== "embed"}>
+                            Message brut
+                          </option>
+                          <option value="embed" selected={config.ticketWelcomeFormat === "embed"}>
+                            Embed
+                          </option>
+                        </select>
+                      </div>
                       <textarea
                         id="nox-ticket-template"
                         name="ticket_welcome_template"
@@ -1866,7 +1955,14 @@ export function renderGuildSettingsPage(params: {
               '<input type="text" class="md-input rule-message" value="' + (rule.action.messageTemplate || '').replace(/"/g, '&quot;') + '" />' +
             '</label>' +
           '</div>' +
-          '<div class="nox-grid-2">' +
+          '<div class="nox-grid-3">' +
+            '<label class="md-field">' +
+              '<span class="md-field-label">Format du message</span>' +
+              '<select class="md-select rule-message-format">' +
+                '<option value="plain" ' + ((rule.action.messageFormat || 'plain') !== 'embed' ? 'selected' : '') + '>Message brut</option>' +
+                '<option value="embed" ' + (rule.action.messageFormat === 'embed' ? 'selected' : '') + '>Embed</option>' +
+              '</select>' +
+            '</label>' +
             '<label class="md-field rule-channel-wrap ' + (hasChan ? '' : 'is-disabled') + '" style="' + (hasChan ? '' : 'display:none;') + '">' +
               '<span class="md-field-label">Salon cible</span>' +
               '<select class="md-select rule-target-channel" ' + (hasChan ? '' : 'disabled') + '>' + channelOpts + '</select>' +
@@ -1946,6 +2042,7 @@ export function renderGuildSettingsPage(params: {
     });
     valInput.addEventListener('input', function(e) { rule.action.value = Number(e.target.value) || 0; });
     card.querySelector('.rule-message').addEventListener('input', function(e) { rule.action.messageTemplate = e.target.value; });
+    card.querySelector('.rule-message-format').addEventListener('change', function(e) { rule.action.messageFormat = e.target.value === 'embed' ? 'embed' : 'plain'; });
     chanSelect.addEventListener('change', function(e) { rule.action.targetChannelId = e.target.value || undefined; });
     roleSelect.addEventListener('change', function(e) { rule.action.targetRoleId = e.target.value || undefined; });
     card.querySelector('.rule-remove').addEventListener('click', function() {
@@ -2084,6 +2181,10 @@ export function renderGuildSettingsPage(params: {
     form.querySelectorAll('input[name="disabled_link_rules"]:checked').forEach(function(cb) {
       disabledRules.push(cb.value);
     });
+    var requiredOauthProviders = [];
+    form.querySelectorAll('input[name="required_oauth_providers"]:checked').forEach(function(cb) {
+      requiredOauthProviders.push(cb.value);
+    });
 
     var payload = {
       csrfToken: String(fd.get('csrf_token') || ''),
@@ -2097,16 +2198,20 @@ export function renderGuildSettingsPage(params: {
       verifiedRoleId: String(fd.get('verified_role_id') || ''),
       requireAvatar: fd.get('require_avatar') === '1',
       raidModeActive: fd.get('raid_mode_active') === '1',
+      requiredOauthProviders: requiredOauthProviders,
       welcomeMessageTemplate: String(fd.get('welcome_message_template') || ''),
+      welcomeMessageFormat: String(fd.get('welcome_message_format') || 'plain'),
       antiSpamEnabled: fd.get('anti_spam_enabled') === '1',
       automationRules: rules,
       ticketLogChannelId: String(fd.get('ticket_log_channel_id') || ''),
       maxOpenTicketsPerUser: Number(fd.get('max_open_tickets_per_user') || 2),
       ticketsLocked: fd.get('tickets_locked') === '1',
       ticketWelcomeTemplate: String(fd.get('ticket_welcome_template') || ''),
+      ticketWelcomeFormat: String(fd.get('ticket_welcome_format') || 'plain'),
       linkFixerEnabled: fd.get('link_fixer_enabled') === '1',
       disabledLinkRules: disabledRules,
       dynamicVoiceEnabled: fd.get('dynamic_voice_enabled') === '1',
+      dynamicVoiceControlPanelEnabled: fd.get('dynamic_voice_control_panel_enabled') === '1',
       dynamicVoiceLobbyChannelId: String(fd.get('dynamic_voice_lobby_channel_id') || ''),
       dynamicVoiceCategoryId: String(fd.get('dynamic_voice_category_id') || ''),
       dynamicVoiceNameTemplate: String(fd.get('dynamic_voice_name_template') || ''),

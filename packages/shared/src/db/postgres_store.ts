@@ -80,6 +80,7 @@ export class PostgresStore implements SentinelStore {
         "004_ticket_management.sql",
         "005_dynamic_voice_enabled.sql",
         "006_moderation_and_ticket_meta.sql",
+        "007_message_format_and_voice_panel.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
@@ -138,9 +139,11 @@ export class PostgresStore implements SentinelStore {
         tickets_locked, next_ticket_number,
         link_fixer_enabled, disabled_link_rules, required_oauth_providers,
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
-        dynamic_voice_enabled, dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        dynamic_voice_enabled, dynamic_voice_control_panel_enabled,
+        dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
         initial_setup_completed,
-        automation_rules, welcome_message_template, ticket_welcome_template,
+        automation_rules, welcome_message_template, welcome_message_format,
+        ticket_welcome_template, ticket_welcome_format,
         distributed_polls_enabled, distributed_polls_channel_id,
         updated_at
       ) VALUES (
@@ -168,13 +171,16 @@ export class PostgresStore implements SentinelStore {
         ${merged.antiSpamWindowSeconds},
         ${merged.antiSpamAction},
         ${merged.dynamicVoiceEnabled},
+        ${merged.dynamicVoiceControlPanelEnabled},
         ${merged.dynamicVoiceLobbyChannelId ?? null},
         ${merged.dynamicVoiceCategoryId ?? null},
         ${merged.dynamicVoiceNameTemplate},
         ${merged.initialSetupCompleted},
         ${JSON.stringify(merged.automationRules)}::jsonb,
         ${merged.welcomeMessageTemplate},
+        ${merged.welcomeMessageFormat},
         ${merged.ticketWelcomeTemplate},
+        ${merged.ticketWelcomeFormat},
         ${merged.distributedPollsEnabled},
         ${merged.distributedPollsChannelId ?? null},
         NOW()
@@ -203,13 +209,16 @@ export class PostgresStore implements SentinelStore {
         anti_spam_window_seconds = EXCLUDED.anti_spam_window_seconds,
         anti_spam_action = EXCLUDED.anti_spam_action,
         dynamic_voice_enabled = EXCLUDED.dynamic_voice_enabled,
+        dynamic_voice_control_panel_enabled = EXCLUDED.dynamic_voice_control_panel_enabled,
         dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
         dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
         dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
         initial_setup_completed = EXCLUDED.initial_setup_completed,
         automation_rules = EXCLUDED.automation_rules,
         welcome_message_template = EXCLUDED.welcome_message_template,
+        welcome_message_format = EXCLUDED.welcome_message_format,
         ticket_welcome_template = EXCLUDED.ticket_welcome_template,
+        ticket_welcome_format = EXCLUDED.ticket_welcome_format,
         distributed_polls_enabled = EXCLUDED.distributed_polls_enabled,
         distributed_polls_channel_id = EXCLUDED.distributed_polls_channel_id,
         updated_at = NOW()
@@ -850,6 +859,7 @@ export class PostgresStore implements SentinelStore {
       antiSpamAction:
         (row.anti_spam_action ? String(row.anti_spam_action) : "delete_warn") as AntiSpamAction,
       dynamicVoiceEnabled: Boolean(row.dynamic_voice_enabled ?? true),
+      dynamicVoiceControlPanelEnabled: Boolean(row.dynamic_voice_control_panel_enabled ?? true),
       dynamicVoiceLobbyChannelId: row.dynamic_voice_lobby_channel_id
         ? String(row.dynamic_voice_lobby_channel_id)
         : undefined,
@@ -864,9 +874,11 @@ export class PostgresStore implements SentinelStore {
       welcomeMessageTemplate: row.welcome_message_template
         ? String(row.welcome_message_template)
         : defaults.welcomeMessageTemplate,
+      welcomeMessageFormat: row.welcome_message_format === "embed" ? "embed" : "plain",
       ticketWelcomeTemplate: row.ticket_welcome_template
         ? String(row.ticket_welcome_template)
         : defaults.ticketWelcomeTemplate,
+      ticketWelcomeFormat: row.ticket_welcome_format === "embed" ? "embed" : "plain",
       distributedPollsEnabled: Boolean(row.distributed_polls_enabled ?? false),
       distributedPollsChannelId: row.distributed_polls_channel_id
         ? String(row.distributed_polls_channel_id)

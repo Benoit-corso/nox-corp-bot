@@ -5,6 +5,7 @@ export * from "./src/templates.ts";
 export * from "./src/automation/rules.ts";
 export * from "./src/oauth/types.ts";
 export * from "./src/oauth/registry.ts";
+export * from "./src/oauth/providers/meta.ts";
 export * from "./src/oauth/providers/x.ts";
 export * from "./src/oauth/providers/x_token_manager.ts";
 export * from "./src/link_fixer/rewriter.ts";

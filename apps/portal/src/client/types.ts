@@ -7,6 +7,7 @@ export interface OverviewChannelItem {
   name: string;
   type: number;
   parentId?: string | null;
+  position?: number;
 }
 
 export interface OverviewRoleItem {
@@ -54,6 +55,9 @@ export interface OverviewIslandPayload {
   offlineCount: number;
   presences: Record<string, "online" | "idle" | "dnd" | "offline">;
   voiceMembersByChannel: Record<string, VoiceMemberBrief[]>;
+  channels?: OverviewChannelItem[];
+  roles?: OverviewRoleItem[];
+  members?: OverviewMemberItem[];
 }
 
 export interface TicketIslandItem {

@@ -26,6 +26,7 @@ import {
 } from "./ui/dashboard.tsx";
 import { renderHtmlPage } from "./ui/layout.tsx";
 import {
+  renderDataDeletionPage,
   renderLinkedRolesPage,
   renderPrivacyPolicyPage,
   renderTermsOfServicePage,
@@ -46,6 +47,8 @@ export interface PortalDependencies {
   discordInviteUrl?: string;
   discordApi?: PortalDiscordApi;
   botOwnerDiscordId?: string;
+  metaClientSecret?: string;
+  threadsClientSecret?: string;
   corsAllowedOrigins?: string[];
 }
 
@@ -406,6 +409,8 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             ? "application/json; charset=utf-8"
             : rel.endsWith(".svg")
             ? "image/svg+xml"
+            : rel.endsWith(".png")
+            ? "image/png"
             : rel.endsWith(".ttf")
             ? "font/ttf"
             : "application/octet-stream";
@@ -487,6 +492,180 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         return new Response(null, {
           status: 301,
           headers: { Location: "/terms-of-service.html" },
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/data-deletion.html") {
+        const session = await getActiveSession(req);
+        return renderDataDeletionPage({
+          session,
+          portalBaseUrl: baseUrl,
+          confirmationCode: url.searchParams.get("code") ?? undefined,
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/data-deletion") {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: "/data-deletion.html" },
+        });
+      }
+
+      // 0l-bis. Callback officiel Meta User Data Deletion (signed_request HMAC-SHA256)
+      if (req.method === "POST" && pathname === "/api/meta/data-deletion") {
+        const contentType = req.headers.get("content-type") ?? "";
+        let signedRequest = "";
+        if (contentType.includes("application/x-www-form-urlencoded")) {
+          const formText = await req.text();
+          signedRequest = new URLSearchParams(formText).get("signed_request") ?? "";
+        } else {
+          const rawText = await req.text();
+          try {
+            const parsed = JSON.parse(rawText || "{}") as { signed_request?: string };
+            signedRequest = typeof parsed.signed_request === "string" ? parsed.signed_request : "";
+          } catch {
+            signedRequest = new URLSearchParams(rawText).get("signed_request") ?? "";
+          }
+        }
+
+        const metaSecrets = [deps.metaClientSecret, deps.threadsClientSecret].filter(
+          (s): s is string => Boolean(s),
+        );
+        if (metaSecrets.length > 0 && signedRequest) {
+          const dotIdx = signedRequest.indexOf(".");
+          if (dotIdx <= 0) {
+            return Response.json({ error: "Invalid signed_request format" }, { status: 400 });
+          }
+          const encodedSig = signedRequest.slice(0, dotIdx);
+          const payloadB64 = signedRequest.slice(dotIdx + 1);
+          const padB64 = (s: string) =>
+            s.replace(/-/g, "+").replace(/_/g, "/").padEnd(
+              s.length + ((4 - (s.length % 4)) % 4),
+              "=",
+            );
+          let sigBytes: Uint8Array;
+          try {
+            const binStr = atob(padB64(encodedSig));
+            sigBytes = Uint8Array.from(binStr, (c) => c.charCodeAt(0));
+          } catch {
+            return Response.json({ error: "Invalid signed_request encoding" }, { status: 400 });
+          }
+          let valid = false;
+          for (const secret of metaSecrets) {
+            const key = await crypto.subtle.importKey(
+              "raw",
+              new TextEncoder().encode(secret),
+              { name: "HMAC", hash: "SHA-256" },
+              false,
+              ["verify"],
+            );
+            const ok = await crypto.subtle.verify(
+              "HMAC",
+              key,
+              new Uint8Array(sigBytes).buffer as ArrayBuffer,
+              new TextEncoder().encode(payloadB64).buffer as ArrayBuffer,
+            );
+            if (ok) {
+              valid = true;
+              break;
+            }
+          }
+          if (!valid) {
+            return Response.json({ error: "Invalid signed_request signature" }, { status: 401 });
+          }
+        }
+
+        const confirmationCode = `del_${generateOpaqueToken(12)}`;
+        return Response.json({
+          url: `${baseUrl}/data-deletion.html?code=${encodeURIComponent(confirmationCode)}`,
+          confirmation_code: confirmationCode,
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/data-deletion.html") {
+        const session = await getActiveSession(req);
+        return renderDataDeletionPage({
+          session,
+          portalBaseUrl: baseUrl,
+          confirmationCode: url.searchParams.get("code") ?? undefined,
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/data-deletion") {
+        return new Response(null, {
+          status: 301,
+          headers: { Location: "/data-deletion.html" },
+        });
+      }
+
+      // 0l-bis. Callback officiel Meta User Data Deletion (signed_request HMAC-SHA256)
+      if (req.method === "POST" && pathname === "/api/meta/data-deletion") {
+        const contentType = req.headers.get("content-type") ?? "";
+        let signedRequest = "";
+        if (contentType.includes("application/x-www-form-urlencoded")) {
+          const formText = await req.text();
+          signedRequest = new URLSearchParams(formText).get("signed_request") ?? "";
+        } else {
+          const rawText = await req.text();
+          try {
+            const parsed = JSON.parse(rawText || "{}") as { signed_request?: string };
+            signedRequest = typeof parsed.signed_request === "string" ? parsed.signed_request : "";
+          } catch {
+            signedRequest = new URLSearchParams(rawText).get("signed_request") ?? "";
+          }
+        }
+
+        const metaSecrets = [deps.metaClientSecret, deps.threadsClientSecret].filter(
+          (s): s is string => Boolean(s),
+        );
+        if (metaSecrets.length > 0 && signedRequest) {
+          const dotIdx = signedRequest.indexOf(".");
+          if (dotIdx <= 0) {
+            return Response.json({ error: "Invalid signed_request format" }, { status: 400 });
+          }
+          const encodedSig = signedRequest.slice(0, dotIdx);
+          const payloadB64 = signedRequest.slice(dotIdx + 1);
+          const padB64 = (s: string) =>
+            s.replace(/-/g, "+").replace(/_/g, "/").padEnd(
+              s.length + ((4 - (s.length % 4)) % 4),
+              "=",
+            );
+          let sigBytes: Uint8Array;
+          try {
+            const binStr = atob(padB64(encodedSig));
+            sigBytes = Uint8Array.from(binStr, (c) => c.charCodeAt(0));
+          } catch {
+            return Response.json({ error: "Invalid signed_request encoding" }, { status: 400 });
+          }
+          let valid = false;
+          for (const secret of metaSecrets) {
+            const key = await crypto.subtle.importKey(
+              "raw",
+              new TextEncoder().encode(secret),
+              { name: "HMAC", hash: "SHA-256" },
+              false,
+              ["verify"],
+            );
+            const ok = await crypto.subtle.verify(
+              "HMAC",
+              key,
+              new Uint8Array(sigBytes).buffer as ArrayBuffer,
+              new TextEncoder().encode(payloadB64).buffer as ArrayBuffer,
+            );
+            if (ok) {
+              valid = true;
+              break;
+            }
+          }
+          if (!valid) {
+            return Response.json({ error: "Invalid signed_request signature" }, { status: 401 });
+          }
+        }
+
+        const confirmationCode = `del_${generateOpaqueToken(12)}`;
+        return Response.json({
+          url: `${baseUrl}/data-deletion.html?code=${encodeURIComponent(confirmationCode)}`,
+          confirmation_code: confirmationCode,
         });
       }
 
@@ -1177,6 +1356,21 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             ["x", "instagram", "threads", "facebook", "tiktok", "reddit", "bluesky"].includes(r)
           )
           : [];
+        const validOauthIds = new Set([
+          "x",
+          "twitch",
+          "youtube",
+          "reddit",
+          "steam",
+          "meta",
+          "threads",
+          "instagram",
+        ]);
+        const requiredOauthProviders = Array.isArray(body.requiredOauthProviders)
+          ? body.requiredOauthProviders.filter((p): p is OAuthProvider["id"] =>
+            typeof p === "string" && validOauthIds.has(p)
+          )
+          : undefined;
         const optJsonStr = (val: unknown): string | undefined => {
           const s = typeof val === "string" ? val.trim() : "";
           return s ? s : undefined;
@@ -1196,6 +1390,12 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           raidModeActive: Boolean(body.raidModeActive),
           welcomeMessageTemplate: optJsonStr(body.welcomeMessageTemplate) ??
             currentCfg.welcomeMessageTemplate,
+          welcomeMessageFormat: body.welcomeMessageFormat === "embed"
+            ? "embed"
+            : body.welcomeMessageFormat === "plain"
+            ? "plain"
+            : currentCfg.welcomeMessageFormat,
+          ...(requiredOauthProviders !== undefined ? { requiredOauthProviders } : {}),
           antiSpamEnabled: Boolean(body.antiSpamEnabled),
           automationRules: sanitizeAutomationRules(body.automationRules),
           ticketLogChannelId: optJsonStr(body.ticketLogChannelId),
@@ -1203,11 +1403,19 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           ticketsLocked: Boolean(body.ticketsLocked),
           ticketWelcomeTemplate: optJsonStr(body.ticketWelcomeTemplate) ??
             currentCfg.ticketWelcomeTemplate,
+          ticketWelcomeFormat: body.ticketWelcomeFormat === "embed"
+            ? "embed"
+            : body.ticketWelcomeFormat === "plain"
+            ? "plain"
+            : currentCfg.ticketWelcomeFormat,
           linkFixerEnabled: Boolean(body.linkFixerEnabled),
           disabledLinkRules,
           dynamicVoiceEnabled: body.dynamicVoiceEnabled !== undefined
             ? Boolean(body.dynamicVoiceEnabled)
             : currentCfg.dynamicVoiceEnabled,
+          dynamicVoiceControlPanelEnabled: body.dynamicVoiceControlPanelEnabled !== undefined
+            ? Boolean(body.dynamicVoiceControlPanelEnabled)
+            : currentCfg.dynamicVoiceControlPanelEnabled,
           dynamicVoiceLobbyChannelId: optJsonStr(body.dynamicVoiceLobbyChannelId),
           dynamicVoiceCategoryId: optJsonStr(body.dynamicVoiceCategoryId),
           dynamicVoiceNameTemplate: optJsonStr(body.dynamicVoiceNameTemplate) ??
@@ -1769,6 +1977,28 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             offlineCount,
             presences: Object.fromEntries(members.map((m) => [m.id, m.status])),
             voiceMembersByChannel,
+            channels: meta.channels.map((c) => ({
+              id: c.id,
+              name: c.name,
+              type: c.type,
+              parentId: c.parentId ?? null,
+              position: c.position ?? 0,
+            })),
+            roles: meta.roles.map((r) => ({
+              id: r.id,
+              name: r.name,
+              color: r.color ?? 0,
+              position: r.position ?? 0,
+            })),
+            members: meta.members.map((m) => ({
+              id: m.id,
+              username: m.username,
+              displayName: m.displayName ?? null,
+              avatarUrl: m.avatarUrl ?? null,
+              bot: m.bot,
+              roleIds: m.roleIds,
+              status: presences[m.id] ?? m.status ?? "offline",
+            })),
           });
         }
 
@@ -1912,9 +2142,11 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           );
         }
 
-        const availableProviders: OAuthProvider[] = session.allowedProviders
-          .map((id) => registry.get(id))
-          .filter((p): p is OAuthProvider => Boolean(p));
+        const availableProviders: OAuthProvider[] = session.allowedProviders.length > 0
+          ? session.allowedProviders
+            .map((id) => registry.get(id))
+            .filter((p): p is OAuthProvider => Boolean(p))
+          : registry.list();
 
         return renderHtmlPage({
           title: "Vérification de votre compte",

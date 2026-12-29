@@ -27,6 +27,31 @@ if (import.meta.main) {
         redirectUri: `${config.portalBaseUrl}/oauth/x/callback`,
       }
       : undefined,
+    meta: config.metaClientId && config.metaClientSecret
+      ? {
+        clientId: config.metaClientId,
+        clientSecret: config.metaClientSecret,
+        redirectUri: `${config.portalBaseUrl}/oauth/meta/callback`,
+        mode: "facebook",
+      }
+      : undefined,
+    threads: config.threadsClientId && config.threadsClientSecret
+      ? {
+        clientId: config.threadsClientId,
+        clientSecret: config.threadsClientSecret,
+        redirectUri: `${config.portalBaseUrl}/oauth/threads/callback`,
+        mode: "threads",
+      }
+      : undefined,
+    instagram: config.metaClientId && config.metaClientSecret && config.instagramLoginConfigId
+      ? {
+        clientId: config.metaClientId,
+        clientSecret: config.metaClientSecret,
+        redirectUri: `${config.portalBaseUrl}/oauth/instagram/callback`,
+        mode: "instagram",
+        configId: config.instagramLoginConfigId,
+      }
+      : undefined,
   });
 
   const discordApi = config.discordClientId && config.discordClientSecret
@@ -51,6 +76,8 @@ if (import.meta.main) {
     discordInviteUrl: config.discordInviteUrl || undefined,
     discordApi,
     botOwnerDiscordId: config.botOwnerDiscordId,
+    metaClientSecret: config.metaClientSecret,
+    threadsClientSecret: config.threadsClientSecret,
     corsAllowedOrigins: config.corsAllowedOrigins,
   });
 

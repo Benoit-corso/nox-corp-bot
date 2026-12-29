@@ -75,12 +75,15 @@ export interface RuleTriggerSpec {
   parentRuleId?: string;
 }
 
+export type MessageRenderFormat = "plain" | "embed";
+
 export interface RuleActionSpec {
   type: RuleActionType;
   /** Valeur numérique associée à l'action (ex: durée du timeout en secondes). */
   value?: number;
   /** Message personnalisé supportant les variables `{{user}}`, `{{channel}}`, `{{duration}}`, etc. */
   messageTemplate?: string;
+  messageFormat?: MessageRenderFormat;
   targetChannelId?: string;
   targetRoleId?: string;
 }
@@ -200,6 +203,9 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
     const messageTemplate = typeof actionObj.messageTemplate === "string"
       ? actionObj.messageTemplate.trim().slice(0, 500)
       : undefined;
+    const messageFormat: MessageRenderFormat = actionObj.messageFormat === "embed"
+      ? "embed"
+      : "plain";
     const targetChannelId =
       typeof actionObj.targetChannelId === "string" && actionObj.targetChannelId.trim()
         ? actionObj.targetChannelId.trim()
@@ -222,6 +228,7 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
         type: actionType,
         ...(value !== undefined ? { value } : {}),
         ...(messageTemplate ? { messageTemplate } : {}),
+        messageFormat,
         ...(targetChannelId ? { targetChannelId } : {}),
         ...(targetRoleId ? { targetRoleId } : {}),
       },

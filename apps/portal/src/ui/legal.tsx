@@ -455,3 +455,101 @@ export function renderLinkedRolesPage(params: {
     </NoxShell>,
   );
 }
+
+export function renderDataDeletionPage(params: {
+  session?: DashboardSession;
+  portalBaseUrl: string;
+  confirmationCode?: string;
+}): Response {
+  return renderNoxPage(
+    <NoxShell title="Suppression des Données" activeNav="home" session={params.session}>
+      <article
+        class="nox-card"
+        style="max-width:880px;margin:0 auto;padding:2.25rem;display:flex;flex-direction:column;gap:1.35rem;"
+      >
+        <div>
+          <span class="nox-badge nox-badge-sage" style="margin-bottom:0.75rem;">
+            SUPPRESSION DES DONNÉES UTILISATEUR · META / RGPD
+          </span>
+          <h1 style="margin:0;font-size:1.85rem;font-weight:700;">
+            Suppression des données utilisateur — Nox Connect / Sentinel
+          </h1>
+          <p
+            class="nox-mono"
+            style="margin:0.45rem 0 0;font-size:0.78rem;color:var(--nox-text-muted);"
+          >
+            Service : {params.portalBaseUrl} · Conforme RGPD (Art. 17) &amp; Meta Platform Terms
+          </p>
+        </div>
+
+        {params.confirmationCode && (
+          <div
+            class="nox-card-elevated"
+            style="border-color:var(--nox-accent-sage-border);display:flex;flex-direction:column;gap:0.45rem;"
+          >
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span class="material-symbols-outlined ms" style="color:var(--nox-accent-sage);">
+                check_circle
+              </span>
+              <strong style="font-size:0.95rem;color:var(--nox-accent-sage);">
+                Demande de suppression enregistrée
+              </strong>
+            </div>
+            <p style="margin:0;font-size:0.88rem;color:var(--nox-text-secondary);line-height:1.55;">
+              Code de confirmation :{" "}
+              <code class="nox-mono" style="color:var(--nox-text-primary);">
+                {params.confirmationCode}
+              </code>
+              . Aucun jeton d'accès OAuth tiers n'est conservé par Sentinel ; toute empreinte
+              associée à cette demande est purgée.
+            </p>
+          </div>
+        )}
+
+        <section style="display:flex;flex-direction:column;gap:0.55rem;">
+          <h2 style="margin:0;font-size:1.1rem;">1. Données traitées via OAuth (Meta, X, etc.)</h2>
+          <p style="margin:0;font-size:0.9rem;color:var(--nox-text-secondary);line-height:1.6;">
+            Lorsqu'un utilisateur s'authentifie via un fournisseur OAuth externe sur{" "}
+            <span class="nox-mono">{params.portalBaseUrl}</span>, aucun jeton d'accès, mot de passe
+            ou donnée personnelle de profil n'est stocké en base de données. Seule une empreinte
+            cryptographique irréversible (<span class="nox-mono">HMAC-SHA256</span>) est utilisée
+            pour la protection anti-multicompte.
+          </p>
+        </section>
+
+        <section style="display:flex;flex-direction:column;gap:0.55rem;">
+          <h2 style="margin:0;font-size:1.1rem;">2. Comment demander la suppression</h2>
+          <ul style="margin:0;padding-left:1.25rem;font-size:0.9rem;color:var(--nox-text-secondary);line-height:1.65;">
+            <li>
+              <strong>Via Meta (Facebook / Instagram)</strong> : accédez à vos{" "}
+              <em>Paramètres et confidentialité → Applications et sites web</em>, sélectionnez{" "}
+              <strong>Nox Connect / Sentinel</strong> puis cliquez sur{" "}
+              <strong>Supprimer</strong>. Meta transmet automatiquement une requête signée à notre
+              endpoint <span class="nox-mono">/api/meta/data-deletion</span>.
+            </li>
+            <li>
+              <strong>Par départ ou suppression sur Discord</strong>{" "}
+              : lorsqu'un serveur retire le bot Sentinel, l'ensemble de sa configuration, de ses
+              tickets et de ses journaux est immédiatement purgé.
+            </li>
+            <li>
+              <strong>Demande directe</strong>{" "}
+              : vous pouvez également demander la suppression complète de vos identifiants
+              techniques en indiquant votre identifiant Discord aux administrateurs via{" "}
+              <a href="/privacy-policy.html" style="color:var(--nox-accent-amber);">
+                la politique de confidentialité
+              </a>
+              .
+            </li>
+          </ul>
+        </section>
+
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;padding-top:0.5rem;">
+          <a href="/privacy-policy.html" class="nox-btn">Politique de Confidentialité</a>
+          <a href="/terms-of-service.html" class="nox-btn">Conditions d'Utilisation</a>
+          <a href="/" class="nox-btn nox-btn-primary">← Retour à l'accueil</a>
+        </div>
+      </article>
+    </NoxShell>,
+  );
+}

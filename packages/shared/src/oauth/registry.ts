@@ -1,3 +1,4 @@
+import { MetaOAuthProvider, type MetaOAuthProviderOptions } from "./providers/meta.ts";
 import { XOAuthProvider, type XOAuthProviderOptions } from "./providers/x.ts";
 import type { OAuthProvider, OAuthProviderId } from "./types.ts";
 
@@ -23,12 +24,24 @@ export class OAuthProviderRegistry {
 
 export interface DefaultRegistryConfig {
   x?: XOAuthProviderOptions;
+  meta?: MetaOAuthProviderOptions;
+  threads?: MetaOAuthProviderOptions;
+  instagram?: MetaOAuthProviderOptions;
 }
 
 export function createDefaultOAuthRegistry(config: DefaultRegistryConfig): OAuthProviderRegistry {
   const registry = new OAuthProviderRegistry();
   if (config.x) {
     registry.register(new XOAuthProvider(config.x));
+  }
+  if (config.meta) {
+    registry.register(new MetaOAuthProvider(config.meta));
+  }
+  if (config.threads) {
+    registry.register(new MetaOAuthProvider({ ...config.threads, mode: "threads" }));
+  }
+  if (config.instagram) {
+    registry.register(new MetaOAuthProvider({ ...config.instagram, mode: "instagram" }));
   }
   return registry;
 }

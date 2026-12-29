@@ -176,4 +176,23 @@ Deno.test("automation - sanitizeAutomationRules validates chained rules and clam
   assertEquals(triggerUsesThreshold("attachment_flood"), true);
   assertEquals(triggerUsesWindow("attachment_flood"), true);
   assertEquals(triggerUsesWindow("caps_flood"), false);
+
+  const formatted = sanitizeAutomationRules([
+    {
+      id: "fmt_embed",
+      name: "Embed Test",
+      enabled: true,
+      trigger: { type: "member_join", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", messageTemplate: "Hi", messageFormat: "embed" },
+    },
+    {
+      id: "fmt_default",
+      name: "Plain Test",
+      enabled: true,
+      trigger: { type: "member_join", threshold: 1, windowSeconds: 1 },
+      action: { type: "log_channel", messageTemplate: "Hi" },
+    },
+  ]);
+  assertEquals(formatted[0].action.messageFormat, "embed");
+  assertEquals(formatted[1].action.messageFormat, "plain");
 });

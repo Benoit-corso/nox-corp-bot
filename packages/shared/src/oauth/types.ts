@@ -1,4 +1,12 @@
-export type OAuthProviderId = "x" | "twitch" | "youtube" | "reddit" | "steam" | "meta";
+export type OAuthProviderId =
+  | "x"
+  | "twitch"
+  | "youtube"
+  | "reddit"
+  | "steam"
+  | "meta"
+  | "threads"
+  | "instagram";
 
 export interface AuthorizationRequestParams {
   state: string;
