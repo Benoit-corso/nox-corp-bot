@@ -515,6 +515,27 @@ Deno.test("bot/commands - enforces staff permissions and executes /raid, /panel,
   assert(
     discord.sentMessages.some((m) => m.channelId === "chan_verify" && (m.buttons?.length ?? 0) > 0),
   );
+  assert(discord.deferredInteractions.some((d) => d.ephemeral === true));
+
+  // /panel verify handles sendMessage error gracefully via editDeferredInteraction
+  const origSendMessage = discord.sendMessage.bind(discord);
+  discord.sendMessage = () => Promise.reject(new Error("Missing Permissions"));
+  await engine.handleSlashCommand({
+    interactionId: "cmd_panel_verify_err",
+    interactionToken: "tok_panel_verify_err",
+    guildId: "guild_1",
+    channelId: "chan_verify",
+    userId: "admin_1",
+    username: "Nox",
+    isAdminOrStaff: true,
+    commandName: "panel",
+    subcommand: "verify",
+    options: {},
+  });
+  discord.sendMessage = origSendMessage;
+  assert(
+    discord.interactionReplies.at(-1)?.content.includes("Impossible de publier le panneau"),
+  );
 
   await engine.handleSlashCommand({
     interactionId: "cmd_panel_ticket",
@@ -1268,146 +1289,6 @@ Deno.test("bot/polls - local /poll create, distribution vote, locale filter, lif
   assert(lastEmbed.description.includes("Statistiques anonymes"));
 });
 
-Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban from /voice", async () => {
-  const { store, discord, engine } = await setupEngine();
-
-  await store.upsertGuildConfig("guild_1", {
-    dynamicVoiceLobbyChannelId: "vc_lobby",
-    dynamicVoiceCategoryId: "cat_voice",
-  });
-
-  // Owner joins lobby -> creates dynamic channel
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_1",
-    userId: "owner_1",
-    username: "NoxOwner",
-    newChannelId: "vc_lobby",
-  });
-
-  const createdChannelId = discord.createdVoiceChannels[0].channelId;
-
-  // Non-owner cannot manage owner_1's channel
-  await engine.handleSlashCommand({
-    interactionId: "v_denied",
-    interactionToken: "tok_v_denied",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "stranger_2",
-    username: "Stranger",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    subcommand: "rename",
-    options: { name: "Hijack" },
-  });
-  assert(
-    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
-      "propriétaire",
-    ),
-  );
-
-  // Owner executes rename, lock, limit, kick, ban
-  await engine.handleSlashCommand({
-    interactionId: "v_ren",
-    interactionToken: "tok_v_ren",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "rename", valeur: "Salon Chill" },
-  });
-  await engine.handleSlashCommand({
-    interactionId: "v_status",
-    interactionToken: "tok_v_status",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "status", valeur: "En session dev" },
-  });
-  await engine.handleSlashCommand({
-    interactionId: "v_lock",
-    interactionToken: "tok_v_lock",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "lock", valeur: "on" },
-  });
-  await engine.handleSlashCommand({
-    interactionId: "v_lim",
-    interactionToken: "tok_v_lim",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "limit", valeur: "5" },
-  });
-  await engine.handleSlashCommand({
-    interactionId: "v_kick",
-    interactionToken: "tok_v_kick",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "kick", membre: "troll_3" },
-  });
-  await engine.handleSlashCommand({
-    interactionId: "v_ban",
-    interactionToken: "tok_v_ban",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "owner_1",
-    username: "NoxOwner",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "ban", membre: "troll_3" },
-  });
-
-  assertEquals(discord.voiceUpdates.length, 6);
-  assertEquals(discord.voiceUpdates[0], {
-    kind: "rename",
-    channelId: createdChannelId,
-    name: "Salon Chill",
-  });
-  assertEquals(discord.voiceUpdates[1], {
-    kind: "status",
-    channelId: createdChannelId,
-    status: "En session dev",
-  });
-  assertEquals(discord.voiceUpdates[2], {
-    kind: "lock",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    locked: true,
-  });
-  assertEquals(discord.voiceUpdates[3], {
-    kind: "limit",
-    channelId: createdChannelId,
-    userLimit: 5,
-  });
-  assertEquals(discord.voiceUpdates[4], {
-    kind: "kick",
-    guildId: "guild_1",
-    userId: "troll_3",
-  });
-  assertEquals(discord.voiceUpdates[5], {
-    kind: "ban",
-    guildId: "guild_1",
-    channelId: createdChannelId,
-    userId: "troll_3",
-  });
-});
-
 Deno.test("bot/moderation - /warn escalates on warn_threshold and /kick /ban /history record cases", async () => {
   const store = new InMemoryStore();
   const bus = new InMemoryCoordBus();
@@ -1630,139 +1511,6 @@ Deno.test("bot/automation - executes multiple independent chains across member_j
     isStaff: false,
   });
   assert(discord.deletedMessages.some((d) => d === "msg_inv_1"));
-});
-
-Deno.test("bot/voice - claim when owner left, transfer to present member, delete when empty, and no emoji in title", async () => {
-  const store = new InMemoryStore();
-  const bus = new InMemoryCoordBus();
-  const discord = new MockDiscordAdapter();
-  const logger = new Logger("test:bot:voice_owner", "error");
-  const engine = new SentinelBotEngine({
-    store,
-    bus,
-    discord,
-    portalBaseUrl: "https://auth.example.com",
-    logger,
-  });
-
-  await store.upsertGuildConfig("guild_v", {
-    dynamicVoiceEnabled: true,
-    dynamicVoiceLobbyChannelId: "lobby_v",
-  });
-
-  // 1. Owner joins lobby -> channel created without emoji
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "owner_1",
-    username: "OwnerOne",
-    newChannelId: "lobby_v",
-  });
-  assertEquals(discord.createdVoiceChannels.length, 1);
-  const vcId = discord.createdVoiceChannels[0].channelId;
-  assertEquals(discord.createdVoiceChannels[0].name, "Salon de OwnerOne");
-
-  // 2. Guest joins dynamic channel
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "guest_1",
-    username: "GuestOne",
-    newChannelId: vcId,
-  });
-
-  // 3. Guest tries /voice claim while owner is still present -> refused
-  await engine.handleSlashCommand({
-    interactionId: "i_c1",
-    interactionToken: "t_c1",
-    guildId: "guild_v",
-    channelId: "chan_gen",
-    userId: "guest_1",
-    username: "GuestOne",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "claim" },
-  });
-  assert(
-    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
-      "toujours présent",
-    ),
-  );
-  assertEquals(await bus.getDynamicVoiceOwner(vcId), "owner_1");
-
-  // 4. Owner transfers to absent user -> refused
-  await engine.handleSlashCommand({
-    interactionId: "i_t1",
-    interactionToken: "t_t1",
-    guildId: "guild_v",
-    channelId: "chan_gen",
-    userId: "owner_1",
-    username: "OwnerOne",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "transfer", membre: "absent_1" },
-  });
-  assert(
-    discord.interactionReplies[discord.interactionReplies.length - 1].content.includes(
-      "doit être présent",
-    ),
-  );
-
-  // 5. Owner leaves -> guest can now /voice claim
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "owner_1",
-    username: "OwnerOne",
-    oldChannelId: vcId,
-  });
-  assertEquals(discord.deletedChannels.length, 0);
-
-  await engine.handleSlashCommand({
-    interactionId: "i_c2",
-    interactionToken: "t_c2",
-    guildId: "guild_v",
-    channelId: "chan_gen",
-    userId: "guest_1",
-    username: "GuestOne",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "claim" },
-  });
-  assertEquals(await bus.getDynamicVoiceOwner(vcId), "guest_1");
-
-  // 6. Guest_2 joins -> Guest_1 transfers ownership to Guest_2
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "guest_2",
-    username: "GuestTwo",
-    newChannelId: vcId,
-  });
-  await engine.handleSlashCommand({
-    interactionId: "i_t2",
-    interactionToken: "t_t2",
-    guildId: "guild_v",
-    channelId: "chan_gen",
-    userId: "guest_1",
-    username: "GuestOne",
-    isAdminOrStaff: false,
-    commandName: "voice",
-    options: { action: "transfer", membre: "guest_2" },
-  });
-  assertEquals(await bus.getDynamicVoiceOwner(vcId), "guest_2");
-
-  // 7. Everyone leaves -> channel is deleted
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "guest_1",
-    username: "GuestOne",
-    oldChannelId: vcId,
-  });
-  assertEquals(discord.deletedChannels.length, 0);
-  await engine.handleVoiceStateUpdate({
-    guildId: "guild_v",
-    userId: "guest_2",
-    username: "GuestTwo",
-    oldChannelId: vcId,
-  });
-  assertEquals(discord.deletedChannels.length, 1);
 });
 
 Deno.test("bot/automation - handles member_leave, voice_leave, caps_flood, and attachment_flood", async () => {
@@ -1997,6 +1745,105 @@ Deno.test("bot/voice_panel & messageFormat - sends control panel in dynamic voic
   assertEquals(attempts, 2);
   assertEquals(discord.deletedChannels.includes(createdVcId), true);
   assertEquals(await bus.isDynamicVoiceChannel(createdVcId), false);
+
+  await bus.close();
+});
+
+Deno.test("bot/dynamic_voice - supports multiple trigger lobbies across distinct categories with independent templates and panels", async () => {
+  const { store, bus, discord, engine } = await setupEngine();
+
+  await store.upsertGuildConfig("guild_multi", {
+    dynamicVoiceEnabled: true,
+    dynamicVoiceTriggers: [
+      {
+        lobbyChannelId: "vc_lobby_gaming",
+        categoryId: "cat_gaming",
+        nameTemplate: "Gaming - {{username}}",
+        controlPanelEnabled: true,
+      },
+      {
+        lobbyChannelId: "vc_lobby_music",
+        categoryId: "cat_music",
+        nameTemplate: "Musique - {{username}}",
+        controlPanelEnabled: false,
+      },
+    ],
+  });
+
+  // 1. Alice joins gaming lobby -> created in cat_gaming with control panel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_multi",
+    userId: "u_alice",
+    username: "Alice",
+    newChannelId: "vc_lobby_gaming",
+  });
+
+  const gamingCh = discord.createdVoiceChannels.find((c) => c.parentCategoryId === "cat_gaming");
+  assert(gamingCh);
+  assertEquals(gamingCh.name, "Gaming - Alice");
+  assertEquals(
+    discord.sentMessages.filter((m) => m.channelId === gamingCh.channelId).length,
+    1,
+  );
+
+  // 2. Bob joins music lobby -> created in cat_music without control panel
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_multi",
+    userId: "u_bob",
+    username: "Bob",
+    newChannelId: "vc_lobby_music",
+  });
+
+  const musicCh = discord.createdVoiceChannels.find((c) => c.parentCategoryId === "cat_music");
+  assert(musicCh);
+  assertEquals(musicCh.name, "Musique - Bob");
+  assertEquals(
+    discord.sentMessages.filter((m) => m.channelId === musicCh.channelId).length,
+    0,
+  );
+
+  // 3. Bob can rename his dynamic voice channel via dvoice:rename modal
+  await engine.handleButtonInteraction({
+    interactionId: "v_ren_btn_bob",
+    interactionToken: "tok_ren_btn_bob",
+    guildId: "guild_multi",
+    channelId: musicCh.channelId,
+    userId: "u_bob",
+    username: "Bob",
+    isStaff: false,
+    customId: "dvoice:rename",
+  });
+  assertEquals(discord.openedModals.at(-1)?.customId, "dvoice:rename_modal");
+  await engine.handleModalSubmit({
+    interactionId: "v_ren_bob",
+    interactionToken: "tok_ren_bob",
+    guildId: "guild_multi",
+    channelId: musicCh.channelId,
+    userId: "u_bob",
+    username: "Bob",
+    isStaff: false,
+    customId: "dvoice:rename_modal",
+    fields: { name: "Studio Lo-Fi" },
+  });
+  assert(
+    discord.voiceUpdates.some((r) => r.kind === "rename" && r.channelId === musicCh.channelId),
+  );
+
+  // 4. Both leave -> both dynamic voice channels are deleted
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_multi",
+    userId: "u_alice",
+    username: "Alice",
+    oldChannelId: gamingCh.channelId,
+  });
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_multi",
+    userId: "u_bob",
+    username: "Bob",
+    oldChannelId: musicCh.channelId,
+  });
+  assert(discord.deletedChannels.includes(gamingCh.channelId));
+  assert(discord.deletedChannels.includes(musicCh.channelId));
 
   await bus.close();
 });

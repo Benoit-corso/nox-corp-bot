@@ -66,7 +66,7 @@ const FEATURE_MODULES = [
     badgeClass: "nox-badge-sage",
     title: "Salons Vocaux Dynamiques",
     desc:
-      "Création automatique à la connexion et suppression à la fermeture, avec contrôle complet pour le propriétaire via /voice (rename, lock, limite, kick, ban).",
+      "Création automatique à la connexion et suppression à la fermeture, avec panneau de contrôle interactif intégré dans la discussion du salon vocal.",
   },
   {
     code: "0x07 // VEILLE",
@@ -853,14 +853,9 @@ export function renderGuildSettingsPage(params: {
                       <div>
                         <h2 style="margin:0;font-size:1.1rem;">Salons Vocaux Dynamiques</h2>
                         <p style="margin:0.25rem 0 0;font-size:0.83rem;color:var(--nox-text-secondary);">
-                          Chaque créateur peut gérer son salon via{" "}
-                          <code class="nox-mono">/voice &lt;action&gt; [valeur] [membre]</code>{" "}
-                          (<code class="nox-mono">rename</code>,{" "}
-                          <code class="nox-mono">status</code>, <code class="nox-mono">lock</code>,
-                          {" "}
-                          <code class="nox-mono">limit</code>, <code class="nox-mono">kick</code>,
-                          {" "}
-                          <code class="nox-mono">ban</code>).
+                          Chaque créateur peut gérer son salon directement depuis le panneau de
+                          contrôle interactif publié dans la discussion du salon vocal (renommer,
+                          statut, verrouiller, limite, claim).
                         </p>
                       </div>
                       <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
@@ -879,49 +874,175 @@ export function renderGuildSettingsPage(params: {
                       class={config.dynamicVoiceEnabled ? "" : "nox-section-disabled"}
                       style="display:flex;flex-direction:column;gap:0.85rem;"
                     >
-                      <div class="nox-grid-2">
-                        <ChannelSelect
-                          name="dynamic_voice_lobby_channel_id"
-                          label="Salon Vocal Déclencheur (Lobby)"
-                          value={config.dynamicVoiceLobbyChannelId}
-                          channels={channels}
-                          allowedTypes={voiceChannels}
-                          disabled={!config.dynamicVoiceEnabled}
-                        />
-                        <ChannelSelect
-                          name="dynamic_voice_category_id"
-                          label="Catégorie de création"
-                          value={config.dynamicVoiceCategoryId}
-                          channels={channels}
-                          allowedTypes={categoryChannels}
-                          disabled={!config.dynamicVoiceEnabled}
-                        />
+                      <div
+                        id="nox-voice-triggers-list"
+                        style="display:flex;flex-direction:column;gap:0.75rem;"
+                      >
+                        {(config.dynamicVoiceTriggers.length > 0
+                          ? config.dynamicVoiceTriggers
+                          : config.dynamicVoiceLobbyChannelId
+                          ? [{
+                            lobbyChannelId: config.dynamicVoiceLobbyChannelId,
+                            categoryId: config.dynamicVoiceCategoryId,
+                            nameTemplate: config.dynamicVoiceNameTemplate ||
+                              "Salon de {{username}}",
+                            controlPanelEnabled: config.dynamicVoiceControlPanelEnabled,
+                          }]
+                          : [{
+                            lobbyChannelId: "",
+                            categoryId: "",
+                            nameTemplate: config.dynamicVoiceNameTemplate ||
+                              "Salon de {{username}}",
+                            controlPanelEnabled: config.dynamicVoiceControlPanelEnabled,
+                          }]).map((trig, idx) => (
+                            <div
+                              key={idx}
+                              class="nox-voice-trigger-row"
+                              style="border:1px solid var(--nox-border);border-radius:var(--nox-radius);padding:0.85rem;display:flex;flex-direction:column;gap:0.7rem;background:var(--nox-surface-2);"
+                            >
+                              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                                <span
+                                  class="nox-voice-trigger-title nox-mono"
+                                  style="font-size:0.78rem;font-weight:700;color:var(--nox-gold);"
+                                >
+                                  Déclencheur #{idx + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  class="nox-btn nox-voice-trigger-remove"
+                                  disabled={!config.dynamicVoiceEnabled}
+                                  style="padding:0.25rem 0.55rem;font-size:0.74rem;display:inline-flex;align-items:center;gap:0.25rem;"
+                                >
+                                  <span
+                                    class="material-symbols-outlined"
+                                    style="font-size:15px;"
+                                  >
+                                    delete
+                                  </span>
+                                  Supprimer
+                                </button>
+                              </div>
+                              <div class="nox-grid-2">
+                                <ChannelSelect
+                                  name="voice_trigger_lobby"
+                                  label="Salon Vocal Déclencheur (Lobby)"
+                                  value={trig.lobbyChannelId}
+                                  channels={channels}
+                                  allowedTypes={voiceChannels}
+                                  disabled={!config.dynamicVoiceEnabled}
+                                />
+                                <ChannelSelect
+                                  name="voice_trigger_category"
+                                  label="Catégorie de création"
+                                  value={trig.categoryId}
+                                  channels={channels}
+                                  allowedTypes={categoryChannels}
+                                  disabled={!config.dynamicVoiceEnabled}
+                                />
+                              </div>
+                              <div>
+                                <label class="nox-label">Modèle de nom du salon vocal créé</label>
+                                <input
+                                  type="text"
+                                  name="voice_trigger_template"
+                                  value={trig.nameTemplate}
+                                  placeholder="Salon de {{username}}"
+                                  class="nox-input"
+                                  disabled={!config.dynamicVoiceEnabled}
+                                />
+                              </div>
+                              <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                                <input
+                                  type="checkbox"
+                                  name="voice_trigger_panel"
+                                  value="1"
+                                  checked={trig.controlPanelEnabled}
+                                  disabled={!config.dynamicVoiceEnabled}
+                                />
+                                Afficher le panneau de contrôle interactif dans la discussion du
+                                salon
+                              </label>
+                            </div>
+                          ))}
                       </div>
-                      <div>
-                        <label class="nox-label">Modèle de nom du salon vocal créé</label>
-                        <input
-                          id="nox-voice-template"
-                          type="text"
-                          name="dynamic_voice_name_template"
-                          value={config.dynamicVoiceNameTemplate}
-                          class="nox-input"
+                      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+                        <button
+                          type="button"
+                          id="nox-voice-trigger-add"
+                          class="nox-btn"
                           disabled={!config.dynamicVoiceEnabled}
-                        />
-                        <VariableChips
-                          targetSelector="#nox-voice-template"
-                          tokens={["{{username}}", "{{user}}", "{{server}}"]}
-                        />
+                          style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.82rem;"
+                        >
+                          <span class="material-symbols-outlined" style="font-size:17px;">add</span>
+                          Ajouter un salon déclencheur
+                        </button>
+                        <span
+                          class="nox-mono"
+                          style="font-size:0.74rem;color:var(--nox-text-muted);"
+                        >
+                          Variables : {"{{username}}"}, {"{{user}}"}, {"{{server}}"}
+                        </span>
                       </div>
-                      <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
-                        <input
-                          type="checkbox"
-                          name="dynamic_voice_control_panel_enabled"
-                          value="1"
-                          checked={config.dynamicVoiceControlPanelEnabled}
-                          disabled={!config.dynamicVoiceEnabled}
-                        />
-                        Afficher le panneau de contrôle interactif dans la discussion du salon vocal
-                      </label>
+                      <template id="nox-voice-trigger-tpl">
+                        <div
+                          class="nox-voice-trigger-row"
+                          style="border:1px solid var(--nox-border);border-radius:var(--nox-radius);padding:0.85rem;display:flex;flex-direction:column;gap:0.7rem;background:var(--nox-surface-2);"
+                        >
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                            <span
+                              class="nox-voice-trigger-title nox-mono"
+                              style="font-size:0.78rem;font-weight:700;color:var(--nox-gold);"
+                            >
+                              Déclencheur
+                            </span>
+                            <button
+                              type="button"
+                              class="nox-btn nox-voice-trigger-remove"
+                              style="padding:0.25rem 0.55rem;font-size:0.74rem;display:inline-flex;align-items:center;gap:0.25rem;"
+                            >
+                              <span class="material-symbols-outlined" style="font-size:15px;">
+                                delete
+                              </span>
+                              Supprimer
+                            </button>
+                          </div>
+                          <div class="nox-grid-2">
+                            <ChannelSelect
+                              name="voice_trigger_lobby"
+                              label="Salon Vocal Déclencheur (Lobby)"
+                              value=""
+                              channels={channels}
+                              allowedTypes={voiceChannels}
+                            />
+                            <ChannelSelect
+                              name="voice_trigger_category"
+                              label="Catégorie de création"
+                              value=""
+                              channels={channels}
+                              allowedTypes={categoryChannels}
+                            />
+                          </div>
+                          <div>
+                            <label class="nox-label">Modèle de nom du salon vocal créé</label>
+                            <input
+                              type="text"
+                              name="voice_trigger_template"
+                              value="Salon de {{username}}"
+                              placeholder="Salon de {{username}}"
+                              class="nox-input"
+                            />
+                          </div>
+                          <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                            <input
+                              type="checkbox"
+                              name="voice_trigger_panel"
+                              value="1"
+                              checked
+                            />
+                            Afficher le panneau de contrôle interactif dans la discussion du salon
+                          </label>
+                        </div>
+                      </template>
                     </div>
                   </div>
 
@@ -2186,6 +2307,23 @@ export function renderGuildSettingsPage(params: {
       requiredOauthProviders.push(cb.value);
     });
 
+    var voiceTriggers = [];
+    document.querySelectorAll('#nox-voice-triggers-list .nox-voice-trigger-row').forEach(function(row) {
+      var lobbyEl = row.querySelector('select[name="voice_trigger_lobby"]');
+      var catEl = row.querySelector('select[name="voice_trigger_category"]');
+      var tplEl = row.querySelector('input[name="voice_trigger_template"]');
+      var panelEl = row.querySelector('input[name="voice_trigger_panel"]');
+      var lobbyId = lobbyEl ? String(lobbyEl.value || '').trim() : '';
+      if (!lobbyId) return;
+      voiceTriggers.push({
+        lobbyChannelId: lobbyId,
+        categoryId: catEl ? String(catEl.value || '').trim() : '',
+        nameTemplate: tplEl && tplEl.value.trim() ? tplEl.value.trim() : 'Salon de {{username}}',
+        controlPanelEnabled: panelEl ? Boolean(panelEl.checked) : true
+      });
+    });
+    var firstVoice = voiceTriggers[0];
+
     var payload = {
       csrfToken: String(fd.get('csrf_token') || ''),
       locale: String(fd.get('locale') || 'fr'),
@@ -2211,10 +2349,11 @@ export function renderGuildSettingsPage(params: {
       linkFixerEnabled: fd.get('link_fixer_enabled') === '1',
       disabledLinkRules: disabledRules,
       dynamicVoiceEnabled: fd.get('dynamic_voice_enabled') === '1',
-      dynamicVoiceControlPanelEnabled: fd.get('dynamic_voice_control_panel_enabled') === '1',
-      dynamicVoiceLobbyChannelId: String(fd.get('dynamic_voice_lobby_channel_id') || ''),
-      dynamicVoiceCategoryId: String(fd.get('dynamic_voice_category_id') || ''),
-      dynamicVoiceNameTemplate: String(fd.get('dynamic_voice_name_template') || ''),
+      dynamicVoiceControlPanelEnabled: firstVoice ? firstVoice.controlPanelEnabled : true,
+      dynamicVoiceLobbyChannelId: firstVoice ? firstVoice.lobbyChannelId : '',
+      dynamicVoiceCategoryId: firstVoice ? firstVoice.categoryId : '',
+      dynamicVoiceNameTemplate: firstVoice ? firstVoice.nameTemplate : 'Salon de {{username}}',
+      dynamicVoiceTriggers: voiceTriggers,
       distributedPollsEnabled: fd.get('distributed_polls_enabled') === '1',
       distributedPollsChannelId: String(fd.get('distributed_polls_channel_id') || '')
     };
@@ -2249,9 +2388,45 @@ export function renderGuildSettingsPage(params: {
     voiceToggle.addEventListener('change', function() {
       var enabled = voiceToggle.checked;
       voiceBox.classList.toggle('nox-section-disabled', !enabled);
-      voiceBox.querySelectorAll('select, input').forEach(function(el) {
+      voiceBox.querySelectorAll('select, input, button').forEach(function(el) {
         el.disabled = !enabled;
       });
+    });
+  }
+
+  var voiceList = document.getElementById('nox-voice-triggers-list');
+  var voiceAddBtn = document.getElementById('nox-voice-trigger-add');
+  var voiceTpl = document.getElementById('nox-voice-trigger-tpl');
+  function reindexVoiceTriggers() {
+    if (!voiceList) return;
+    voiceList.querySelectorAll('.nox-voice-trigger-row').forEach(function(row, idx) {
+      var titleEl = row.querySelector('.nox-voice-trigger-title');
+      if (titleEl) titleEl.textContent = 'Déclencheur #' + (idx + 1);
+    });
+  }
+  if (voiceAddBtn && voiceList && voiceTpl) {
+    voiceAddBtn.addEventListener('click', function() {
+      var frag = voiceTpl.content.cloneNode(true);
+      voiceList.appendChild(frag);
+      reindexVoiceTriggers();
+    });
+  }
+  if (voiceList) {
+    voiceList.addEventListener('click', function(ev) {
+      var rmBtn = ev.target && ev.target.closest ? ev.target.closest('.nox-voice-trigger-remove') : null;
+      if (!rmBtn) return;
+      var row = rmBtn.closest('.nox-voice-trigger-row');
+      if (!row) return;
+      if (voiceList.querySelectorAll('.nox-voice-trigger-row').length <= 1) {
+        row.querySelectorAll('select').forEach(function(s) { s.value = ''; });
+        var tplIn = row.querySelector('input[name="voice_trigger_template"]');
+        if (tplIn) tplIn.value = 'Salon de {{username}}';
+        var panelIn = row.querySelector('input[name="voice_trigger_panel"]');
+        if (panelIn) panelIn.checked = true;
+        return;
+      }
+      row.remove();
+      reindexVoiceTriggers();
     });
   }
 

@@ -18,10 +18,12 @@ import {
   type DistributedPollWithResults,
   type GuildConfig,
   type GuildLocale,
+  mergeGuildConfigPatch,
   type ModerationAction,
   type ModerationCaseRecord,
   type NewsFeedRecord,
   type PollScope,
+  sanitizeDynamicVoiceTriggers,
   type ScheduledNewsRecord,
   type SentinelStore,
   type SybilCheckResult,
@@ -90,6 +92,7 @@ export class PostgresStore implements SentinelStore {
         "006_moderation_and_ticket_meta.sql",
         "007_message_format_and_voice_panel.sql",
         "008_polls_v2_demographics.sql",
+        "009_dynamic_voice_triggers.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
@@ -138,7 +141,7 @@ export class PostgresStore implements SentinelStore {
     patch: Partial<Omit<GuildConfig, "guildId">>,
   ): Promise<GuildConfig> {
     const current = await this.getGuildConfig(guildId);
-    const merged: GuildConfig = { ...current, ...patch, guildId };
+    const merged = mergeGuildConfigPatch(current, patch);
     const rows = await this.sql`
       INSERT INTO guild_configs (
         guild_id, locale, min_account_age_days, require_avatar, raid_mode_active,
@@ -150,6 +153,7 @@ export class PostgresStore implements SentinelStore {
         anti_spam_enabled, anti_spam_max_messages, anti_spam_window_seconds, anti_spam_action,
         dynamic_voice_enabled, dynamic_voice_control_panel_enabled,
         dynamic_voice_lobby_channel_id, dynamic_voice_category_id, dynamic_voice_name_template,
+        dynamic_voice_triggers,
         initial_setup_completed,
         automation_rules, welcome_message_template, welcome_message_format,
         ticket_welcome_template, ticket_welcome_format,
@@ -184,6 +188,7 @@ export class PostgresStore implements SentinelStore {
         ${merged.dynamicVoiceLobbyChannelId ?? null},
         ${merged.dynamicVoiceCategoryId ?? null},
         ${merged.dynamicVoiceNameTemplate},
+        ${JSON.stringify(merged.dynamicVoiceTriggers)}::jsonb,
         ${merged.initialSetupCompleted},
         ${JSON.stringify(merged.automationRules)}::jsonb,
         ${merged.welcomeMessageTemplate},
@@ -222,6 +227,7 @@ export class PostgresStore implements SentinelStore {
         dynamic_voice_lobby_channel_id = EXCLUDED.dynamic_voice_lobby_channel_id,
         dynamic_voice_category_id = EXCLUDED.dynamic_voice_category_id,
         dynamic_voice_name_template = EXCLUDED.dynamic_voice_name_template,
+        dynamic_voice_triggers = EXCLUDED.dynamic_voice_triggers,
         initial_setup_completed = EXCLUDED.initial_setup_completed,
         automation_rules = EXCLUDED.automation_rules,
         welcome_message_template = EXCLUDED.welcome_message_template,
@@ -1047,6 +1053,17 @@ export class PostgresStore implements SentinelStore {
       dynamicVoiceNameTemplate: row.dynamic_voice_name_template
         ? String(row.dynamic_voice_name_template)
         : defaults.dynamicVoiceNameTemplate,
+      dynamicVoiceTriggers: sanitizeDynamicVoiceTriggers(
+        typeof row.dynamic_voice_triggers === "string"
+          ? (() => {
+            try {
+              return JSON.parse(row.dynamic_voice_triggers as string);
+            } catch {
+              return [];
+            }
+          })()
+          : row.dynamic_voice_triggers,
+      ),
       initialSetupCompleted: Boolean(row.initial_setup_completed ?? false),
       automationRules: parsedRules,
       welcomeMessageTemplate: row.welcome_message_template

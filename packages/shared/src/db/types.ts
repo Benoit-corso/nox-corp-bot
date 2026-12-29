@@ -46,6 +46,7 @@ export interface GuildConfig {
   dynamicVoiceLobbyChannelId?: string;
   dynamicVoiceCategoryId?: string;
   dynamicVoiceNameTemplate: string;
+  dynamicVoiceTriggers: DynamicVoiceTrigger[];
   initialSetupCompleted: boolean;
   automationRules: AutomationRule[];
   welcomeMessageTemplate: string;
@@ -78,6 +79,7 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     dynamicVoiceEnabled: true,
     dynamicVoiceControlPanelEnabled: true,
     dynamicVoiceNameTemplate: "Salon de {{username}}",
+    dynamicVoiceTriggers: [],
     initialSetupCompleted: false,
     automationRules: createDefaultAutomationRules(),
     welcomeMessageTemplate:
@@ -88,6 +90,80 @@ export function createDefaultGuildConfig(guildId: string): GuildConfig {
     ticketWelcomeFormat: "plain",
     distributedPollsEnabled: false,
   };
+}
+
+export interface DynamicVoiceTrigger {
+  lobbyChannelId: string;
+  categoryId?: string;
+  nameTemplate: string;
+  controlPanelEnabled: boolean;
+}
+
+/**
+ * Normalise et déduplique une liste de salons vocaux déclencheurs (max 20 par serveur).
+ */
+export function sanitizeDynamicVoiceTriggers(input: unknown): DynamicVoiceTrigger[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: DynamicVoiceTrigger[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const lobbyChannelId = typeof rec.lobbyChannelId === "string" ? rec.lobbyChannelId.trim() : "";
+    if (!lobbyChannelId || seen.has(lobbyChannelId)) continue;
+    seen.add(lobbyChannelId);
+    const rawCat = typeof rec.categoryId === "string" ? rec.categoryId.trim() : "";
+    const rawTpl = typeof rec.nameTemplate === "string" ? rec.nameTemplate.trim() : "";
+    out.push({
+      lobbyChannelId,
+      categoryId: rawCat || undefined,
+      nameTemplate: (rawTpl || "Salon de {{username}}").slice(0, 90),
+      controlPanelEnabled: rec.controlPanelEnabled !== false,
+    });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+/**
+ * Fusionne un patch de configuration de serveur en synchronisant `dynamicVoiceTriggers` et les champs historiques.
+ */
+export function mergeGuildConfigPatch(
+  current: GuildConfig,
+  patch: Partial<Omit<GuildConfig, "guildId">>,
+): GuildConfig {
+  const merged: GuildConfig = {
+    ...current,
+    ...patch,
+    guildId: current.guildId,
+  };
+  if (patch.dynamicVoiceTriggers !== undefined) {
+    const sanitized = sanitizeDynamicVoiceTriggers(patch.dynamicVoiceTriggers);
+    merged.dynamicVoiceTriggers = sanitized;
+    const first = sanitized[0];
+    if (first) {
+      if (patch.dynamicVoiceLobbyChannelId === undefined) {
+        merged.dynamicVoiceLobbyChannelId = first.lobbyChannelId;
+      }
+      if (patch.dynamicVoiceCategoryId === undefined) {
+        merged.dynamicVoiceCategoryId = first.categoryId;
+      }
+      if (patch.dynamicVoiceNameTemplate === undefined) {
+        merged.dynamicVoiceNameTemplate = first.nameTemplate;
+      }
+      if (patch.dynamicVoiceControlPanelEnabled === undefined) {
+        merged.dynamicVoiceControlPanelEnabled = first.controlPanelEnabled;
+      }
+    } else if (patch.dynamicVoiceLobbyChannelId === undefined) {
+      merged.dynamicVoiceLobbyChannelId = undefined;
+      if (patch.dynamicVoiceCategoryId === undefined) {
+        merged.dynamicVoiceCategoryId = undefined;
+      }
+    }
+  } else {
+    merged.dynamicVoiceTriggers = sanitizeDynamicVoiceTriggers(merged.dynamicVoiceTriggers);
+  }
+  return merged;
 }
 
 export type SybilCheckResult =

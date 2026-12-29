@@ -612,20 +612,30 @@ export class SentinelBotEngine {
         return;
       }
 
-      if (
-        cfg.dynamicVoiceEnabled &&
-        cfg.dynamicVoiceLobbyChannelId &&
-        event.newChannelId === cfg.dynamicVoiceLobbyChannelId
-      ) {
+      const effectiveTriggers = cfg.dynamicVoiceTriggers.length > 0
+        ? cfg.dynamicVoiceTriggers
+        : (cfg.dynamicVoiceLobbyChannelId
+          ? [{
+            lobbyChannelId: cfg.dynamicVoiceLobbyChannelId,
+            categoryId: cfg.dynamicVoiceCategoryId,
+            nameTemplate: cfg.dynamicVoiceNameTemplate || "Salon de {{username}}",
+            controlPanelEnabled: cfg.dynamicVoiceControlPanelEnabled,
+          }]
+          : []);
+      const matchedTrigger = cfg.dynamicVoiceEnabled
+        ? effectiveTriggers.find((t) => t.lobbyChannelId === event.newChannelId)
+        : undefined;
+
+      if (matchedTrigger) {
         this.#logger.info("Member joined dynamic voice lobby", {
           guildId: event.guildId,
           userId: event.userId,
           lobbyChannelId: event.newChannelId,
-          categoryId: cfg.dynamicVoiceCategoryId,
+          categoryId: matchedTrigger.categoryId,
         });
         try {
           const channelName = renderTemplate(
-            cfg.dynamicVoiceNameTemplate || "Salon de {{username}}",
+            matchedTrigger.nameTemplate || "Salon de {{username}}",
             {
               user: event.username,
               username: event.username,
@@ -637,7 +647,7 @@ export class SentinelBotEngine {
           const createdId = await this.#discord.createVoiceChannel({
             guildId: event.guildId,
             name: channelName,
-            parentCategoryId: cfg.dynamicVoiceCategoryId,
+            parentCategoryId: matchedTrigger.categoryId,
           });
 
           await this.#bus.registerDynamicVoiceChannel(createdId, event.guildId, event.userId);
@@ -646,7 +656,7 @@ export class SentinelBotEngine {
             () => {},
           );
           await this.#discord.moveMemberVoiceChannel(event.guildId, event.userId, createdId);
-          if (cfg.dynamicVoiceControlPanelEnabled) {
+          if (matchedTrigger.controlPanelEnabled) {
             await this.#discord.sendMessage(createdId, {
               embeds: [
                 {
@@ -1694,228 +1704,10 @@ export class SentinelBotEngine {
   }
 
   // ===========================================================================
-  // Commandes Slash (/panel, /raid, /ticket, /news, /social, /clear, /poll, /voice)
+  // Commandes Slash (/panel, /raid, /ticket, /social, /clear, /poll, /warn, /kick, /ban, /history)
   // ===========================================================================
   async handleSlashCommand(event: SlashCommandInteractionEvent): Promise<void> {
     if (!event.guildId) return;
-
-    // 00. /voice <action> [valeur] [membre] — réservé au propriétaire du salon vocal dynamique
-    if (event.commandName === "voice") {
-      const action = String(event.options.action ?? event.subcommand ?? "").trim().toLowerCase();
-
-      if (action === "claim") {
-        const currentChannelId = await this.#bus.findDynamicVoiceChannelByMember(
-          event.guildId,
-          event.userId,
-        );
-        if (!currentChannelId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content:
-              "Vous devez vous trouver dans un salon vocal dynamique pour le récupérer (`/voice claim`).",
-          });
-          return;
-        }
-        const currentOwner = await this.#bus.getDynamicVoiceOwner(currentChannelId);
-        if (currentOwner === event.userId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Vous êtes déjà propriétaire de ce salon vocal.",
-          });
-          return;
-        }
-        if (currentOwner && await this.#bus.isDynamicVoiceMember(currentChannelId, currentOwner)) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content:
-              `Impossible : le propriétaire actuel (<@${currentOwner}>) est toujours présent dans le salon.`,
-          });
-          return;
-        }
-        await this.#bus.transferDynamicVoiceOwner(currentChannelId, event.guildId, event.userId);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: false,
-          content: `<@${event.userId}> est désormais propriétaire de ce salon vocal.`,
-        });
-        return;
-      }
-
-      const targetChannelId = await this.#bus.findDynamicVoiceChannelByOwner(
-        event.guildId,
-        event.userId,
-      );
-      if (!targetChannelId) {
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content:
-            "Vous devez être le propriétaire d'un salon vocal dynamique actif pour utiliser `/voice` (ou utilisez `/voice claim` si le propriétaire est parti).",
-        });
-        return;
-      }
-
-      if (action === "transfer") {
-        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
-        if (!targetUser || targetUser === event.userId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Sélectionnez un autre membre présent dans le salon via `membre`.",
-          });
-          return;
-        }
-        const isPresent = await this.#bus.isDynamicVoiceMember(targetChannelId, targetUser);
-        if (!isPresent) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content:
-              `<@${targetUser}> doit être présent dans votre salon vocal pour recevoir la propriété.`,
-          });
-          return;
-        }
-        await this.#bus.transferDynamicVoiceOwner(targetChannelId, event.guildId, targetUser);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: false,
-          content: `Propriété du salon transférée à <@${targetUser}> par <@${event.userId}>.`,
-        });
-        return;
-      }
-
-      if (action === "rename") {
-        const nextName = String(event.options.valeur ?? event.options.name ?? "").trim().slice(
-          0,
-          90,
-        );
-        if (!nextName) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Veuillez fournir un nom valide dans `valeur`.",
-          });
-          return;
-        }
-        await this.#discord.renameVoiceChannel(targetChannelId, nextName);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `Salon renommé en **${nextName}**.`,
-        });
-        return;
-      }
-
-      if (action === "status") {
-        const nextStatus = String(event.options.valeur ?? event.options.status ?? "").trim().slice(
-          0,
-          500,
-        );
-        await this.#discord.setVoiceChannelStatus(targetChannelId, nextStatus);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: nextStatus
-            ? `Statut du salon mis à jour : **${nextStatus}**.`
-            : "Statut du salon effacé.",
-        });
-        return;
-      }
-
-      if (action === "lock") {
-        let locked = true;
-        if (typeof event.options.locked === "boolean") {
-          locked = event.options.locked;
-        } else {
-          const rawVal = String(event.options.valeur ?? "").trim().toLowerCase();
-          if (["off", "false", "0", "unlock", "non", "open", "ouvert"].includes(rawVal)) {
-            locked = false;
-          }
-        }
-        await this.#discord.setVoiceChannelLocked(event.guildId, targetChannelId, locked);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: locked
-            ? "Votre salon vocal est désormais **verrouillé**."
-            : "Votre salon vocal est désormais **ouvert**.",
-        });
-        return;
-      }
-
-      if (action === "limit") {
-        const rawMax = Number(event.options.valeur ?? event.options.max ?? 0);
-        const max = Number.isFinite(rawMax) ? Math.max(0, Math.min(99, Math.trunc(rawMax))) : 0;
-        await this.#discord.setVoiceChannelLimit(targetChannelId, max);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: max === 0
-            ? "Limite de places supprimée (**illimité**)."
-            : `Limite fixée à **${max}** place(s).`,
-        });
-        return;
-      }
-
-      if (action === "kick") {
-        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
-        if (!targetUser || targetUser === event.userId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Sélectionnez un autre membre valide dans `membre` à expulser.",
-          });
-          return;
-        }
-        await this.#discord.disconnectVoiceMember(event.guildId, targetUser);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `<@${targetUser}> a été expulsé de votre salon vocal.`,
-        });
-        return;
-      }
-
-      if (action === "ban") {
-        const targetUser = String(event.options.membre ?? event.options.user ?? "").trim();
-        if (!targetUser || targetUser === event.userId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Sélectionnez un autre membre valide dans `membre` à bannir.",
-          });
-          return;
-        }
-        await this.#discord.banMemberFromVoiceChannel(event.guildId, targetChannelId, targetUser);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `<@${targetUser}> a été banni de votre salon vocal.`,
-        });
-        return;
-      }
-      return;
-    }
 
     // 0. /social <link> [langue] — accessible à tous les membres du serveur
     if (event.commandName === "social") {
@@ -2041,75 +1833,107 @@ export class SentinelBotEngine {
     // 1. /panel verify | ticket
     if (event.commandName === "panel") {
       if (event.subcommand === "verify") {
-        await this.#discord.sendMessage(event.channelId, {
-          embeds: [
-            {
-              title: "Vérification d'identité requise",
-              description:
-                "Pour accéder à l'ensemble du serveur, cliquez sur le bouton ci-dessous afin de vérifier votre compte via notre portail sécurisé.",
-              color: 0x5865f2,
-            },
-          ],
-          buttons: [
-            {
-              customId: "gatekeeper:verify",
-              label: "Vérifier mon compte",
-              style: "success",
-            },
-          ],
-        });
-        await this.#discord.replyInteraction({
+        await this.#discord.deferInteraction({
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: "Panneau de vérification publié.",
         });
+        try {
+          await this.#discord.sendMessage(event.channelId, {
+            embeds: [
+              {
+                title: "Vérification d'identité requise",
+                description:
+                  "Pour accéder à l'ensemble du serveur, cliquez sur le bouton ci-dessous afin de vérifier votre compte via notre portail sécurisé.",
+                color: 0x5865f2,
+              },
+            ],
+            buttons: [
+              {
+                customId: "gatekeeper:verify",
+                label: "Vérifier mon compte",
+                style: "success",
+              },
+            ],
+          });
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content: "Panneau de vérification publié.",
+          });
+        } catch (err) {
+          this.#logger.error("Failed to send verify panel", {
+            guildId: event.guildId,
+            channelId: event.channelId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content:
+              "Impossible de publier le panneau dans ce salon : vérifiez que le bot dispose des permissions Voir le salon, Envoyer des messages et Intégrer des liens.",
+          });
+        }
         return;
       }
 
       if (event.subcommand === "ticket") {
-        await this.#discord.sendMessage(event.channelId, {
-          embeds: [
-            {
-              title: "Support & Assistance — Ouvrir un Ticket",
-              description:
-                "Sélectionnez une catégorie ci-dessous pour ouvrir un fil privé avec l'équipe du serveur.",
-              color: 0x5865f2,
-            },
-          ],
-          selectMenu: {
-            customId: "ticket:category_select",
-            placeholder: "Choisir la catégorie du ticket...",
-            options: [
-              {
-                label: "Support Général",
-                value: "support",
-                description: "Question ou assistance technique",
-              },
-              {
-                label: "Signalement",
-                value: "report",
-                description: "Signaler un comportement ou un problème",
-              },
-              {
-                label: "Contestation Vérification OAuth",
-                value: "oauth-appeal",
-                description: "Aide concernant le filtrage ou OAuth",
-              },
-              {
-                label: "Partenariat / Autre",
-                value: "other",
-                description: "Toute autre demande",
-              },
-            ],
-          },
-        });
-        await this.#discord.replyInteraction({
+        await this.#discord.deferInteraction({
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: "Panneau de tickets déployé.",
         });
+        try {
+          await this.#discord.sendMessage(event.channelId, {
+            embeds: [
+              {
+                title: "Support & Assistance — Ouvrir un Ticket",
+                description:
+                  "Sélectionnez une catégorie ci-dessous pour ouvrir un fil privé avec l'équipe du serveur.",
+                color: 0x5865f2,
+              },
+            ],
+            selectMenu: {
+              customId: "ticket:category_select",
+              placeholder: "Choisir la catégorie du ticket...",
+              options: [
+                {
+                  label: "Support Général",
+                  value: "support",
+                  description: "Question ou assistance technique",
+                },
+                {
+                  label: "Signalement",
+                  value: "report",
+                  description: "Signaler un comportement ou un problème",
+                },
+                {
+                  label: "Contestation Vérification OAuth",
+                  value: "oauth-appeal",
+                  description: "Aide concernant le filtrage ou OAuth",
+                },
+                {
+                  label: "Partenariat / Autre",
+                  value: "other",
+                  description: "Toute autre demande",
+                },
+              ],
+            },
+          });
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content: "Panneau de tickets déployé.",
+          });
+        } catch (err) {
+          this.#logger.error("Failed to send ticket panel", {
+            guildId: event.guildId,
+            channelId: event.channelId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await this.#discord.editDeferredInteraction({
+            interactionToken: event.interactionToken,
+            content:
+              "Impossible de publier le panneau dans ce salon : vérifiez que le bot dispose des permissions Voir le salon, Envoyer des messages et Intégrer des liens.",
+          });
+        }
         return;
       }
     }
@@ -2149,128 +1973,6 @@ export class SentinelBotEngine {
           interactionToken: event.interactionToken,
           ephemeral: false,
           content: `<@${event.options.user}> a été retiré du ticket.`,
-        });
-        return;
-      }
-    }
-
-    // 3. /news publish | schedule | feed_add | feed_remove | feed_list
-    if (event.commandName === "news") {
-      if (event.subcommand === "publish") {
-        const targetChannel = typeof event.options.channel === "string"
-          ? event.options.channel
-          : event.channelId;
-        await this.publishNews({
-          guildId: event.guildId,
-          channelId: targetChannel,
-          title: String(event.options.title ?? "Annonce"),
-          body: String(event.options.body ?? ""),
-          url: typeof event.options.url === "string" ? event.options.url : undefined,
-          imageUrl: typeof event.options.image_url === "string"
-            ? event.options.image_url
-            : undefined,
-          rolePingId: typeof event.options.role_ping === "string"
-            ? event.options.role_ping
-            : undefined,
-          sourceLabel: event.username,
-        });
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `Actualité publiée dans <#${targetChannel}>.`,
-        });
-        return;
-      }
-
-      if (event.subcommand === "schedule") {
-        const publishAtRaw = String(event.options.publish_at ?? "");
-        const parsedTs = Date.parse(publishAtRaw);
-        if (Number.isNaN(parsedTs)) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content:
-              "Format de date invalide. Utilisez le format ISO 8601 (ex: `2026-12-28T18:00:00Z`).",
-          });
-          return;
-        }
-        const targetChannel = typeof event.options.channel === "string"
-          ? event.options.channel
-          : event.channelId;
-        const scheduled = await this.#store.scheduleNews({
-          guildId: event.guildId,
-          channelId: targetChannel,
-          authorId: event.userId,
-          title: String(event.options.title ?? "Annonce"),
-          body: String(event.options.body ?? ""),
-          url: typeof event.options.url === "string" ? event.options.url : undefined,
-          rolePingId: typeof event.options.role_ping === "string"
-            ? event.options.role_ping
-            : undefined,
-          publishAtIso: new Date(parsedTs).toISOString(),
-        });
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `News #${scheduled.id} programmée pour **${scheduled.publishAtIso}**.`,
-        });
-        return;
-      }
-
-      if (event.subcommand === "feed_add") {
-        const sourceType = event.options.feed_url ? "rss" : "webhook";
-        const webhookKey = sourceType === "webhook" ? generateOpaqueToken(12) : undefined;
-        const feed = await this.#store.createNewsFeed({
-          guildId: event.guildId,
-          channelId: typeof event.options.channel === "string"
-            ? event.options.channel
-            : event.channelId,
-          name: String(event.options.name ?? "Flux Externe"),
-          sourceType,
-          feedUrl: typeof event.options.feed_url === "string" ? event.options.feed_url : undefined,
-          webhookSourceKey: webhookKey,
-          rolePingId: typeof event.options.role_ping === "string"
-            ? event.options.role_ping
-            : undefined,
-        });
-        const extra = webhookKey
-          ? `\nEndpoint Webhook signé HMAC : \`${this.#portalBaseUrl}/api/webhooks/news/${webhookKey}\``
-          : "";
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: `Source de news **#${feed.id}** (${feed.name}) enregistrée.${extra}`,
-        });
-        return;
-      }
-
-      if (event.subcommand === "feed_list") {
-        const feeds = await this.#store.listNewsFeeds(event.guildId);
-        const summary = feeds.length === 0 ? "Aucune source automatique enregistrée." : feeds
-          .map((f) =>
-            `- **#${f.id}** \`${f.name}\` (${f.sourceType}) -> <#${f.channelId}> ${f.feedUrl ?? ""}`
-          )
-          .join("\n");
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: summary,
-        });
-        return;
-      }
-
-      if (event.subcommand === "feed_remove" && typeof event.options.id === "number") {
-        const ok = await this.#store.deleteNewsFeed(event.guildId, event.options.id);
-        await this.#discord.replyInteraction({
-          interactionId: event.interactionId,
-          interactionToken: event.interactionToken,
-          ephemeral: true,
-          content: ok ? "Source supprimée." : "Source introuvable.",
         });
         return;
       }

@@ -17,6 +17,7 @@ import {
   parseBirthDateToIso,
   type RuntimeCoordBus,
   sanitizeAutomationRules,
+  sanitizeDynamicVoiceTriggers,
   type SentinelStore,
   verifyDiscordEd25519Signature,
   verifyHmacSha256Hex,
@@ -1402,6 +1403,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           dynamicVoiceLobbyChannelId: optStr("dynamic_voice_lobby_channel_id"),
           dynamicVoiceCategoryId: optStr("dynamic_voice_category_id"),
           dynamicVoiceNameTemplate: currentCfg.dynamicVoiceNameTemplate,
+          dynamicVoiceTriggers: currentCfg.dynamicVoiceTriggers,
           linkFixerEnabled: form.get("link_fixer_enabled") === "1",
           disabledLinkRules,
           ticketLogChannelId: optStr("ticket_log_channel_id"),
@@ -1464,6 +1466,9 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         };
 
         const currentCfg = await store.getGuildConfig(guildId);
+        const dynamicVoiceTriggers = Array.isArray(body.dynamicVoiceTriggers)
+          ? sanitizeDynamicVoiceTriggers(body.dynamicVoiceTriggers)
+          : undefined;
         const updated = await store.upsertGuildConfig(guildId, {
           locale,
           staffRoleId: optJsonStr(body.staffRoleId),
@@ -1507,6 +1512,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           dynamicVoiceCategoryId: optJsonStr(body.dynamicVoiceCategoryId),
           dynamicVoiceNameTemplate: optJsonStr(body.dynamicVoiceNameTemplate) ??
             currentCfg.dynamicVoiceNameTemplate,
+          ...(dynamicVoiceTriggers !== undefined ? { dynamicVoiceTriggers } : {}),
           distributedPollsEnabled: Boolean(body.distributedPollsEnabled),
           distributedPollsChannelId: optJsonStr(body.distributedPollsChannelId),
         });

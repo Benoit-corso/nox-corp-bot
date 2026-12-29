@@ -308,6 +308,26 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
         distributedPollsEnabled: true,
         distributedPollsChannelId: "ch_log",
         dynamicVoiceEnabled: false,
+        dynamicVoiceTriggers: [
+          {
+            lobbyChannelId: "vc_lobby_1",
+            categoryId: "cat_1",
+            nameTemplate: "Salon 1 - {{username}}",
+            controlPanelEnabled: true,
+          },
+          {
+            lobbyChannelId: "vc_lobby_2",
+            categoryId: "cat_2",
+            nameTemplate: "Salon 2 - {{username}}",
+            controlPanelEnabled: false,
+          },
+          {
+            lobbyChannelId: "vc_lobby_1",
+            categoryId: "cat_dup",
+            nameTemplate: "Duplicate",
+            controlPanelEnabled: true,
+          },
+        ],
       }),
     }),
   );
@@ -316,7 +336,25 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(updatedCfg.distributedPollsEnabled, true);
   assertEquals(updatedCfg.distributedPollsChannelId, "ch_log");
   assertEquals(updatedCfg.dynamicVoiceEnabled, false);
+  assertEquals(updatedCfg.dynamicVoiceTriggers.length, 2);
+  assertEquals(updatedCfg.dynamicVoiceTriggers[0].lobbyChannelId, "vc_lobby_1");
+  assertEquals(updatedCfg.dynamicVoiceTriggers[1].categoryId, "cat_2");
+  assertEquals(updatedCfg.dynamicVoiceLobbyChannelId, "vc_lobby_1");
+  assertEquals(updatedCfg.dynamicVoiceCategoryId, "cat_1");
   assertEquals(updatedCfg.automationRules[0].action.value, 180);
+
+  // Dashboard renders multi-trigger UI controls
+  const dashMultiRes = await handler(
+    new Request("https://discord.nox-corp.net/dashboard/111111", {
+      headers: { cookie: "sentinel_sid=sid_dev" },
+    }),
+  );
+  assertEquals(dashMultiRes.status, 200);
+  const dashMultiHtml = await dashMultiRes.text();
+  assert(dashMultiHtml.includes("nox-voice-triggers-list"));
+  assert(dashMultiHtml.includes("nox-voice-trigger-add"));
+  assert(dashMultiHtml.includes("Déclencheur #1"));
+  assert(dashMultiHtml.includes("Déclencheur #2"));
 
   // Create distributed poll -> public tab /polls -> 428 if profile missing -> 200 with demographic profile -> dataset export
   const createPollRes = await handler(
@@ -1271,7 +1309,7 @@ Deno.test("portal/security - CORS, security headers, webhook replay/size limits,
   }
   assert(html.includes('name="welcome_message_format"'));
   assert(html.includes('name="ticket_welcome_format"'));
-  assert(html.includes('name="dynamic_voice_control_panel_enabled"'));
+  assert(html.includes('name="voice_trigger_panel"'));
 
   // 7. Saving config allows empty requiredOauthProviders: [] + embed formats + voice panel toggle
   const saveEmptyOauthRes = await handler(

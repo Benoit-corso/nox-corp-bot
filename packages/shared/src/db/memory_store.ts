@@ -14,6 +14,7 @@ import {
   type DistributedPollWithResults,
   type GuildConfig,
   type GuildLocale,
+  mergeGuildConfigPatch,
   type ModerationAction,
   type ModerationCaseRecord,
   type NewsFeedRecord,
@@ -80,11 +81,7 @@ export class InMemoryStore implements SentinelStore {
     patch: Partial<Omit<GuildConfig, "guildId">>,
   ): Promise<GuildConfig> {
     const current = await this.getGuildConfig(guildId);
-    const updated: GuildConfig = {
-      ...current,
-      ...patch,
-      guildId,
-    };
+    const updated = mergeGuildConfigPatch(current, patch);
     if (
       patch.automationRules === undefined &&
       (patch.antiSpamMaxMessages !== undefined ||
