@@ -172,6 +172,17 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve({ ok: true });
   }
 
+  listLinkedOAuthProviders(guildId: string, discordUserId: string): Promise<OAuthProviderId[]> {
+    const providers = new Set<OAuthProviderId>();
+    const prefix = `${guildId}:`;
+    for (const [key, uid] of this.#identities.entries()) {
+      if (uid !== discordUserId || !key.startsWith(prefix)) continue;
+      const parts = key.slice(prefix.length).split(":");
+      if (parts[0]) providers.add(parts[0] as OAuthProviderId);
+    }
+    return Promise.resolve(Array.from(providers));
+  }
+
   countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number> {
     let count = 0;
     for (const t of this.#tickets.values()) {

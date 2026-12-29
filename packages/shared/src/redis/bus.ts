@@ -15,6 +15,7 @@ export interface OAuthPkceSession {
   discordUserId: string;
   provider: OAuthProviderId;
   codeVerifier: string;
+  verifyToken?: string;
 }
 
 export interface CachedChannelWebhook {

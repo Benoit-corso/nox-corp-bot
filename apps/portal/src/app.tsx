@@ -36,6 +36,7 @@ import {
   renderTermsOfServicePage,
 } from "./ui/legal.tsx";
 import { renderPollsPage } from "./ui/polls.tsx";
+import { renderVerifyHubPage } from "./ui/verify.tsx";
 
 export interface PortalDependencies {
   store: SentinelStore;
@@ -2235,40 +2236,126 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           );
         }
 
-        const availableProviders: OAuthProvider[] = session.allowedProviders.length > 0
+        const voterHash = await computeSybilAccountHash(
+          oauthSybilPepper,
+          "poll_voter",
+          session.discordUserId,
+        );
+        const [guildCfg, linkedProviderIds, demographicProfile] = await Promise.all([
+          store.getGuildConfig(session.guildId),
+          store.listLinkedOAuthProviders(session.guildId, session.discordUserId),
+          store.getVoterDemographicProfile(voterHash),
+        ]);
+        const requiredProviderIds = session.allowedProviders.length > 0
           ? session.allowedProviders
-            .map((id) => registry.get(id))
-            .filter((p): p is OAuthProvider => Boolean(p))
-          : registry.list();
+          : guildCfg.requiredOauthProviders;
+        const demoStatus = url.searchParams.get("demo");
+        const banner = demoStatus === "saved"
+          ? {
+            tone: "success" as const,
+            title: "Profil démographique enregistré",
+            message:
+              "Vos informations anonymes ont bien été sauvegardées. Vous pouvez désormais participer à tous les sondages.",
+          }
+          : undefined;
 
-        return renderHtmlPage({
-          title: "Vérification de votre compte",
-          children: (
-            <div class="space-y-4">
-              <p>
-                Pour débloquer l'accès au serveur Discord et confirmer que votre compte est unique,
-                connectez l'un des fournisseurs suivants :
-              </p>
-              <div class="space-y-3 pt-2">
-                {availableProviders.length === 0
-                  ? (
-                    <p class="text-amber-400">
-                      Aucun fournisseur OAuth n'est actuellement configuré sur ce serveur. Contactez
-                      un administrateur.
-                    </p>
-                  )
-                  : availableProviders.map((provider) => (
-                    <a
-                      key={provider.id}
-                      href={`/oauth/${provider.id}/start?token=${encodeURIComponent(token)}`}
-                      class="flex items-center justify-center w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition shadow-lg shadow-indigo-600/20"
-                    >
-                      Continuer avec {provider.displayName}
-                    </a>
-                  ))}
-              </div>
-            </div>
-          ),
+        return renderVerifyHubPage({
+          token,
+          providers: registry.list(),
+          requiredProviderIds,
+          linkedProviderIds,
+          demographicProfile,
+          banner,
+        });
+      }
+
+      // 2-bis. Enregistrement du profil démographique anonyme depuis /verify
+      if (req.method === "POST" && pathname === "/verify/demographics") {
+        let token = "";
+        let rawGender = "";
+        let rawBirthDate = "";
+        let rawNationality = "";
+        const ct = req.headers.get("content-type") ?? "";
+        if (ct.includes("application/json")) {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          token = typeof body?.token === "string" ? body.token.trim() : "";
+          rawGender = typeof body?.gender === "string" ? body.gender : "";
+          rawBirthDate = typeof body?.birthDate === "string"
+            ? body.birthDate
+            : typeof body?.birth_date === "string"
+            ? body.birth_date
+            : "";
+          rawNationality = typeof body?.nationality === "string" ? body.nationality : "";
+        } else {
+          const form = await req.formData().catch(() => null);
+          token = String(form?.get("token") ?? "").trim();
+          rawGender = String(form?.get("gender") ?? "");
+          rawBirthDate = String(form?.get("birth_date") ?? "");
+          rawNationality = String(form?.get("nationality") ?? "");
+        }
+
+        const session = token ? await bus.getVerificationSession(token) : undefined;
+        if (!session) {
+          return renderHtmlPage(
+            {
+              title: "Session invalide ou expirée",
+              statusTone: "danger",
+              children: (
+                <p>
+                  Votre session de vérification a expiré. Relancez la vérification depuis Discord.
+                </p>
+              ),
+            },
+            410,
+          );
+        }
+
+        const gender = normalizeGender(rawGender);
+        const birthDateIso = parseBirthDateToIso(rawBirthDate);
+        const nationality = normalizeNationality(rawNationality);
+        const voterHash = await computeSybilAccountHash(
+          oauthSybilPepper,
+          "poll_voter",
+          session.discordUserId,
+        );
+
+        if (!gender || !birthDateIso || !nationality) {
+          const [guildCfg, linkedProviderIds, demographicProfile] = await Promise.all([
+            store.getGuildConfig(session.guildId),
+            store.listLinkedOAuthProviders(session.guildId, session.discordUserId),
+            store.getVoterDemographicProfile(voterHash),
+          ]);
+          return renderVerifyHubPage({
+            token,
+            providers: registry.list(),
+            requiredProviderIds: session.allowedProviders.length > 0
+              ? session.allowedProviders
+              : guildCfg.requiredOauthProviders,
+            linkedProviderIds,
+            demographicProfile,
+            banner: {
+              tone: "danger",
+              title: "Informations démographiques invalides",
+              message:
+                "Veuillez sélectionner un genre valide, une date de naissance complète et un code nationalité (ex: FR, BE, CH).",
+            },
+            status: 400,
+          });
+        }
+
+        await store.upsertVoterDemographicProfile({
+          voterHash,
+          gender,
+          birthDateIso,
+          nationality,
+        });
+
+        return new Response(null, {
+          status: 303,
+          headers: {
+            Location: `/verify?token=${encodeURIComponent(token)}&demo=saved`,
+            "Cache-Control": "no-store",
+          },
         });
       }
 
@@ -2290,7 +2377,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         }
 
         const session = token ? await bus.getVerificationSession(token) : undefined;
-        if (!session || !session.allowedProviders.includes(provider.id)) {
+        if (!session) {
           return renderHtmlPage(
             {
               title: "Session invalide ou expirée",
@@ -2305,8 +2392,6 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           );
         }
 
-        await bus.deleteVerificationSession(token);
-
         const state = generateOpaqueToken(32);
         const codeVerifier = generatePkceVerifier();
         const codeChallenge = await computePkceChallengeS256(codeVerifier);
@@ -2316,6 +2401,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           discordUserId: session.discordUserId,
           provider: provider.id,
           codeVerifier,
+          verifyToken: token,
         });
 
         const authorizeUrl = await provider.buildAuthorizationUrl({
@@ -2451,17 +2537,42 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
           provider: provider.id,
         });
 
-        return renderHtmlPage({
-          title: "Vérification réussie !",
-          badgeText: "Accès Débloqué",
-          statusTone: "success",
-          children: (
-            <p>
-              Votre identité <strong>{provider.displayName}</strong>{" "}
-              a bien été confirmée. Vos accès sur le serveur Discord viennent d'être activés — vous
-              pouvez fermer cet onglet !
-            </p>
-          ),
+        const voterHash = await computeSybilAccountHash(
+          oauthSybilPepper,
+          "poll_voter",
+          pkceSession.discordUserId,
+        );
+        const [guildCfg, linkedProviderIds, demographicProfile] = await Promise.all([
+          store.getGuildConfig(pkceSession.guildId),
+          store.listLinkedOAuthProviders(pkceSession.guildId, pkceSession.discordUserId),
+          store.getVoterDemographicProfile(voterHash),
+        ]);
+        let activeVerifyToken = pkceSession.verifyToken ?? "";
+        const existingVerify = activeVerifyToken
+          ? await bus.getVerificationSession(activeVerifyToken)
+          : undefined;
+        if (!existingVerify) {
+          activeVerifyToken = generateOpaqueToken(24);
+          await bus.saveVerificationSession(activeVerifyToken, {
+            guildId: pkceSession.guildId,
+            discordUserId: pkceSession.discordUserId,
+            allowedProviders: guildCfg.requiredOauthProviders,
+          });
+        }
+
+        return renderVerifyHubPage({
+          token: activeVerifyToken,
+          providers: registry.list(),
+          requiredProviderIds: guildCfg.requiredOauthProviders,
+          linkedProviderIds,
+          demographicProfile,
+          banner: {
+            tone: "success",
+            title: "Vérification réussie !",
+            message: !demographicProfile
+              ? `Votre compte ${provider.displayName} est désormais lié. N'oubliez pas de renseigner votre profil démographique ci-dessous pour participer aux sondages.`
+              : `Votre compte ${provider.displayName} est désormais lié et votre profil est complet.`,
+          },
         });
       }
 

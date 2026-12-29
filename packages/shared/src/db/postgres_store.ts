@@ -297,6 +297,17 @@ export class PostgresStore implements SentinelStore {
     return { ok: true };
   }
 
+  async listLinkedOAuthProviders(
+    guildId: string,
+    discordUserId: string,
+  ): Promise<OAuthProviderId[]> {
+    const rows = await this.sql`
+      SELECT DISTINCT provider FROM oauth_identities
+      WHERE guild_id = ${guildId} AND discord_user_id = ${discordUserId}
+    `;
+    return rows.map((r) => String(r.provider) as OAuthProviderId);
+  }
+
   async countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number> {
     const rows = await this.sql`
       SELECT COUNT(*)::int AS cnt FROM tickets

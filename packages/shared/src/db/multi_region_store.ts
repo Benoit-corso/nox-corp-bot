@@ -389,6 +389,16 @@ export class MultiRegionStore implements SentinelStore {
     return res;
   }
 
+  async listLinkedOAuthProviders(
+    guildId: string,
+    discordUserId: string,
+  ): Promise<OAuthProviderId[]> {
+    return await this.#executeRead(
+      [`oauth_linked:${guildId}:${discordUserId}`],
+      (s) => s.listLinkedOAuthProviders(guildId, discordUserId),
+    );
+  }
+
   async countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number> {
     return await this.#executeRead(
       [`tickets_author:${guildId}:${authorId}`],

@@ -1,8 +1,10 @@
 import { assert, assertEquals } from "@std/assert";
 import {
+  computeSybilAccountHash,
   InMemoryCoordBus,
   InMemoryStore,
   Logger,
+  MetaOAuthProvider,
   OAuthProviderRegistry,
   signHmacSha256Hex,
   XOAuthProvider,
@@ -204,4 +206,127 @@ Deno.test("portal - POST /api/webhooks/news/:sourceKey validates HMAC and publis
   );
   assertEquals(okRes.status, 202);
   assertEquals(events.length, 1);
+});
+
+Deno.test("portal - /verify hub lists all providers (required/optional/linked) and saves anonymous demographics inline", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const pepper = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  const mockFetch: typeof fetch = (input) => {
+    const url = String(input);
+    if (url.includes("/2/oauth2/token")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ access_token: "tok_x" }), { status: 200 }),
+      );
+    }
+    if (url.includes("/2/users/me")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { id: "x_multi_1", username: "nox_x" } }), {
+          status: 200,
+        }),
+      );
+    }
+    return Promise.resolve(new Response("Not found", { status: 404 }));
+  };
+
+  const registry = new OAuthProviderRegistry()
+    .register(
+      new XOAuthProvider({
+        clientId: "x_cid",
+        clientSecret: "x_csec",
+        redirectUri: "https://auth.example.com/oauth/x/callback",
+        fetchFn: mockFetch,
+      }),
+    )
+    .register(
+      new MetaOAuthProvider({
+        clientId: "meta_cid",
+        clientSecret: "meta_csec",
+        redirectUri: "https://auth.example.com/oauth/meta/callback",
+        mode: "facebook",
+        fetchFn: mockFetch,
+      }),
+    );
+
+  const handler = createPortalHandler({
+    store,
+    bus,
+    registry,
+    oauthSybilPepper: pepper,
+    newsWebhookSecret: "webhook_secret_0123456789abcdef0123456789",
+    logger: new Logger("test:portal:hub", "error"),
+  });
+
+  await store.upsertGuildConfig("guild_hub", {
+    requiredOauthProviders: ["x"],
+  });
+
+  await bus.saveVerificationSession("hub_tok_1", {
+    guildId: "guild_hub",
+    discordUserId: "discord_hub_1",
+    allowedProviders: ["x"],
+  });
+
+  // 1. /verify shows BOTH X (Obligatoire) and Facebook (Facultatif) + demographic reminder & form
+  const hubRes = await handler(new Request("https://auth.example.com/verify?token=hub_tok_1"));
+  assertEquals(hubRes.status, 200);
+  const hubHtml = await hubRes.text();
+  assert(hubHtml.includes("/oauth/x/start?token=hub_tok_1"));
+  assert(hubHtml.includes("/oauth/meta/start?token=hub_tok_1"));
+  assert(hubHtml.includes("Obligatoire"));
+  assert(hubHtml.includes("Facultatif"));
+  assert(hubHtml.includes('action="/verify/demographics"'));
+  assert(hubHtml.includes("Requis pour voter"));
+
+  // 2. Optional provider (meta/facebook) is allowed to start OAuth
+  const startMeta = await handler(
+    new Request("https://auth.example.com/oauth/meta/start?token=hub_tok_1"),
+  );
+  assertEquals(startMeta.status, 302);
+
+  // 3. Complete X OAuth callback -> returns unified hub with success banner, X marked Lié, Facebook still available, and demographic reminder
+  const startX = await handler(
+    new Request("https://auth.example.com/oauth/x/start?token=hub_tok_1"),
+  );
+  assertEquals(startX.status, 302);
+  const stateX = new URL(startX.headers.get("location")!).searchParams.get("state")!;
+  const cbX = await handler(
+    new Request(`https://auth.example.com/oauth/x/callback?code=ok&state=${stateX}`),
+  );
+  assertEquals(cbX.status, 200);
+  const cbHtml = await cbX.text();
+  assert(cbHtml.includes("Vérification réussie"));
+  assert(cbHtml.includes("Lié"));
+  assert(cbHtml.includes("/oauth/meta/start?token="));
+  assert(cbHtml.includes("profil démographique"));
+
+  // 4. Submit demographics inline -> 303 redirect to /verify?token=...&demo=saved
+  const formBody = new URLSearchParams({
+    token: "hub_tok_1",
+    gender: "F",
+    birth_date: "1999-04-12",
+    nationality: "FR",
+  });
+  const demoPost = await handler(
+    new Request("https://auth.example.com/verify/demographics", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: formBody.toString(),
+    }),
+  );
+  assertEquals(demoPost.status, 303);
+  const redirLoc = demoPost.headers.get("location")!;
+  assert(redirLoc.includes("/verify?token=hub_tok_1&demo=saved"));
+
+  // 5. Following redirect shows saved demographic confirmation
+  const afterDemo = await handler(new Request(`https://auth.example.com${redirLoc}`));
+  assertEquals(afterDemo.status, 200);
+  const afterHtml = await afterDemo.text();
+  assert(afterHtml.includes("Profil démographique enregistré"));
+
+  const voterHash = await computeSybilAccountHash(pepper, "poll_voter", "discord_hub_1");
+  const savedProfile = await store.getVoterDemographicProfile(voterHash);
+  assertEquals(savedProfile?.gender, "female");
+  assertEquals(savedProfile?.nationality, "FR");
 });

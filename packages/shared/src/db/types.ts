@@ -288,6 +288,7 @@ export interface SentinelStore {
     provider: OAuthProviderId;
     accountHash: string;
   }): Promise<SybilCheckResult>;
+  listLinkedOAuthProviders(guildId: string, discordUserId: string): Promise<OAuthProviderId[]>;
 
   countOpenTicketsByAuthor(guildId: string, authorId: string): Promise<number>;
   countOpenTicketsByGuild(guildId: string): Promise<number>;
