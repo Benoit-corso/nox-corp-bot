@@ -81,8 +81,8 @@ consigné conformément au protocole d'apprentissage.
 ### 1. Perceive & Reason
 
 - **Topologie cible** : Portail OAuth/Webhooks public (derrière reverse-proxy HTTPS sur VPS durci)
-  et bases de données strictement privées (PostgreSQL hébergé sur Supabase `example-project` +
-  Redis interne au VPS).
+  et bases de données strictement privées (PostgreSQL hébergé sur Supabase `example-project` + Redis
+  interne au VPS).
 - **Pièges spécifiques à Supabase anticipés** :
   1. **PostgREST public par défaut** : Toute table créée dans `public` sur Supabase sans
      `ENABLE ROW LEVEL SECURITY` est exposée sur l'endpoint REST public
@@ -106,8 +106,8 @@ consigné conformément au protocole d'apprentissage.
 
 ### 1. Perceive & Reason
 
-- **Latence inter-régions** : Entre Réplica (`region-replica`) et l'Primary (`region-primary`), chaque
-  requête SQL synchrone coûte ~180 ms. Pour un bot Discord _read-heavy_ (vérification de
+- **Latence inter-régions** : Entre Réplica (`region-replica`) et l'Primary (`region-primary`),
+  chaque requête SQL synchrone coûte ~180 ms. Pour un bot Discord _read-heavy_ (vérification de
   configuration à chaque message/membre) et des applications réparties entre APAC, Europe et
   Amériques, les lectures doivent être servies localement (`< 1 ms` à Réplica, `~20 ms` en Europe)
   tout en préservant une source de vérité unique pour l'anti-multicompte OAuth.

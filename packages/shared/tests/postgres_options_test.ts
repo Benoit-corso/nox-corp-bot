@@ -20,8 +20,7 @@ Deno.test("db/postgres_options - Supabase Session Pooler (:5432) keeps TLS and p
 });
 
 Deno.test("db/postgres_options - enforces TLS for direct Supabase connection while keeping prepare on 5432", () => {
-  const directUrl =
-    "postgresql://postgres:secret@db.example-project.supabase.co:5432/postgres";
+  const directUrl = "postgresql://postgres:secret@db.example-project.supabase.co:5432/postgres";
   const opts = resolvePostgresConnectionOptions(directUrl);
 
   assertEquals(opts.ssl, "require");

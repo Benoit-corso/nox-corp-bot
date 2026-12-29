@@ -81,9 +81,9 @@ sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhèr
 ### Ajouté
 
 - **Routeur PostgreSQL Multi-Région (`MultiRegionStore`)** : routage automatique _Read-Heavy_ vers
-  la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary` Supabase
-  Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur VPS
-  Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
+  la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary`
+  Supabase Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur
+  VPS Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
 - **Cohérence _Read-Your-Own-Writes_ (`WriteFence`) & Cache L1 Fan-Out** : barrière temporelle
   post-écriture par entité absorbant le délai transcontinental (~180 ms) et invalidation de cache
   inter-instances via Redis Pub/Sub (`store.cache_invalidate`).
@@ -100,9 +100,9 @@ sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhèr
 ### Ajouté
 
 - **Routeur PostgreSQL Multi-Région (`MultiRegionStore`)** : routage automatique _Read-Heavy_ vers
-  la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary` Supabase
-  Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur VPS
-  Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
+  la base de données la plus proche par mesure dynamique de latence RTT EWMA (`region-primary`
+  Supabase Primary pour Europe/Amériques $\leftrightarrow$ `region-replica` PostgreSQL 17 privé sur
+  VPS Réplica à `< 1 ms`), avec circuit-breaker et failover automatique sans interruption.
 - **Cohérence _Read-Your-Own-Writes_ (`WriteFence`) & Cache L1 Fan-Out** : barrière temporelle
   post-écriture par entité absorbant le délai transcontinental (~180 ms) et invalidation de cache
   inter-instances via Redis Pub/Sub (`store.cache_invalidate`).

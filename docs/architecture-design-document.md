@@ -75,15 +75,15 @@ sequenceDiagram
 ### ADR-04 : Primary Unique (`region-primary`) + Réplica Privé APAC (`region-replica`) avec Routage RTT & Fan-Out
 
 - **Contexte** : Le VPS applicatif est hébergé à **Réplica** (`region-replica`) tandis que la base
-  Supabase réside en **Primary** (`region-primary`, proche de l'Europe et de l'Amérique du Nord), soit un
-  RTT transcontinental d'environ `180 ms`.
+  Supabase réside en **Primary** (`region-primary`, proche de l'Europe et de l'Amérique du Nord),
+  soit un RTT transcontinental d'environ `180 ms`.
 - **Décision** :
   1. Conserver **Supabase Primary** comme source de vérité unique des écritures (`PRIMARY`) afin
      d'éviter tout conflit multi-maître sur la contrainte
      `UNIQUE (guild_id, provider, account_hash)` (anti-multicompte OAuth).
-  2. Déployer un réplica **PostgreSQL 17 privé** sur le VPS de Réplica (`postgres_replica`,
-     zéro port public) synchronisé soit par réplication logique WAL (`pgoutput` TLS), soit par
-     **Fan-Out applicatif asynchrone** (`app_async_fanout`, compatible IPv4 Pooler `:6543`).
+  2. Déployer un réplica **PostgreSQL 17 privé** sur le VPS de Réplica (`postgres_replica`, zéro
+     port public) synchronisé soit par réplication logique WAL (`pgoutput` TLS), soit par **Fan-Out
+     applicatif asynchrone** (`app_async_fanout`, compatible IPv4 Pooler `:6543`).
   3. Router 100 % des lectures via `MultiRegionStore` vers le nœud sain ayant le **plus faible RTT
      EWMA** (`< 1 ms` à Réplica pour l'APAC ; `~15–80 ms` en Primary pour les instances
      Europe/Amériques), protégé par une barrière _Read-Your-Own-Writes_ (`WriteFence`, 3s par entité
