@@ -61,6 +61,7 @@ if (import.meta.main) {
     logger,
     socialEmbedService,
     botOwnerDiscordId: config.botOwnerDiscordId,
+    oauthSybilPepper: config.oauthSybilPepper,
   });
 
   await engine.initSubscriptions();
@@ -93,10 +94,19 @@ if (import.meta.main) {
     });
   }, config.rssPollIntervalMs);
 
+  const pollLifecycleTimer = setInterval(() => {
+    engine.processPollLifecycle().catch((err) => {
+      logger.error("Poll lifecycle worker error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }, 30_000);
+
   const shutdown = async () => {
     logger.info("Shutting down Sentinel Discord Bot...");
     clearInterval(newsTimer);
     clearInterval(rssTimer);
+    clearInterval(pollLifecycleTimer);
     await activeBot.shutdown().catch(() => {});
     await store.close();
     await bus.close();

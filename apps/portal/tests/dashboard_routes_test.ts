@@ -318,7 +318,7 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(updatedCfg.dynamicVoiceEnabled, false);
   assertEquals(updatedCfg.automationRules[0].action.value, 180);
 
-  // Create distributed poll -> public tab /polls -> vote
+  // Create distributed poll -> public tab /polls -> 428 if profile missing -> 200 with demographic profile -> dataset export
   const createPollRes = await handler(
     new Request("https://discord.nox-corp.net/api/polls", {
       method: "POST",
@@ -337,7 +337,23 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(createPollRes.status, 201);
   const createdJson = await createPollRes.json();
 
-  const voteRes = await handler(
+  // Local polls must not appear on /polls or /api/polls/live
+  await store.createPoll({
+    id: "poll_local_hidden",
+    slug: "poll-local-hidden",
+    title: "Sondage Interne Caché",
+    description: "",
+    options: ["A", "B"],
+    createdByUserId: "u_local",
+    createdByUsername: "LocalAdmin",
+    isPublic: true,
+    scope: "local",
+    sourceGuildId: "111111",
+    status: "active",
+  });
+
+  // Voting without a demographic profile returns 428 { needsProfile: true }
+  const voteNeedProfileRes = await handler(
     new Request(`https://discord.nox-corp.net/api/polls/${createdJson.poll.id}/vote`, {
       method: "POST",
       headers: {
@@ -345,6 +361,27 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
         "content-type": "application/json",
       },
       body: JSON.stringify({ csrfToken: "csrf_dev", optionIndex: 0 }),
+    }),
+  );
+  assertEquals(voteNeedProfileRes.status, 428);
+  const needProfileJson = await voteNeedProfileRes.json();
+  assertEquals(needProfileJson.needsProfile, true);
+
+  // Voting with demographic profile saves profile + records vote
+  const voteRes = await handler(
+    new Request(`https://discord.nox-corp.net/api/polls/${createdJson.poll.id}/vote`, {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_dev",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        csrfToken: "csrf_dev",
+        optionIndex: 0,
+        gender: "H",
+        birthDate: "14/05/1998",
+        nationality: "FR",
+      }),
     }),
   );
   assertEquals(voteRes.status, 200);
@@ -356,6 +393,46 @@ Deno.test("dashboard - Nox Corp 2027 static assets, JSON SPA config save, human-
   assertEquals(pollsPage.status, 200);
   const pollsHtml = await pollsPage.text();
   assert(pollsHtml.includes("Choix du thème ?"));
+  assert(!pollsHtml.includes("Sondage Interne Caché"));
+
+  // Dataset JSON endpoint returns anonymized demographic aggregates
+  const datasetRes = await handler(
+    new Request(`https://discord.nox-corp.net/api/polls/${createdJson.poll.slug}/dataset`),
+  );
+  assertEquals(datasetRes.status, 200);
+  const datasetJson = await datasetRes.json();
+  assertEquals(datasetJson.totalVotes, 1);
+  assertEquals(datasetJson.demographics.byGender.male, 1);
+  assertEquals(datasetJson.demographics.byNationality.FR, 1);
+
+  // Approving a community poll with future publishAt transitions to voting_distribution
+  const scheduledPoll = await store.createPoll({
+    id: "poll_sched_1",
+    slug: "poll-sched-1",
+    title: "Sondage Planifié",
+    description: "",
+    options: ["Oui", "Non"],
+    createdByUserId: "u_ext",
+    createdByUsername: "ExtUser",
+    isPublic: true,
+    scope: "distributed",
+    targetLocale: "fr",
+    publishAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+    status: "pending_approval",
+  });
+  const approveSchedRes = await handler(
+    new Request(`https://discord.nox-corp.net/api/polls/${scheduledPoll.id}/approve`, {
+      method: "POST",
+      headers: {
+        cookie: "sentinel_sid=sid_dev",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ csrfToken: "csrf_dev" }),
+    }),
+  );
+  assertEquals(approveSchedRes.status, 200);
+  const approveSchedJson = await approveSchedRes.json();
+  assertEquals(approveSchedJson.poll.status, "voting_distribution");
 });
 
 Deno.test("dashboard - legal pages (/privacy, /terms, /linked-roles), landing links, and guild overview", async () => {

@@ -10,8 +10,11 @@ import {
   type LinkFixRuleId,
   type Logger,
   MultiRegionStore,
+  normalizeGender,
+  normalizeNationality,
   type OAuthProvider,
   type OAuthProviderRegistry,
+  parseBirthDateToIso,
   type RuntimeCoordBus,
   sanitizeAutomationRules,
   type SentinelStore,
@@ -832,8 +835,10 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         const session = await getActiveSession(req);
         const owner = isDevOwner(session);
         const [allPublic, pending] = await Promise.all([
-          store.listPolls({ publicOnly: true }),
-          owner ? store.listPolls({ status: "pending_approval" }) : Promise.resolve([]),
+          store.listPolls({ publicOnly: true, scope: "distributed" }),
+          owner
+            ? store.listPolls({ status: "pending_approval", scope: "distributed" })
+            : Promise.resolve([]),
         ]);
         const polls = allPublic.filter((p) => p.status === "active" || p.status === "closed");
         return renderPollsPage({
@@ -844,11 +849,41 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         });
       }
 
+      const pollDatasetMatch = pathname.match(/^\/api\/polls\/([A-Za-z0-9_-]+)\/dataset$/);
+      if (req.method === "GET" && pollDatasetMatch) {
+        const found = await store.getPollBySlug(pollDatasetMatch[1]);
+        if (!found || found.scope === "local" || !found.isPublic) {
+          return Response.json({ error: "Not found" }, { status: 404 });
+        }
+        const [{ counts, totalVotes }, demographics, deployments] = await Promise.all([
+          store.getPollVoteCounts(found.id),
+          store.getPollDemographicStats(found.id),
+          store.listPollDeployments(found.id),
+        ]);
+        return Response.json({
+          id: found.id,
+          slug: found.slug,
+          title: found.title,
+          status: found.status,
+          targetLocale: found.targetLocale,
+          publishAtIso: found.publishAtIso,
+          endsAtIso: found.endsAtIso,
+          totalVotes,
+          guildCount: deployments.length,
+          options: found.options.map((label, idx) => ({
+            index: idx,
+            label,
+            votes: counts[idx] ?? 0,
+          })),
+          demographics,
+        });
+      }
+
       const pollSlugMatch = pathname.match(/^\/polls\/([a-z0-9-]+)$/i);
       if (req.method === "GET" && pollSlugMatch) {
         const session = await getActiveSession(req);
         const found = await store.getPollBySlug(pollSlugMatch[1]);
-        if (!found) {
+        if (!found || found.scope === "local" || !found.isPublic) {
           return renderHtmlPage(
             {
               title: "Sondage introuvable",
@@ -858,8 +893,11 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             404,
           );
         }
-        const { counts, totalVotes } = await store.getPollVoteCounts(found.id);
-        const deployments = await store.listPollDeployments(found.id);
+        const [{ counts, totalVotes }, demographics, deployments] = await Promise.all([
+          store.getPollVoteCounts(found.id),
+          store.getPollDemographicStats(found.id),
+          store.listPollDeployments(found.id),
+        ]);
         return renderPollsPage({
           polls: [],
           pendingPolls: [],
@@ -870,6 +908,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
             counts,
             totalVotes,
             guildCount: deployments.length,
+            demographics,
           },
         });
       }
@@ -926,7 +965,21 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         if (!body || body.csrfToken !== session.csrfToken) {
           return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
         }
-        const updated = await store.updatePollStatus(pollApproveMatch[1], "active");
+        const existing = await store.getPollById(pollApproveMatch[1]);
+        if (!existing) return Response.json({ error: "Not found" }, { status: 404 });
+
+        const hasFuturePublish = Boolean(
+          existing.publishAtIso && Date.parse(existing.publishAtIso) > Date.now(),
+        );
+        if (hasFuturePublish) {
+          const updated = await store.updatePollStatus(existing.id, "voting_distribution");
+          if (!updated) return Response.json({ error: "Not found" }, { status: 404 });
+          await bus.publishEvent({ type: "poll.notify_distribution", pollId: updated.id });
+          return Response.json({ ok: true, poll: updated });
+        }
+
+        const endsAtIso = new Date(Date.now() + existing.durationSeconds * 1000).toISOString();
+        const updated = await store.updatePollStatus(existing.id, "active", { endsAtIso });
         if (!updated) return Response.json({ error: "Not found" }, { status: 404 });
         await bus.publishEvent({ type: "poll.deploy", pollId: updated.id });
         return Response.json({ ok: true, poll: updated });
@@ -955,6 +1008,9 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         const body = (await req.json().catch(() => null)) as {
           optionIndex?: number;
           csrfToken?: string;
+          gender?: string;
+          birthDate?: string;
+          nationality?: string;
         } | null;
         if (!body || body.csrfToken !== session.csrfToken) {
           return Response.json({ error: "Invalid CSRF token" }, { status: 403 });
@@ -967,10 +1023,41 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
         if (!Number.isInteger(idx) || idx < 0 || idx >= poll.options.length) {
           return Response.json({ error: "Invalid option" }, { status: 400 });
         }
+
+        const voterHash = await computeSybilAccountHash(
+          oauthSybilPepper,
+          "poll_voter",
+          session.userId,
+        );
+        let profile = await store.getVoterDemographicProfile(voterHash);
+        if (!profile) {
+          const gender = normalizeGender(String(body.gender ?? ""));
+          const birthDateIso = parseBirthDateToIso(String(body.birthDate ?? ""));
+          const nationality = normalizeNationality(String(body.nationality ?? ""));
+          if (!gender || !birthDateIso || !nationality) {
+            return Response.json(
+              {
+                error: "Profil démographique anonyme requis pour voter.",
+                needsProfile: true,
+              },
+              { status: 428 },
+            );
+          }
+          profile = await store.upsertVoterDemographicProfile({
+            voterHash,
+            gender,
+            birthDateIso,
+            nationality,
+          });
+        }
+
         const counts = await store.castPollVote({
           pollId: poll.id,
           discordUserId: session.userId,
           optionIndex: idx,
+          voterGender: profile.gender,
+          voterAgeBucket: profile.ageBucket,
+          voterNationality: profile.nationality,
         });
         await bus.publishEvent({ type: "poll.updated", pollId: poll.id });
         return Response.json({ ok: true, ...counts });
@@ -1883,7 +1970,7 @@ export function createPortalHandler(deps: PortalDependencies): (req: Request) =>
       }
 
       if (req.method === "GET" && pathname === "/api/polls/live") {
-        const polls = await store.listPolls({ publicOnly: true });
+        const polls = await store.listPolls({ publicOnly: true, scope: "distributed" });
         return jsonWithEtag(req, { polls });
       }
 

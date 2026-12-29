@@ -82,6 +82,10 @@ export type SentinelEvent =
     originInstanceId: string;
   }
   | {
+    type: "poll.notify_distribution";
+    pollId: string;
+  }
+  | {
     type: "poll.deploy";
     pollId: string;
   }

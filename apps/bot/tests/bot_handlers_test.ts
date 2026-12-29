@@ -958,7 +958,7 @@ Deno.test("bot/automation - chains L1 -> L2 Trigger->Action&Value rules and rend
   assert(sentContents.some((c) => c.includes("Mute <@spammer_1> (2m) après 2 alertes")));
 });
 
-Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and updates on vote", async () => {
+Deno.test("bot/polls - dev owner /poll submit broadcasts to opted-in guilds and updates on vote with demographic modal", async () => {
   const store = new InMemoryStore();
   const bus = new InMemoryCoordBus();
   const discord = new MockDiscordAdapter();
@@ -971,6 +971,7 @@ Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and 
     portalBaseUrl: "https://discord.nox-corp.net",
     logger,
     botOwnerDiscordId: "dev_owner_1",
+    oauthSybilPepper: "test-pepper-at-least-32-characters-long-1234",
   });
 
   await store.upsertGuildConfig("guild_a", {
@@ -991,11 +992,11 @@ Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and 
     username: "NoxDev",
     isAdminOrStaff: true,
     commandName: "poll",
-    subcommand: "create",
+    subcommand: "submit",
     options: {
       title: "Vote global ?",
       options: "Pour | Contre",
-      is_public: true,
+      target_locale: "all",
     },
   });
 
@@ -1007,9 +1008,10 @@ Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and 
   const polls = await store.listPolls();
   assertEquals(polls.length, 1);
   assertEquals(polls[0].status, "active");
+  assertEquals(polls[0].scope, "distributed");
   assertEquals(polls[0].guildCount, 2);
 
-  // Vote from guild_b -> updates both guild_a and guild_b messages
+  // First-time voter triggers demographic profile modal
   await engine.handleButtonInteraction({
     interactionId: "vote_1",
     interactionToken: "tok_vote_1",
@@ -1020,9 +1022,250 @@ Deno.test("bot/polls - dev owner /poll create broadcasts to opted-in guilds and 
     isStaff: false,
     customId: `poll:vote:${polls[0].id}:0`,
   });
+  assertEquals(discord.openedModals.length, 1);
+  assert(discord.openedModals[0].customId.startsWith(`poll:profile_modal:${polls[0].id}:0`));
+
+  // Submitting the demographic modal saves anonymous profile and casts vote -> updates both guilds
+  await engine.handleModalSubmit({
+    interactionId: "vote_modal_1",
+    interactionToken: "tok_vote_modal_1",
+    guildId: "guild_b",
+    channelId: "chan_polls_b",
+    userId: "voter_99",
+    username: "Voter",
+    isStaff: false,
+    customId: discord.openedModals[0].customId,
+    fields: {
+      gender: "H",
+      birth_date: "14/05/1998",
+      nationality: "FR",
+    },
+  });
 
   assertEquals(discord.editedMessages.length, 2);
   assert(discord.editedMessages[0].embeds?.[0].description.includes("100%"));
+});
+
+Deno.test("bot/polls - local /poll create, distribution vote, locale filter, lifecycle publish & close with stats", async () => {
+  const store = new InMemoryStore();
+  const bus = new InMemoryCoordBus();
+  const discord = new MockDiscordAdapter();
+  const logger = new Logger("test:polls:v2", "error");
+
+  const engine = new SentinelBotEngine({
+    store,
+    bus,
+    discord,
+    portalBaseUrl: "https://discord.nox-corp.net",
+    logger,
+    botOwnerDiscordId: "dev_owner_1",
+    oauthSybilPepper: "test-pepper-at-least-32-characters-long-1234",
+  });
+
+  await store.upsertGuildConfig("guild_fr", {
+    locale: "fr",
+    distributedPollsEnabled: true,
+    distributedPollsChannelId: "chan_fr",
+  });
+  await store.upsertGuildConfig("guild_fr_reject", {
+    locale: "fr",
+    distributedPollsEnabled: true,
+    distributedPollsChannelId: "chan_fr_reject",
+  });
+  await store.upsertGuildConfig("guild_en", {
+    locale: "en",
+    distributedPollsEnabled: true,
+    distributedPollsChannelId: "chan_en",
+  });
+
+  // 1. Local poll stays strictly in guild_fr
+  await engine.handleSlashCommand({
+    interactionId: "local_1",
+    interactionToken: "tok_local_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "admin_fr",
+    username: "AdminFR",
+    isAdminOrStaff: true,
+    commandName: "poll",
+    subcommand: "create",
+    options: {
+      title: "Sondage interne FR",
+      options: "Option A | Option B",
+    },
+  });
+  const localPolls = await store.listPolls({ scope: "local" });
+  assertEquals(localPolls.length, 1);
+  assertEquals(localPolls[0].isPublic, false);
+  assertEquals(localPolls[0].sourceGuildId, "guild_fr");
+  assertEquals(discord.sentMessages.filter((m) => m.channelId === "chan_fr").length, 1);
+  assertEquals(discord.sentMessages.filter((m) => m.channelId === "chan_en").length, 0);
+
+  // 2. Community submits a distributed poll with target_locale=fr and future publish_at
+  const futurePublish = new Date(Date.now() + 3_600_000).toISOString();
+  await engine.handleSlashCommand({
+    interactionId: "sub_1",
+    interactionToken: "tok_sub_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "admin_fr",
+    username: "AdminFR",
+    isAdminOrStaff: true,
+    commandName: "poll",
+    subcommand: "submit",
+    options: {
+      title: "Sondage communautaire FR",
+      options: "Oui | Non",
+      target_locale: "fr",
+      duration_hours: 2,
+      publish_at: futurePublish,
+    },
+  });
+
+  const distPolls = await store.listPolls({ scope: "distributed" });
+  assertEquals(distPolls.length, 1);
+  const distPoll = distPolls[0];
+  assertEquals(distPoll.status, "pending_approval");
+  assertEquals(distPoll.targetLocale, "fr");
+
+  // 3. Nox Corp approves -> status voting_distribution & notification sent to FR guilds only
+  await store.updatePollStatus(distPoll.id, "voting_distribution");
+  await engine.notifyDistributionVoteForPoll(distPoll.id);
+
+  assertEquals(discord.sentMessages.filter((m) => m.channelId === "chan_fr").length, 2);
+  assertEquals(discord.sentMessages.filter((m) => m.channelId === "chan_fr_reject").length, 1);
+  assertEquals(discord.sentMessages.filter((m) => m.channelId === "chan_en").length, 0);
+
+  // 4. Scheduled poll ready to publish: guild_fr accepts, guild_fr_reject rejects
+  const readyPoll = await store.createPoll({
+    id: "poll_ready_1",
+    slug: "poll-ready-1",
+    title: "Sondage prêt FR",
+    description: "",
+    options: ["Oui", "Non"],
+    createdByUserId: "admin_fr",
+    createdByUsername: "AdminFR",
+    isPublic: true,
+    scope: "distributed",
+    targetLocale: "fr",
+    durationSeconds: 3600,
+    publishAtIso: new Date(Date.now() - 1_000).toISOString(),
+    status: "voting_distribution",
+  });
+  await engine.handleButtonInteraction({
+    interactionId: "dv_1",
+    interactionToken: "tok_dv_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "member_fr_1",
+    username: "MemberFR",
+    isStaff: false,
+    customId: `poll:dist_vote:${readyPoll.id}:yes`,
+  });
+  await engine.handleButtonInteraction({
+    interactionId: "dv_2",
+    interactionToken: "tok_dv_2",
+    guildId: "guild_fr_reject",
+    channelId: "chan_fr_reject",
+    userId: "member_fr_2",
+    username: "MemberFR2",
+    isStaff: false,
+    customId: `poll:dist_vote:${readyPoll.id}:no`,
+  });
+
+  await engine.processPollLifecycle();
+
+  const afterPublish = await store.getPollById(readyPoll.id);
+  assertEquals(afterPublish?.status, "active");
+  const deployments = await store.listPollDeployments(readyPoll.id);
+  assertEquals(deployments.length, 1);
+  assertEquals(deployments[0].guildId, "guild_fr");
+
+  // 5. Cast a vote via /poll profile + button
+  await engine.handleSlashCommand({
+    interactionId: "prof_1",
+    interactionToken: "tok_prof_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "member_fr_1",
+    username: "MemberFR",
+    isAdminOrStaff: false,
+    commandName: "poll",
+    subcommand: "profile",
+    options: {},
+  });
+  const profModal = discord.openedModals.find((m) => m.customId === "poll:profile_modal:only:0");
+  assert(profModal);
+  await engine.handleModalSubmit({
+    interactionId: "prof_m_1",
+    interactionToken: "tok_prof_m_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "member_fr_1",
+    username: "MemberFR",
+    isStaff: false,
+    customId: "poll:profile_modal:only:0",
+    fields: {
+      gender: "F",
+      birth_date: "2000-03-10",
+      nationality: "FR",
+    },
+  });
+
+  await engine.handleButtonInteraction({
+    interactionId: "v_fr_1",
+    interactionToken: "tok_v_fr_1",
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    userId: "member_fr_1",
+    username: "MemberFR",
+    isStaff: false,
+    customId: `poll:vote:${readyPoll.id}:0`,
+  });
+
+  // 6. Expired active poll is auto-closed by processPollLifecycle() with final stats & no buttons
+  const expiredPoll = await store.createPoll({
+    id: "poll_exp_1",
+    slug: "poll-exp-1",
+    title: "Sondage expiré",
+    description: "",
+    options: ["Alpha", "Beta"],
+    createdByUserId: "admin_fr",
+    createdByUsername: "AdminFR",
+    isPublic: true,
+    scope: "distributed",
+    targetLocale: "fr",
+    durationSeconds: 3600,
+    endsAtIso: new Date(Date.now() - 1_000).toISOString(),
+    status: "active",
+  });
+  await store.recordPollDeployment({
+    pollId: expiredPoll.id,
+    guildId: "guild_fr",
+    channelId: "chan_fr",
+    messageId: "msg_exp_1",
+  });
+  await store.castPollVote({
+    pollId: expiredPoll.id,
+    discordUserId: "member_exp_1",
+    optionIndex: 0,
+    sourceGuildId: "guild_fr",
+    voterGender: "female",
+    voterAgeBucket: "25-34",
+    voterNationality: "FR",
+  });
+
+  await engine.processPollLifecycle();
+
+  const closedPoll = await store.getPollById(expiredPoll.id);
+  assertEquals(closedPoll?.status, "closed");
+  const lastEdit = discord.editedMessages.at(-1);
+  assert(lastEdit);
+  assertEquals(lastEdit.buttons?.filter((b) => b.style !== "link").length ?? 0, 0);
+  const lastEmbed = lastEdit.embeds?.[0];
+  assert(lastEmbed);
+  assert(lastEmbed.title?.includes("[RÉSULTATS FINAUX]"));
+  assert(lastEmbed.description.includes("Statistiques anonymes"));
 });
 
 Deno.test("bot/voice - dynamic voice owner can rename, lock, limit, kick and ban from /voice", async () => {

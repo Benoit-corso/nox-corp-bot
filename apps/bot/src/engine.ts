@@ -1,13 +1,19 @@
 import {
   type AutomationRule,
   computeFeedItemHash,
+  computeSybilAccountHash,
   type DistributedPollRecord,
   formatDurationHuman,
   generateOpaqueToken,
   type GuildConfig,
+  type GuildLocale,
   type Logger,
   type ModerationAction,
+  normalizeGender,
+  normalizeNationality,
+  parseBirthDateToIso,
   parseSyndicationFeed,
+  type PollDemographicStats,
   renderTemplate,
   type ResolvedSocialEmbed,
   type RuleTriggerType,
@@ -32,6 +38,7 @@ export interface BotEngineDependencies {
   logger: Logger;
   socialEmbedService?: StandaloneSocialEmbedService;
   botOwnerDiscordId?: string;
+  oauthSybilPepper?: string;
 }
 
 export interface IncomingMemberEvent {
@@ -117,6 +124,7 @@ export class SentinelBotEngine {
   readonly #logger: Logger;
   readonly #socialEmbedService: StandaloneSocialEmbedService;
   readonly #botOwnerDiscordId?: string;
+  readonly #oauthSybilPepper: string;
   readonly #pollRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #lockedDynamicVoiceChannels = new Set<string>();
 
@@ -127,6 +135,7 @@ export class SentinelBotEngine {
     this.#portalBaseUrl = deps.portalBaseUrl.replace(/\/+$/, "");
     this.#logger = deps.logger;
     this.#botOwnerDiscordId = deps.botOwnerDiscordId;
+    this.#oauthSybilPepper = deps.oauthSybilPepper ?? "sentinel-voter-hash-default";
     this.#socialEmbedService = deps.socialEmbedService ??
       new StandaloneSocialEmbedService({
         bus: deps.bus,
@@ -229,6 +238,11 @@ export class SentinelBotEngine {
         rolePingId: event.rolePingId,
         sourceLabel: event.sourceName,
       });
+      return;
+    }
+
+    if (event.type === "poll.notify_distribution") {
+      await this.notifyDistributionVoteForPoll(event.pollId);
       return;
     }
 
@@ -681,7 +695,53 @@ export class SentinelBotEngine {
   async handleButtonInteraction(event: ButtonOrSelectInteractionEvent): Promise<void> {
     if (!event.guildId) return;
 
-    // 0. Bouton Sondage Distribué : enregistrer le vote unique et actualiser les serveurs
+    // 0-bis. Vote communautaire pour accepter/refuser la distribution d'un sondage sur ce serveur
+    if (event.customId.startsWith("poll:dist_vote:")) {
+      const parts = event.customId.split(":");
+      const pollId = parts[2];
+      const accept = parts[3] === "yes";
+      if (!pollId) return;
+
+      const poll = await this.#store.getPollById(pollId);
+      if (!poll || poll.status !== "voting_distribution") {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: "Ce vote de distribution est terminé ou introuvable.",
+        });
+        return;
+      }
+
+      const counts = await this.#store.castPollDistributionVote({
+        pollId,
+        guildId: event.guildId,
+        discordUserId: event.userId,
+        accept,
+      });
+
+      const deployments = await this.#store.listPollDeployments(pollId);
+      const dep = deployments.find((d) => d.guildId === event.guildId);
+      if (dep) {
+        await this.#discord.editMessage(
+          dep.channelId,
+          dep.messageId,
+          this.#buildDistributionVotePayload(poll, counts),
+        ).catch(() => {});
+      }
+
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: true,
+        content: accept
+          ? `Vote enregistré : **Pour** la diffusion sur ce serveur (${counts.yes} Pour / ${counts.no} Contre).`
+          : `Vote enregistré : **Contre** la diffusion sur ce serveur (${counts.yes} Pour / ${counts.no} Contre).`,
+      });
+      return;
+    }
+
+    // 0. Bouton Sondage : vérifier profil démographique anonyme puis enregistrer le vote
     if (event.customId.startsWith("poll:vote:")) {
       const parts = event.customId.split(":");
       const pollId = parts[2];
@@ -701,11 +761,53 @@ export class SentinelBotEngine {
 
       if (optionIndex < 0 || optionIndex >= poll.options.length) return;
 
+      const voterHash = await computeSybilAccountHash(
+        this.#oauthSybilPepper,
+        "poll_voter",
+        event.userId,
+      );
+      const profile = await this.#store.getVoterDemographicProfile(voterHash);
+      if (!profile) {
+        await this.#discord.openModal({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          customId: `poll:profile_modal:${pollId}:${optionIndex}`,
+          title: "Profil anonyme requis (1ère fois)",
+          fields: [
+            {
+              customId: "gender",
+              label: "Sexe (H / F / NB / Autre)",
+              style: "short",
+              required: true,
+              placeholder: "Ex : H, F, NB ou Autre",
+            },
+            {
+              customId: "birth_date",
+              label: "Date de naissance (JJ/MM/AAAA)",
+              style: "short",
+              required: true,
+              placeholder: "Ex : 15/06/1998",
+            },
+            {
+              customId: "nationality",
+              label: "Nationalité (code pays ISO, ex: FR, BE, CH)",
+              style: "short",
+              required: true,
+              placeholder: "Ex : FR",
+            },
+          ],
+        });
+        return;
+      }
+
       await this.#store.castPollVote({
         pollId,
         discordUserId: event.userId,
         optionIndex,
         sourceGuildId: event.guildId,
+        voterGender: profile.gender,
+        voterAgeBucket: profile.ageBucket,
+        voterNationality: profile.nationality,
       });
 
       await this.#discord.replyInteraction({
@@ -715,7 +817,9 @@ export class SentinelBotEngine {
         content: `Vote enregistré pour **${poll.options[optionIndex]}** !`,
       });
 
-      await this.#bus.publishEvent({ type: "poll.updated", pollId });
+      if (poll.scope === "distributed") {
+        await this.#bus.publishEvent({ type: "poll.updated", pollId });
+      }
       await this.refreshDistributedPoll(pollId);
       return;
     }
@@ -1112,6 +1216,79 @@ export class SentinelBotEngine {
         });
         return;
       }
+    }
+
+    // 0-bis. Profil démographique anonyme pour les sondages
+    if (event.customId.startsWith("poll:profile_modal:")) {
+      const gender = normalizeGender(event.fields.gender ?? "");
+      const birthDateIso = parseBirthDateToIso(event.fields.birth_date ?? "");
+      const nationality = normalizeNationality(event.fields.nationality ?? "");
+
+      if (!gender || !birthDateIso || !nationality) {
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content:
+            "Informations invalides. Indiquez le sexe (`H`/`F`/`NB`/`Autre`), une date de naissance (`JJ/MM/AAAA`) et un code pays (`FR`, `BE`, `CH`, `CA`...).",
+        });
+        return;
+      }
+
+      const voterHash = await computeSybilAccountHash(
+        this.#oauthSybilPepper,
+        "poll_voter",
+        event.userId,
+      );
+      const savedProfile = await this.#store.upsertVoterDemographicProfile({
+        voterHash,
+        gender,
+        birthDateIso,
+        nationality,
+      });
+
+      const parts = event.customId.split(":");
+      const pollId = parts[2];
+      const optionIndex = Number(parts[3]);
+
+      if (pollId && pollId !== "only" && !Number.isNaN(optionIndex)) {
+        const poll = await this.#store.getPollById(pollId);
+        if (
+          poll && poll.status === "active" && optionIndex >= 0 && optionIndex < poll.options.length
+        ) {
+          await this.#store.castPollVote({
+            pollId,
+            discordUserId: event.userId,
+            optionIndex,
+            sourceGuildId: event.guildId,
+            voterGender: savedProfile.gender,
+            voterAgeBucket: savedProfile.ageBucket,
+            voterNationality: savedProfile.nationality,
+          });
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: `Profil anonyme enregistré et vote validé pour **${
+              poll.options[optionIndex]
+            }** !`,
+          });
+          if (poll.scope === "distributed") {
+            await this.#bus.publishEvent({ type: "poll.updated", pollId });
+          }
+          await this.refreshDistributedPoll(pollId);
+          return;
+        }
+      }
+
+      await this.#discord.replyInteraction({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        ephemeral: true,
+        content:
+          `Profil anonyme enregistré (${savedProfile.gender}, ${savedProfile.ageBucket}, ${savedProfile.nationality}). Vous pouvez désormais voter en un clic.`,
+      });
+      return;
     }
 
     // 1. Création effective d'un Ticket en Fil Privé (Private Thread)
@@ -1801,6 +1978,56 @@ export class SentinelBotEngine {
       return;
     }
 
+    if (event.commandName === "poll" && event.subcommand === "profile") {
+      const voterHash = await computeSybilAccountHash(
+        this.#oauthSybilPepper,
+        "poll_voter",
+        event.userId,
+      );
+      if (event.options.delete === true) {
+        const removed = await this.#store.deleteVoterDemographicProfile(voterHash);
+        await this.#discord.replyInteraction({
+          interactionId: event.interactionId,
+          interactionToken: event.interactionToken,
+          ephemeral: true,
+          content: removed
+            ? "Votre profil démographique anonyme a été supprimé."
+            : "Aucun profil démographique enregistré.",
+        });
+        return;
+      }
+      await this.#discord.openModal({
+        interactionId: event.interactionId,
+        interactionToken: event.interactionToken,
+        customId: "poll:profile_modal:only:0",
+        title: "Profil démographique anonyme",
+        fields: [
+          {
+            customId: "gender",
+            label: "Sexe (H / F / NB / Autre)",
+            style: "short",
+            required: true,
+            placeholder: "Ex : H, F, NB ou Autre",
+          },
+          {
+            customId: "birth_date",
+            label: "Date de naissance (JJ/MM/AAAA)",
+            style: "short",
+            required: true,
+            placeholder: "Ex : 15/06/1998",
+          },
+          {
+            customId: "nationality",
+            label: "Nationalité (code pays ISO, ex: FR, BE, CH)",
+            style: "short",
+            required: true,
+            placeholder: "Ex : FR",
+          },
+        ],
+      });
+      return;
+    }
+
     if (!event.isAdminOrStaff) {
       await this.#discord.replyInteraction({
         interactionId: event.interactionId,
@@ -2091,15 +2318,25 @@ export class SentinelBotEngine {
       return;
     }
 
-    // 6. /poll <create|list|close> — Sondages distribués multi-communautés
+    // 6. /poll <create|submit|list|close> — Sondages locaux & distribués (staff)
     if (event.commandName === "poll") {
       if (event.subcommand === "list") {
-        const polls = await this.#store.listPolls({ status: "active" });
-        const summary = polls.length === 0 ? "Aucun sondage distribué actif pour le moment." : polls
-          .map((p) =>
-            `- **${p.title}** (\`${p.slug}\`) — **${p.totalVotes}** vote(s) sur **${p.guildCount}** serveur(s) — ${this.#portalBaseUrl}/polls/${p.slug}`
-          )
-          .join("\n");
+        const [distributed, local] = await Promise.all([
+          this.#store.listPolls({ status: "active", scope: "distributed" }),
+          this.#store.listPolls({ status: "active", scope: "local", sourceGuildId: event.guildId }),
+        ]);
+        const lines: string[] = [];
+        for (const p of local) {
+          lines.push(`- [Local] **${p.title}** (\`${p.slug}\`) — **${p.totalVotes}** vote(s)`);
+        }
+        for (const p of distributed) {
+          lines.push(
+            `- [Distribué] **${p.title}** (\`${p.slug}\`) — **${p.totalVotes}** vote(s) sur **${p.guildCount}** serveur(s) — ${this.#portalBaseUrl}/polls/${p.slug}`,
+          );
+        }
+        const summary = lines.length === 0
+          ? "Aucun sondage actif pour le moment."
+          : lines.join("\n");
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
@@ -2110,15 +2347,6 @@ export class SentinelBotEngine {
       }
 
       if (event.subcommand === "close") {
-        if (this.#botOwnerDiscordId && event.userId !== this.#botOwnerDiscordId) {
-          await this.#discord.replyInteraction({
-            interactionId: event.interactionId,
-            interactionToken: event.interactionToken,
-            ephemeral: true,
-            content: "Seul le développeur du bot peut clôturer un sondage distribué.",
-          });
-          return;
-        }
         const key = String(event.options.poll_id ?? "").trim();
         const found = (await this.#store.getPollById(key)) ??
           (await this.#store.getPollBySlug(key));
@@ -2131,19 +2359,38 @@ export class SentinelBotEngine {
           });
           return;
         }
+        const isOwner = Boolean(
+          this.#botOwnerDiscordId && event.userId === this.#botOwnerDiscordId,
+        );
+        const canCloseLocal = found.scope === "local" &&
+          found.sourceGuildId === event.guildId &&
+          event.isAdminOrStaff;
+        if (!isOwner && !canCloseLocal) {
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content: found.scope === "local"
+              ? "Seule l'équipe de modération du serveur peut clôturer un sondage local."
+              : "Seul le développeur Nox Corp peut clôturer un sondage distribué.",
+          });
+          return;
+        }
         await this.#store.updatePollStatus(found.id, "closed");
-        await this.#bus.publishEvent({ type: "poll.closed", pollId: found.id });
+        if (found.scope === "distributed") {
+          await this.#bus.publishEvent({ type: "poll.closed", pollId: found.id });
+        }
         await this.refreshDistributedPoll(found.id);
         await this.#discord.replyInteraction({
           interactionId: event.interactionId,
           interactionToken: event.interactionToken,
           ephemeral: true,
-          content: `Sondage **${found.title}** clôturé sur tous les serveurs.`,
+          content: `Sondage **${found.title}** clôturé.`,
         });
         return;
       }
 
-      if (event.subcommand === "create") {
+      if (event.subcommand === "create" || event.subcommand === "submit") {
         const title = String(event.options.title ?? "").trim().slice(0, 140);
         const rawOpts = String(event.options.options ?? "")
           .split("|")
@@ -2160,10 +2407,12 @@ export class SentinelBotEngine {
           return;
         }
 
-        const isOwner = Boolean(
-          this.#botOwnerDiscordId && event.userId === this.#botOwnerDiscordId,
-        );
-        const status = isOwner ? "active" : "pending_approval";
+        const durationHours = typeof event.options.duration_hours === "number"
+          ? Math.min(720, Math.max(1, Math.trunc(event.options.duration_hours)))
+          : event.subcommand === "create"
+          ? 24
+          : 48;
+        const durationSeconds = durationHours * 3600;
         const id = generateOpaqueToken(10);
         const slugBase = title
           .toLowerCase()
@@ -2171,23 +2420,112 @@ export class SentinelBotEngine {
           .replace(/^-+|-+$/g, "")
           .slice(0, 36);
         const slug = `${slugBase || "sondage"}-${id.slice(0, 6)}`;
-        const isPublic = event.options.is_public !== false;
+        const description = typeof event.options.description === "string"
+          ? event.options.description.trim()
+          : "";
+
+        if (event.subcommand === "create") {
+          const endsAtIso = new Date(Date.now() + durationSeconds * 1000).toISOString();
+          const poll = await this.#store.createPoll({
+            id,
+            slug,
+            title,
+            description,
+            options: rawOpts,
+            createdByUserId: event.userId,
+            createdByUsername: event.username,
+            isPublic: false,
+            status: "active",
+            scope: "local",
+            sourceGuildId: event.guildId,
+            targetLocale: "all",
+            durationSeconds,
+            endsAtIso,
+          });
+          const payload = this.#buildPollMessagePayload(
+            poll,
+            new Array(rawOpts.length).fill(0),
+            0,
+            1,
+          );
+          const msgId = await this.#discord.sendMessage(event.channelId, payload);
+          await this.#store.recordPollDeployment({
+            pollId: poll.id,
+            guildId: event.guildId,
+            channelId: event.channelId,
+            messageId: msgId,
+          });
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `Sondage local créé dans <#${event.channelId}> (clôture dans ${durationHours}h).`,
+          });
+          return;
+        }
+
+        // subcommand === "submit" (Sondage distribué soumis à Nox Corp)
+        const cfg = await this.#store.getGuildConfig(event.guildId);
+        const rawLocale = typeof event.options.target_locale === "string"
+          ? event.options.target_locale.trim().toLowerCase()
+          : cfg.locale;
+        const targetLocale: "all" | GuildLocale =
+          rawLocale === "all" || rawLocale === "fr" || rawLocale === "en" ||
+            rawLocale === "es" || rawLocale === "de"
+            ? rawLocale
+            : "all";
+
+        let publishAtIso: string | undefined;
+        if (typeof event.options.publish_at === "string" && event.options.publish_at.trim()) {
+          const parsedTs = Date.parse(event.options.publish_at.trim());
+          if (Number.isNaN(parsedTs)) {
+            await this.#discord.replyInteraction({
+              interactionId: event.interactionId,
+              interactionToken: event.interactionToken,
+              ephemeral: true,
+              content:
+                "Date de publication invalide. Utilisez le format ISO (ex: `2026-12-30T18:00:00Z`).",
+            });
+            return;
+          }
+          publishAtIso = new Date(parsedTs).toISOString();
+        }
+
+        const isOwner = Boolean(
+          this.#botOwnerDiscordId && event.userId === this.#botOwnerDiscordId,
+        );
+        const isScheduledFuture = Boolean(
+          publishAtIso && Date.parse(publishAtIso) > Date.now(),
+        );
+        const status = !isOwner
+          ? "pending_approval"
+          : isScheduledFuture
+          ? "voting_distribution"
+          : "active";
+        const endsAtIso = status === "active"
+          ? new Date(Date.now() + durationSeconds * 1000).toISOString()
+          : undefined;
 
         const poll = await this.#store.createPoll({
           id,
           slug,
           title,
-          description: typeof event.options.description === "string"
-            ? event.options.description.trim()
-            : "",
+          description,
           options: rawOpts,
           createdByUserId: event.userId,
           createdByUsername: event.username,
-          isPublic,
+          isPublic: true,
           status,
+          scope: "distributed",
+          sourceGuildId: event.guildId,
+          targetLocale,
+          durationSeconds,
+          publishAtIso,
+          endsAtIso,
         });
 
-        if (isOwner) {
+        if (status === "active") {
           const deployed = await this.deployDistributedPoll(poll.id, {
             guildId: event.guildId,
             channelId: event.channelId,
@@ -2199,13 +2537,22 @@ export class SentinelBotEngine {
             content:
               `Sondage validé et diffusé sur **${deployed}** serveur(s) !\nPage publique : ${this.#portalBaseUrl}/polls/${poll.slug}`,
           });
+        } else if (status === "voting_distribution") {
+          const notified = await this.notifyDistributionVoteForPoll(poll.id);
+          await this.#discord.replyInteraction({
+            interactionId: event.interactionId,
+            interactionToken: event.interactionToken,
+            ephemeral: true,
+            content:
+              `Sondage validé pour publication le **${publishAtIso}** (${notified} serveur(s) notifié(s) pour le vote d'acceptation).`,
+          });
         } else {
           await this.#discord.replyInteraction({
             interactionId: event.interactionId,
             interactionToken: event.interactionToken,
             ephemeral: true,
             content:
-              `Sondage soumis pour validation Dev (\`${poll.slug}\`). Une fois validé sur ${this.#portalBaseUrl}/polls, il sera diffusé sur les serveurs participants.`,
+              `Sondage soumis à Nox Corp (\`${poll.slug}\`, cible: \`${targetLocale}\`, durée: ${durationHours}h). Une fois validé sur ${this.#portalBaseUrl}/polls, les serveurs éligibles seront notifiés.`,
           });
         }
       }
@@ -2832,16 +3179,131 @@ export class SentinelBotEngine {
   // ===========================================================================
   // Sondages Distribués Multi-Serveurs
   // ===========================================================================
+  async notifyDistributionVoteForPoll(pollId: string): Promise<number> {
+    const poll = await this.#store.getPollById(pollId);
+    if (!poll || poll.status !== "voting_distribution") return 0;
+    const optedIn = await this.#store.listOptedInPollGuilds(poll.targetLocale);
+    let notified = 0;
+    for (const entry of optedIn) {
+      try {
+        const counts = await this.#store.getPollDistributionVoteCounts(poll.id, entry.guildId);
+        const payload = this.#buildDistributionVotePayload(poll, counts);
+        const messageId = await this.#discord.sendMessage(entry.channelId, payload);
+        await this.#store.recordPollDeployment({
+          pollId: poll.id,
+          guildId: entry.guildId,
+          channelId: entry.channelId,
+          messageId,
+        });
+        notified++;
+      } catch (err) {
+        this.#logger.warn("Failed to notify guild for poll distribution vote", {
+          pollId: poll.id,
+          guildId: entry.guildId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return notified;
+  }
+
+  #buildDistributionVotePayload(
+    poll: DistributedPollRecord,
+    counts: { yes: number; no: number },
+  ): { embeds: BotEmbed[]; buttons: BotButtonSpec[] } {
+    return {
+      embeds: [
+        {
+          title: `Proposition de sondage distribué : ${poll.title}`,
+          description: `${poll.description ? `${poll.description}\n\n` : ""}` +
+            `Ce sondage a été validé par **Nox Corp**. Les membres de ce serveur peuvent voter pour accepter ou refuser sa diffusion.\n\n` +
+            `• **Langue cible :** \`${poll.targetLocale}\`\n` +
+            `• **Durée :** ${Math.round(poll.durationSeconds / 3600)}h\n` +
+            `• **Publication prévue :** ${poll.publishAtIso ?? "Immédiate"}\n` +
+            `• **Votes actuels :** Pour **${counts.yes}** · Contre **${counts.no}**`,
+          color: 0xeab308,
+          footerText: "Accepté par défaut sauf si une majorité vote Contre",
+          timestampIso: poll.createdAtIso,
+        },
+      ],
+      buttons: [
+        {
+          customId: `poll:dist_vote:${poll.id}:yes`,
+          label: "Accepter sur ce serveur",
+          style: "success",
+        },
+        {
+          customId: `poll:dist_vote:${poll.id}:no`,
+          label: "Refuser sur ce serveur",
+          style: "danger",
+        },
+      ],
+    };
+  }
+
+  async processPollLifecycle(nowMs = Date.now()): Promise<void> {
+    const nowIso = new Date(nowMs).toISOString();
+
+    // 1. Publier les sondages planifiés arrivés à échéance (en respectant les votes de distribution)
+    const dueToPublish = await this.#store.listPolls({
+      status: "voting_distribution",
+      dueToPublishBeforeIso: nowIso,
+    });
+    for (const poll of dueToPublish) {
+      const endsAtIso = new Date(nowMs + poll.durationSeconds * 1000).toISOString();
+      await this.#store.updatePollStatus(poll.id, "active", { endsAtIso });
+      await this.deployDistributedPoll(poll.id, undefined, true);
+      await this.#bus.publishEvent({ type: "poll.deploy", pollId: poll.id }).catch(() => {});
+    }
+
+    // 2. Clôturer les sondages expirés et remplacer le message Discord par les résultats + stats
+    const dueToClose = await this.#store.listPolls({
+      status: "active",
+      dueToCloseBeforeIso: nowIso,
+    });
+    for (const poll of dueToClose) {
+      await this.#store.updatePollStatus(poll.id, "closed");
+      if (poll.scope === "distributed") {
+        await this.#bus.publishEvent({ type: "poll.closed", pollId: poll.id }).catch(() => {});
+      }
+      await this.refreshDistributedPoll(poll.id);
+    }
+  }
+
   async deployDistributedPoll(
     pollId: string,
     fallbackTarget?: { guildId: string; channelId: string },
+    filterByDistributionVote = false,
   ): Promise<number> {
     const poll = await this.#store.getPollById(pollId);
     if (!poll || poll.status !== "active") return 0;
 
-    const optedIn = await this.#store.listOptedInPollGuilds();
+    const existingDeps = await this.#store.listPollDeployments(pollId);
+    const existingByGuild = new Map(existingDeps.map((d) => [d.guildId, d]));
+
+    const optedIn = await this.#store.listOptedInPollGuilds(poll.targetLocale);
     const targets = new Map<string, string>();
     for (const entry of optedIn) {
+      if (filterByDistributionVote) {
+        const dv = await this.#store.getPollDistributionVoteCounts(pollId, entry.guildId);
+        if (dv.no > dv.yes) {
+          const prev = existingByGuild.get(entry.guildId);
+          if (prev) {
+            await this.#discord.editMessage(prev.channelId, prev.messageId, {
+              embeds: [
+                {
+                  title: `Sondage refusé par la communauté : ${poll.title}`,
+                  description:
+                    `Ce serveur a voté contre la diffusion de ce sondage (${dv.yes} Pour / ${dv.no} Contre).`,
+                  color: 0x6e6c66,
+                },
+              ],
+              buttons: [],
+            }).catch(() => {});
+          }
+          continue;
+        }
+      }
       targets.set(entry.guildId, entry.channelId);
     }
     if (fallbackTarget && !targets.has(fallbackTarget.guildId)) {
@@ -2849,18 +3311,32 @@ export class SentinelBotEngine {
     }
 
     const { counts, totalVotes } = await this.#store.getPollVoteCounts(pollId);
-    const payload = this.#buildPollMessagePayload(poll, counts, totalVotes, targets.size);
+    const demographics = await this.#store.getPollDemographicStats(pollId);
+    const payload = this.#buildPollMessagePayload(
+      poll,
+      counts,
+      totalVotes,
+      targets.size,
+      demographics,
+    );
 
     let deployedCount = 0;
     for (const [guildId, channelId] of targets.entries()) {
       try {
-        const messageId = await this.#discord.sendMessage(channelId, payload);
-        await this.#store.recordPollDeployment({
-          pollId: poll.id,
-          guildId,
-          channelId,
-          messageId,
-        });
+        const existing = existingByGuild.get(guildId);
+        let messageId: string;
+        if (existing) {
+          await this.#discord.editMessage(existing.channelId, existing.messageId, payload);
+          messageId = existing.messageId;
+        } else {
+          messageId = await this.#discord.sendMessage(channelId, payload);
+          await this.#store.recordPollDeployment({
+            pollId: poll.id,
+            guildId,
+            channelId,
+            messageId,
+          });
+        }
         deployedCount++;
       } catch (err) {
         this.#logger.warn("Failed to deploy distributed poll to guild", {
@@ -2884,7 +3360,14 @@ export class SentinelBotEngine {
     if (deployments.length === 0) return;
 
     const { counts, totalVotes } = await this.#store.getPollVoteCounts(pollId);
-    const payload = this.#buildPollMessagePayload(poll, counts, totalVotes, deployments.length);
+    const demographics = await this.#store.getPollDemographicStats(pollId);
+    const payload = this.#buildPollMessagePayload(
+      poll,
+      counts,
+      totalVotes,
+      deployments.length,
+      demographics,
+    );
 
     for (const dep of deployments) {
       await this.#discord.editMessage(dep.channelId, dep.messageId, payload).catch(() => {});
@@ -2896,6 +3379,7 @@ export class SentinelBotEngine {
     counts: number[],
     totalVotes: number,
     guildCount: number,
+    demographics?: PollDemographicStats,
   ): { embeds: BotEmbed[]; buttons: BotButtonSpec[] } {
     const isClosed = poll.status !== "active";
     const lines = poll.options.map((opt, idx) => {
@@ -2906,34 +3390,55 @@ export class SentinelBotEngine {
       return `**${idx + 1}. ${opt}**\n\`${bar}\` **${pct}%** (${cnt} vote${cnt > 1 ? "s" : ""})`;
     });
 
+    let statsBlock = "";
+    if (isClosed && demographics && totalVotes > 0) {
+      const fmtMap = (m: Record<string, number>) =>
+        Object.entries(m)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(" · ");
+      const gStr = fmtMap(demographics.byGender);
+      const aStr = fmtMap(demographics.byAgeBucket);
+      const nStr = fmtMap(demographics.byNationality);
+      statsBlock = `\n\n**Statistiques anonymes :**` +
+        (gStr ? `\n• Genre : ${gStr}` : "") +
+        (aStr ? `\n• Âge : ${aStr}` : "") +
+        (nStr ? `\n• Nationalités : ${nStr}` : "");
+    }
+
     const headerDesc = poll.description ? `${poll.description}\n\n` : "";
+    const scopeLabel = poll.scope === "local" ? "Sondage local" : "Sondage distribué";
     const embed: BotEmbed = {
-      title: `${isClosed ? "[CLÔTURÉ] " : ""}${poll.title}`,
-      description: `${headerDesc}${lines.join("\n\n")}`,
-      url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
-      color: isClosed ? 0x6e6c66 : 0xeab308,
-      footerText:
-        `Sondage distribué · ${totalVotes} vote(s) · ${guildCount} communauté(s) · 1 compte = 1 vote`,
+      title: `${isClosed ? "[RÉSULTATS FINAUX] " : ""}${poll.title}`,
+      description: `${headerDesc}${lines.join("\n\n")}${statsBlock}`,
+      url: poll.isPublic ? `${this.#portalBaseUrl}/polls/${poll.slug}` : undefined,
+      color: isClosed ? 0x2fb89a : 0xeab308,
+      footerText: `${scopeLabel} · ${totalVotes} vote(s) · ${guildCount} serveur(s)`,
       timestampIso: poll.createdAtIso,
     };
 
     const buttons: BotButtonSpec[] = isClosed
-      ? [{
-        label: "Voir les résultats en ligne",
-        style: "link",
-        url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
-      }]
+      ? (poll.isPublic
+        ? [{
+          label: "Voir les résultats et stats en ligne",
+          style: "link",
+          url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
+        }]
+        : [])
       : [
         ...poll.options.slice(0, 4).map((opt, idx) => ({
           customId: `poll:vote:${poll.id}:${idx}`,
           label: `${idx + 1}. ${opt}`.slice(0, 80),
           style: "primary" as const,
         })),
-        {
-          label: "Page publique",
-          style: "link" as const,
-          url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
-        },
+        ...(poll.isPublic
+          ? [{
+            label: "Page publique",
+            style: "link" as const,
+            url: `${this.#portalBaseUrl}/polls/${poll.slug}`,
+          }]
+          : []),
       ];
 
     return { embeds: [embed], buttons };

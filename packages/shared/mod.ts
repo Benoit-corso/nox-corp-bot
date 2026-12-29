@@ -1,6 +1,7 @@
 export * from "./src/config.ts";
 export * from "./src/logger.ts";
 export * from "./src/crypto.ts";
+export * from "./src/demographics.ts";
 export * from "./src/templates.ts";
 export * from "./src/automation/rules.ts";
 export * from "./src/oauth/types.ts";

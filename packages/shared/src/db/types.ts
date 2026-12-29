@@ -1,10 +1,21 @@
 import { type AutomationRule, createDefaultAutomationRules } from "../automation/rules.ts";
+import type {
+  PollDemographicStats,
+  VoterDemographicProfile,
+  VoterGender,
+} from "../demographics.ts";
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 
 export type GuildLocale = "fr" | "en" | "es" | "de";
 export type AntiSpamAction = "delete_warn" | "timeout_5m" | "quarantine";
-export type DistributedPollStatus = "pending_approval" | "active" | "closed" | "rejected";
+export type PollScope = "local" | "distributed";
+export type DistributedPollStatus =
+  | "pending_approval"
+  | "voting_distribution"
+  | "active"
+  | "closed"
+  | "rejected";
 
 export interface GuildConfig {
   guildId: string;
@@ -160,6 +171,11 @@ export interface DistributedPollRecord {
   createdByUsername: string;
   isPublic: boolean;
   status: DistributedPollStatus;
+  scope: PollScope;
+  sourceGuildId?: string;
+  targetLocale: "all" | GuildLocale;
+  durationSeconds: number;
+  publishAtIso?: string;
   endsAtIso?: string;
   createdAtIso: string;
 }
@@ -177,6 +193,7 @@ export interface DistributedPollWithResults extends DistributedPollRecord {
   counts: number[];
   totalVotes: number;
   guildCount: number;
+  demographics: PollDemographicStats;
 }
 
 export interface SentinelStore {
@@ -286,16 +303,29 @@ export interface SentinelStore {
     createdByUsername: string;
     isPublic: boolean;
     status: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    targetLocale?: "all" | GuildLocale;
+    durationSeconds?: number;
+    publishAtIso?: string;
     endsAtIso?: string;
   }): Promise<DistributedPollRecord>;
   getPollById(pollId: string): Promise<DistributedPollRecord | undefined>;
   getPollBySlug(slug: string): Promise<DistributedPollRecord | undefined>;
-  listPolls(options?: { publicOnly?: boolean; status?: DistributedPollStatus }): Promise<
+  listPolls(options?: {
+    publicOnly?: boolean;
+    status?: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    dueToPublishBeforeIso?: string;
+    dueToCloseBeforeIso?: string;
+  }): Promise<
     DistributedPollWithResults[]
   >;
   updatePollStatus(
     pollId: string,
     status: DistributedPollStatus,
+    patch?: { endsAtIso?: string; publishAtIso?: string },
   ): Promise<DistributedPollRecord | undefined>;
   recordPollDeployment(params: {
     pollId: string;
@@ -309,7 +339,31 @@ export interface SentinelStore {
     discordUserId: string;
     optionIndex: number;
     sourceGuildId?: string;
+    voterGender?: string;
+    voterAgeBucket?: string;
+    voterNationality?: string;
   }): Promise<{ counts: number[]; totalVotes: number }>;
   getPollVoteCounts(pollId: string): Promise<{ counts: number[]; totalVotes: number }>;
-  listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>>;
+  getPollDemographicStats(pollId: string): Promise<PollDemographicStats>;
+  castPollDistributionVote(params: {
+    pollId: string;
+    guildId: string;
+    discordUserId: string;
+    accept: boolean;
+  }): Promise<{ yes: number; no: number }>;
+  getPollDistributionVoteCounts(
+    pollId: string,
+    guildId: string,
+  ): Promise<{ yes: number; no: number }>;
+  upsertVoterDemographicProfile(params: {
+    voterHash: string;
+    gender: VoterGender;
+    birthDateIso: string;
+    nationality: string;
+  }): Promise<VoterDemographicProfile>;
+  getVoterDemographicProfile(voterHash: string): Promise<VoterDemographicProfile | undefined>;
+  deleteVoterDemographicProfile(voterHash: string): Promise<boolean>;
+  listOptedInPollGuilds(
+    targetLocale?: "all" | GuildLocale,
+  ): Promise<Array<{ guildId: string; channelId: string }>>;
 }

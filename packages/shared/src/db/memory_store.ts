@@ -1,3 +1,10 @@
+import {
+  computeAgeBucket,
+  createEmptyDemographicStats,
+  type PollDemographicStats,
+  type VoterDemographicProfile,
+  type VoterGender,
+} from "../demographics.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 import {
   createDefaultGuildConfig,
@@ -6,9 +13,11 @@ import {
   type DistributedPollStatus,
   type DistributedPollWithResults,
   type GuildConfig,
+  type GuildLocale,
   type ModerationAction,
   type ModerationCaseRecord,
   type NewsFeedRecord,
+  type PollScope,
   type ScheduledNewsRecord,
   type SentinelStore,
   type SybilCheckResult,
@@ -31,8 +40,19 @@ export class InMemoryStore implements SentinelStore {
   readonly #pollDeployments = new Map<string, DistributedPollDeploymentRecord[]>();
   readonly #pollVotes = new Map<
     string,
-    Map<string, { optionIndex: number; sourceGuildId?: string }>
+    Map<
+      string,
+      {
+        optionIndex: number;
+        sourceGuildId?: string;
+        voterGender?: string;
+        voterAgeBucket?: string;
+        voterNationality?: string;
+      }
+    >
   >();
+  readonly #pollDistVotes = new Map<string, Map<string, boolean>>(); // `${pollId}:${guildId}` -> (userId -> accept)
+  readonly #voterProfiles = new Map<string, VoterDemographicProfile>();
   #nextTicketId = 1;
   #nextModCaseId = 1;
   #nextFeedId = 1;
@@ -470,10 +490,18 @@ export class InMemoryStore implements SentinelStore {
     createdByUsername: string;
     isPublic: boolean;
     status: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    targetLocale?: "all" | GuildLocale;
+    durationSeconds?: number;
+    publishAtIso?: string;
     endsAtIso?: string;
   }): Promise<DistributedPollRecord> {
     const record: DistributedPollRecord = {
       ...params,
+      scope: params.scope ?? "distributed",
+      targetLocale: params.targetLocale ?? "all",
+      durationSeconds: params.durationSeconds ?? 86400,
       options: [...params.options],
       createdAtIso: new Date().toISOString(),
     };
@@ -496,6 +524,10 @@ export class InMemoryStore implements SentinelStore {
   async listPolls(options?: {
     publicOnly?: boolean;
     status?: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    dueToPublishBeforeIso?: string;
+    dueToCloseBeforeIso?: string;
   }): Promise<DistributedPollWithResults[]> {
     const result: DistributedPollWithResults[] = [];
     const sorted = Array.from(this.#polls.values()).sort((a, b) =>
@@ -504,7 +536,16 @@ export class InMemoryStore implements SentinelStore {
     for (const p of sorted) {
       if (options?.publicOnly && !p.isPublic) continue;
       if (options?.status && p.status !== options.status) continue;
+      if (options?.scope && p.scope !== options.scope) continue;
+      if (options?.sourceGuildId && p.sourceGuildId !== options.sourceGuildId) continue;
+      if (options?.dueToPublishBeforeIso) {
+        if (!p.publishAtIso || p.publishAtIso > options.dueToPublishBeforeIso) continue;
+      }
+      if (options?.dueToCloseBeforeIso) {
+        if (!p.endsAtIso || p.endsAtIso > options.dueToCloseBeforeIso) continue;
+      }
       const { counts, totalVotes } = await this.getPollVoteCounts(p.id);
+      const demographics = await this.getPollDemographicStats(p.id);
       const deployments = this.#pollDeployments.get(p.id) ?? [];
       result.push({
         ...p,
@@ -512,6 +553,7 @@ export class InMemoryStore implements SentinelStore {
         counts,
         totalVotes,
         guildCount: deployments.length,
+        demographics,
       });
     }
     return result;
@@ -520,10 +562,13 @@ export class InMemoryStore implements SentinelStore {
   updatePollStatus(
     pollId: string,
     status: DistributedPollStatus,
+    patch?: { endsAtIso?: string; publishAtIso?: string },
   ): Promise<DistributedPollRecord | undefined> {
     const p = this.#polls.get(pollId);
     if (!p) return Promise.resolve(undefined);
     p.status = status;
+    if (patch?.endsAtIso !== undefined) p.endsAtIso = patch.endsAtIso;
+    if (patch?.publishAtIso !== undefined) p.publishAtIso = patch.publishAtIso;
     return Promise.resolve({ ...p, options: [...p.options] });
   }
 
@@ -557,6 +602,9 @@ export class InMemoryStore implements SentinelStore {
     discordUserId: string;
     optionIndex: number;
     sourceGuildId?: string;
+    voterGender?: string;
+    voterAgeBucket?: string;
+    voterNationality?: string;
   }): Promise<{ counts: number[]; totalVotes: number }> {
     let votes = this.#pollVotes.get(params.pollId);
     if (!votes) {
@@ -566,6 +614,9 @@ export class InMemoryStore implements SentinelStore {
     votes.set(params.discordUserId, {
       optionIndex: params.optionIndex,
       sourceGuildId: params.sourceGuildId,
+      voterGender: params.voterGender,
+      voterAgeBucket: params.voterAgeBucket,
+      voterNationality: params.voterNationality,
     });
     return await this.getPollVoteCounts(params.pollId);
   }
@@ -587,12 +638,90 @@ export class InMemoryStore implements SentinelStore {
     return Promise.resolve({ counts, totalVotes });
   }
 
-  listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
+  getPollDemographicStats(pollId: string): Promise<PollDemographicStats> {
+    const stats = createEmptyDemographicStats();
+    const votes = this.#pollVotes.get(pollId);
+    if (!votes) return Promise.resolve(stats);
+    for (const v of votes.values()) {
+      if (v.voterGender) stats.byGender[v.voterGender] = (stats.byGender[v.voterGender] ?? 0) + 1;
+      if (v.voterAgeBucket) {
+        stats.byAgeBucket[v.voterAgeBucket] = (stats.byAgeBucket[v.voterAgeBucket] ?? 0) + 1;
+      }
+      if (v.voterNationality) {
+        stats.byNationality[v.voterNationality] = (stats.byNationality[v.voterNationality] ?? 0) +
+          1;
+      }
+    }
+    return Promise.resolve(stats);
+  }
+
+  castPollDistributionVote(params: {
+    pollId: string;
+    guildId: string;
+    discordUserId: string;
+    accept: boolean;
+  }): Promise<{ yes: number; no: number }> {
+    const key = `${params.pollId}:${params.guildId}`;
+    let map = this.#pollDistVotes.get(key);
+    if (!map) {
+      map = new Map();
+      this.#pollDistVotes.set(key, map);
+    }
+    map.set(params.discordUserId, params.accept);
+    return this.getPollDistributionVoteCounts(params.pollId, params.guildId);
+  }
+
+  getPollDistributionVoteCounts(
+    pollId: string,
+    guildId: string,
+  ): Promise<{ yes: number; no: number }> {
+    const map = this.#pollDistVotes.get(`${pollId}:${guildId}`);
+    let yes = 0;
+    let no = 0;
+    if (map) {
+      for (const accept of map.values()) {
+        if (accept) yes++;
+        else no++;
+      }
+    }
+    return Promise.resolve({ yes, no });
+  }
+
+  upsertVoterDemographicProfile(params: {
+    voterHash: string;
+    gender: VoterGender;
+    birthDateIso: string;
+    nationality: string;
+  }): Promise<VoterDemographicProfile> {
+    const profile: VoterDemographicProfile = {
+      voterHash: params.voterHash,
+      gender: params.gender,
+      birthDateIso: params.birthDateIso,
+      ageBucket: computeAgeBucket(params.birthDateIso),
+      nationality: params.nationality,
+      updatedAtIso: new Date().toISOString(),
+    };
+    this.#voterProfiles.set(params.voterHash, profile);
+    return Promise.resolve({ ...profile });
+  }
+
+  getVoterDemographicProfile(voterHash: string): Promise<VoterDemographicProfile | undefined> {
+    const p = this.#voterProfiles.get(voterHash);
+    return Promise.resolve(p ? { ...p } : undefined);
+  }
+
+  deleteVoterDemographicProfile(voterHash: string): Promise<boolean> {
+    return Promise.resolve(this.#voterProfiles.delete(voterHash));
+  }
+
+  listOptedInPollGuilds(
+    targetLocale?: "all" | GuildLocale,
+  ): Promise<Array<{ guildId: string; channelId: string }>> {
     const out: Array<{ guildId: string; channelId: string }> = [];
     for (const cfg of this.#configs.values()) {
-      if (cfg.distributedPollsEnabled && cfg.distributedPollsChannelId) {
-        out.push({ guildId: cfg.guildId, channelId: cfg.distributedPollsChannelId });
-      }
+      if (!cfg.distributedPollsEnabled || !cfg.distributedPollsChannelId) continue;
+      if (targetLocale && targetLocale !== "all" && cfg.locale !== targetLocale) continue;
+      out.push({ guildId: cfg.guildId, channelId: cfg.distributedPollsChannelId });
     }
     return Promise.resolve(out);
   }

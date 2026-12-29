@@ -649,6 +649,11 @@ export class MultiRegionStore implements SentinelStore {
     createdByUsername: string;
     isPublic: boolean;
     status: DistributedPollStatus;
+    scope?: "local" | "distributed";
+    sourceGuildId?: string;
+    targetLocale?: "all" | "fr" | "en" | "es" | "de";
+    durationSeconds?: number;
+    publishAtIso?: string;
     endsAtIso?: string;
   }): Promise<DistributedPollRecord> {
     const poll = await this.#primaryState.node.store.createPoll(params);
@@ -667,6 +672,10 @@ export class MultiRegionStore implements SentinelStore {
   async listPolls(options?: {
     publicOnly?: boolean;
     status?: DistributedPollStatus;
+    scope?: "local" | "distributed";
+    sourceGuildId?: string;
+    dueToPublishBeforeIso?: string;
+    dueToCloseBeforeIso?: string;
   }): Promise<DistributedPollWithResults[]> {
     return await this.#executeRead(["polls"], (s) => s.listPolls(options));
   }
@@ -674,10 +683,14 @@ export class MultiRegionStore implements SentinelStore {
   async updatePollStatus(
     pollId: string,
     status: DistributedPollStatus,
+    patch?: { endsAtIso?: string; publishAtIso?: string },
   ): Promise<DistributedPollRecord | undefined> {
-    const updated = await this.#primaryState.node.store.updatePollStatus(pollId, status);
+    const updated = await this.#primaryState.node.store.updatePollStatus(pollId, status, patch);
     if (updated) {
-      await this.#recordWriteAndFanOut("polls", (rep) => rep.updatePollStatus(pollId, status));
+      await this.#recordWriteAndFanOut(
+        "polls",
+        (rep) => rep.updatePollStatus(pollId, status, patch),
+      );
     }
     return updated;
   }
@@ -702,6 +715,9 @@ export class MultiRegionStore implements SentinelStore {
     discordUserId: string;
     optionIndex: number;
     sourceGuildId?: string;
+    voterGender?: string;
+    voterAgeBucket?: string;
+    voterNationality?: string;
   }): Promise<{ counts: number[]; totalVotes: number }> {
     const res = await this.#primaryState.node.store.castPollVote(params);
     await this.#recordWriteAndFanOut("polls", (rep) => rep.castPollVote(params));
@@ -712,8 +728,67 @@ export class MultiRegionStore implements SentinelStore {
     return await this.#executeRead(["polls"], (s) => s.getPollVoteCounts(pollId));
   }
 
-  async listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
-    return await this.#executeRead(["polls"], (s) => s.listOptedInPollGuilds());
+  async getPollDemographicStats(pollId: string) {
+    return await this.#executeRead(["polls"], (s) => s.getPollDemographicStats(pollId));
+  }
+
+  async castPollDistributionVote(params: {
+    pollId: string;
+    guildId: string;
+    discordUserId: string;
+    accept: boolean;
+  }): Promise<{ yes: number; no: number }> {
+    const res = await this.#primaryState.node.store.castPollDistributionVote(params);
+    await this.#recordWriteAndFanOut("polls", (rep) => rep.castPollDistributionVote(params));
+    return res;
+  }
+
+  async getPollDistributionVoteCounts(
+    pollId: string,
+    guildId: string,
+  ): Promise<{ yes: number; no: number }> {
+    return await this.#executeRead(
+      ["polls"],
+      (s) => s.getPollDistributionVoteCounts(pollId, guildId),
+    );
+  }
+
+  async upsertVoterDemographicProfile(params: {
+    voterHash: string;
+    gender: "male" | "female" | "non_binary" | "other";
+    birthDateIso: string;
+    nationality: string;
+  }) {
+    const res = await this.#primaryState.node.store.upsertVoterDemographicProfile(params);
+    await this.#recordWriteAndFanOut(
+      `voter:${params.voterHash}`,
+      (rep) => rep.upsertVoterDemographicProfile(params),
+    );
+    return res;
+  }
+
+  async getVoterDemographicProfile(voterHash: string) {
+    return await this.#executeRead(
+      [`voter:${voterHash}`],
+      (s) => s.getVoterDemographicProfile(voterHash),
+    );
+  }
+
+  async deleteVoterDemographicProfile(voterHash: string): Promise<boolean> {
+    const ok = await this.#primaryState.node.store.deleteVoterDemographicProfile(voterHash);
+    if (ok) {
+      await this.#recordWriteAndFanOut(
+        `voter:${voterHash}`,
+        (rep) => rep.deleteVoterDemographicProfile(voterHash),
+      );
+    }
+    return ok;
+  }
+
+  async listOptedInPollGuilds(
+    targetLocale?: "all" | "fr" | "en" | "es" | "de",
+  ): Promise<Array<{ guildId: string; channelId: string }>> {
+    return await this.#executeRead(["polls"], (s) => s.listOptedInPollGuilds(targetLocale));
   }
 }
 

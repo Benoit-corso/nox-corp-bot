@@ -264,12 +264,12 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
   },
   {
     name: "poll",
-    description: "Créer, lister ou clôturer des sondages distribués multi-serveurs",
+    description: "Créer un sondage local, soumettre un sondage distribué ou gérer votre profil",
     options: [
       {
         type: ApplicationCommandOptionTypes.SubCommand,
         name: "create",
-        description: "Créer ou proposer un sondage distribué (diffusé après validation Dev)",
+        description: "Créer un sondage local sur ce serveur uniquement",
         options: [
           {
             type: ApplicationCommandOptionTypes.String,
@@ -290,9 +290,76 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
             required: false,
           },
           {
+            type: ApplicationCommandOptionTypes.Integer,
+            name: "duration_hours",
+            description: "Durée en heures (1 à 720, défaut : 24)",
+            required: false,
+            minValue: 1,
+            maxValue: 720,
+          },
+        ],
+      },
+      {
+        type: ApplicationCommandOptionTypes.SubCommand,
+        name: "submit",
+        description: "Soumettre un sondage distribué à Nox Corp",
+        options: [
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "title",
+            description: "Question du sondage",
+            required: true,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "options",
+            description: "Choix séparés par | (ex: Oui | Non | Neutre)",
+            required: true,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "description",
+            description: "Contexte ou explication optionnelle",
+            required: false,
+          },
+          {
+            type: ApplicationCommandOptionTypes.Integer,
+            name: "duration_hours",
+            description: "Durée d'ouverture en heures (1 à 720, défaut : 48)",
+            required: false,
+            minValue: 1,
+            maxValue: 720,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "publish_at",
+            description: "Date de publication ISO (ex: 2026-12-30T18:00:00Z, optionnel)",
+            required: false,
+          },
+          {
+            type: ApplicationCommandOptionTypes.String,
+            name: "target_locale",
+            description: "Langue cible des serveurs (all, fr, en, es, de)",
+            required: false,
+            choices: [
+              { name: "Tous les serveurs", value: "all" },
+              { name: "Français (fr)", value: "fr" },
+              { name: "English (en)", value: "en" },
+              { name: "Español (es)", value: "es" },
+              { name: "Deutsch (de)", value: "de" },
+            ],
+          },
+        ],
+      },
+      {
+        type: ApplicationCommandOptionTypes.SubCommand,
+        name: "profile",
+        description: "Renseigner ou supprimer votre profil démographique anonyme de vote",
+        options: [
+          {
             type: ApplicationCommandOptionTypes.Boolean,
-            name: "is_public",
-            description: "Afficher sur la page publique du bot (défaut : oui)",
+            name: "delete",
+            description: "Supprimer votre profil anonyme enregistré",
             required: false,
           },
         ],
@@ -300,12 +367,12 @@ export const SENTINEL_SLASH_COMMANDS: CreateApplicationCommand[] = [
       {
         type: ApplicationCommandOptionTypes.SubCommand,
         name: "list",
-        description: "Lister les sondages distribués actifs",
+        description: "Lister les sondages actifs (locaux et distribués)",
       },
       {
         type: ApplicationCommandOptionTypes.SubCommand,
         name: "close",
-        description: "Clôturer un sondage distribué (réservé au développeur du bot)",
+        description: "Clôturer un sondage (local par le staff, distribué par Nox Corp)",
         options: [
           {
             type: ApplicationCommandOptionTypes.String,

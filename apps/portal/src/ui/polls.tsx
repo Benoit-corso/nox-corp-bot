@@ -101,7 +101,7 @@ function PollCard(props: {
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding-top:0.5rem;border-top:1px solid var(--nox-border);">
-        <div style="font-size:0.78rem;color:var(--nox-text-muted);">
+        <div style="font-size:0.78rem;color:var(--nox-text-muted);display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
           {isActive && !session && (
             <a
               href={`/auth/discord/login?next=${encodeURIComponent(`/polls/${poll.slug}`)}`}
@@ -111,8 +111,15 @@ function PollCard(props: {
             </a>
           )}
           {isActive && session && (
-            <span>1 compte Discord = 1 vote unique synchronisé sur tous les serveurs.</span>
+            <span>1 compte Discord = 1 vote unique · Profil anonyme requis.</span>
           )}
+          <a
+            href={`/api/polls/${poll.slug}/dataset`}
+            class="nox-mono"
+            style="color:var(--nox-accent-sage);font-size:0.74rem;"
+          >
+            Dataset JSON anonyme →
+          </a>
         </div>
 
         {isOwner && (
@@ -140,6 +147,41 @@ function PollCard(props: {
           </div>
         )}
       </div>
+
+      {poll.totalVotes > 0 && poll.demographics && (
+        <div class="nox-grid-3" style="padding-top:0.5rem;border-top:1px solid var(--nox-border);">
+          <div class="nox-card-elevated" style="padding:0.65rem 0.8rem;">
+            <div class="nox-label" style="margin-bottom:0.3rem;">Genre (anonyme)</div>
+            <div class="nox-mono" style="font-size:0.74rem;color:var(--nox-text-secondary);">
+              {Object.entries(poll.demographics.byGender)
+                .sort((a, b) =>
+                  b[1] - a[1]
+                )
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(" · ") || "—"}
+            </div>
+          </div>
+          <div class="nox-card-elevated" style="padding:0.65rem 0.8rem;">
+            <div class="nox-label" style="margin-bottom:0.3rem;">Tranches d'âge</div>
+            <div class="nox-mono" style="font-size:0.74rem;color:var(--nox-text-secondary);">
+              {Object.entries(poll.demographics.byAgeBucket)
+                .sort((a, b) => b[1] - a[1])
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(" · ") || "—"}
+            </div>
+          </div>
+          <div class="nox-card-elevated" style="padding:0.65rem 0.8rem;">
+            <div class="nox-label" style="margin-bottom:0.3rem;">Nationalités</div>
+            <div class="nox-mono" style="font-size:0.74rem;color:var(--nox-text-secondary);">
+              {Object.entries(poll.demographics.byNationality)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 5)
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(" · ") || "—"}
+            </div>
+          </div>
+        </div>
+      )}
     </article>
   );
 }
@@ -258,26 +300,102 @@ export function renderPollsPage(params: {
           )}
       </div>
 
+      <div id="nox-poll-profile-modal" class="nox-setup-modal-backdrop" style="display:none;">
+        <div class="nox-setup-modal" style="max-width:440px;">
+          <h2 style="margin:0;font-size:1.05rem;">Profil démographique anonyme</h2>
+          <p style="margin:0;font-size:0.82rem;color:var(--nox-text-secondary);">
+            Requis une seule fois pour participer aux sondages et enrichir les statistiques
+            publiques (aucune identité Discord exposée).
+          </p>
+          <form id="nox-poll-profile-form" style="display:flex;flex-direction:column;gap:0.75rem;">
+            <label style="display:block;">
+              <span class="nox-label">Sexe</span>
+              <select name="gender" class="nox-select" required>
+                <option value="male">Homme</option>
+                <option value="female">Femme</option>
+                <option value="non_binary">Non-binaire</option>
+                <option value="other">Autre</option>
+              </select>
+            </label>
+            <label style="display:block;">
+              <span class="nox-label">Date de naissance</span>
+              <input type="date" name="birthDate" class="nox-input" required />
+            </label>
+            <label style="display:block;">
+              <span class="nox-label">Nationalité (code pays ISO, ex: FR, BE, CH, CA)</span>
+              <input
+                type="text"
+                name="nationality"
+                class="nox-input"
+                maxlength={24}
+                placeholder="FR"
+                required
+              />
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+              <button type="button" id="nox-poll-profile-cancel" class="nox-btn">Annuler</button>
+              <button type="submit" class="nox-btn nox-btn-primary">
+                Enregistrer et voter
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <script
         dangerouslySetInnerHTML={{
           __html: `
 (function() {
   var csrf = ${JSON.stringify(session?.csrfToken ?? "")};
+  var pendingVote = null;
+  var profileModal = document.getElementById('nox-poll-profile-modal');
+  var profileForm = document.getElementById('nox-poll-profile-form');
+  var profileCancel = document.getElementById('nox-poll-profile-cancel');
+  if (profileCancel && profileModal) {
+    profileCancel.addEventListener('click', function() {
+      profileModal.style.display = 'none';
+      pendingVote = null;
+    });
+  }
+  async function submitVote(pollId, optionIndex, profileData) {
+    var body = Object.assign({ optionIndex: optionIndex, csrfToken: csrf }, profileData || {});
+    var res = await fetch('/api/polls/' + encodeURIComponent(pollId) + '/vote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 428) {
+      pendingVote = { pollId: pollId, optionIndex: optionIndex };
+      if (profileModal) profileModal.style.display = 'flex';
+      return;
+    }
+    if (res.ok) {
+      if (profileModal) profileModal.style.display = 'none';
+      pendingVote = null;
+      window.noxToast('Vote enregistré et synchronisé !');
+      refreshPollsLive(true);
+    } else {
+      var err = await res.json().catch(function() { return {}; });
+      window.noxToast(err.error || 'Impossible d\\'enregistrer le vote.', 'error');
+    }
+  }
+  if (profileForm) {
+    profileForm.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      if (!pendingVote) return;
+      var fd = new FormData(profileForm);
+      await submitVote(pendingVote.pollId, pendingVote.optionIndex, {
+        gender: String(fd.get('gender') || ''),
+        birthDate: String(fd.get('birthDate') || ''),
+        nationality: String(fd.get('nationality') || '')
+      });
+    });
+  }
   document.querySelectorAll('.poll-vote-btn').forEach(function(btn) {
     btn.addEventListener('click', async function() {
       var pollId = btn.getAttribute('data-poll-id');
       var optionIndex = Number(btn.getAttribute('data-option-index'));
-      var res = await fetch('/api/polls/' + encodeURIComponent(pollId) + '/vote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ optionIndex: optionIndex, csrfToken: csrf })
-      });
-      if (res.ok) {
-        window.noxToast('Vote enregistré et synchronisé !');
-        refreshPollsLive(true);
-      } else {
-        window.noxToast('Impossible d\\'enregistrer le vote.', 'error');
-      }
+      await submitVote(pollId, optionIndex);
     });
   });
 

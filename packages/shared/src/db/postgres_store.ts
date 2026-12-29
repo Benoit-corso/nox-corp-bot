@@ -1,5 +1,12 @@
 import postgres from "postgres";
 import { createDefaultAutomationRules, sanitizeAutomationRules } from "../automation/rules.ts";
+import {
+  computeAgeBucket,
+  createEmptyDemographicStats,
+  type PollDemographicStats,
+  type VoterDemographicProfile,
+  type VoterGender,
+} from "../demographics.ts";
 import type { LinkFixRuleId } from "../link_fixer/rewriter.ts";
 import type { OAuthProviderId } from "../oauth/types.ts";
 import {
@@ -14,6 +21,7 @@ import {
   type ModerationAction,
   type ModerationCaseRecord,
   type NewsFeedRecord,
+  type PollScope,
   type ScheduledNewsRecord,
   type SentinelStore,
   type SybilCheckResult,
@@ -81,6 +89,7 @@ export class PostgresStore implements SentinelStore {
         "005_dynamic_voice_enabled.sql",
         "006_moderation_and_ticket_meta.sql",
         "007_message_format_and_voice_panel.sql",
+        "008_polls_v2_demographics.sql",
       ]
     ) {
       const schemaUrl = new URL(`./migrations/${file}`, import.meta.url);
@@ -639,12 +648,18 @@ export class PostgresStore implements SentinelStore {
     createdByUsername: string;
     isPublic: boolean;
     status: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    targetLocale?: "all" | GuildLocale;
+    durationSeconds?: number;
+    publishAtIso?: string;
     endsAtIso?: string;
   }): Promise<DistributedPollRecord> {
     const rows = await this.sql`
       INSERT INTO distributed_polls (
         id, slug, title, description, options_json,
-        created_by_user_id, created_by_username, is_public, status, ends_at
+        created_by_user_id, created_by_username, is_public, status,
+        scope, source_guild_id, target_locale, duration_seconds, publish_at, ends_at
       ) VALUES (
         ${params.id},
         ${params.slug},
@@ -655,6 +670,11 @@ export class PostgresStore implements SentinelStore {
         ${params.createdByUsername},
         ${params.isPublic},
         ${params.status},
+        ${params.scope ?? "distributed"},
+        ${params.sourceGuildId ?? null},
+        ${params.targetLocale ?? "all"},
+        ${params.durationSeconds ?? 86400},
+        ${params.publishAtIso ?? null},
         ${params.endsAtIso ?? null}
       )
       RETURNING *
@@ -675,11 +695,29 @@ export class PostgresStore implements SentinelStore {
   async listPolls(options?: {
     publicOnly?: boolean;
     status?: DistributedPollStatus;
+    scope?: PollScope;
+    sourceGuildId?: string;
+    dueToPublishBeforeIso?: string;
+    dueToCloseBeforeIso?: string;
   }): Promise<DistributedPollWithResults[]> {
     const rows = await this.sql`
       SELECT * FROM distributed_polls
       WHERE (${options?.publicOnly ?? false} = FALSE OR is_public = TRUE)
         AND (${options?.status ?? null}::text IS NULL OR status = ${options?.status ?? null})
+        AND (${options?.scope ?? null}::text IS NULL OR scope = ${options?.scope ?? null})
+        AND (${options?.sourceGuildId ?? null}::text IS NULL OR source_guild_id = ${
+      options?.sourceGuildId ?? null
+    })
+        AND (${
+      options?.dueToPublishBeforeIso ?? null
+    }::timestamptz IS NULL OR (publish_at IS NOT NULL AND publish_at <= ${
+      options?.dueToPublishBeforeIso ?? null
+    }::timestamptz))
+        AND (${
+      options?.dueToCloseBeforeIso ?? null
+    }::timestamptz IS NULL OR (ends_at IS NOT NULL AND ends_at <= ${
+      options?.dueToCloseBeforeIso ?? null
+    }::timestamptz))
       ORDER BY created_at DESC
       LIMIT 50
     `;
@@ -687,12 +725,14 @@ export class PostgresStore implements SentinelStore {
     for (const row of rows) {
       const poll = this.#mapPoll(row);
       const { counts, totalVotes } = await this.getPollVoteCounts(poll.id);
+      const demographics = await this.getPollDemographicStats(poll.id);
       const deployments = await this.listPollDeployments(poll.id);
       result.push({
         ...poll,
         counts,
         totalVotes,
         guildCount: deployments.length,
+        demographics,
       });
     }
     return result;
@@ -701,9 +741,15 @@ export class PostgresStore implements SentinelStore {
   async updatePollStatus(
     pollId: string,
     status: DistributedPollStatus,
+    patch?: { endsAtIso?: string; publishAtIso?: string },
   ): Promise<DistributedPollRecord | undefined> {
     const rows = await this.sql`
-      UPDATE distributed_polls SET status = ${status} WHERE id = ${pollId} RETURNING *
+      UPDATE distributed_polls
+      SET status = ${status},
+          ends_at = COALESCE(${patch?.endsAtIso ?? null}::timestamptz, ends_at),
+          publish_at = COALESCE(${patch?.publishAtIso ?? null}::timestamptz, publish_at)
+      WHERE id = ${pollId}
+      RETURNING *
     `;
     return rows[0] ? this.#mapPoll(rows[0]) : undefined;
   }
@@ -752,15 +798,30 @@ export class PostgresStore implements SentinelStore {
     discordUserId: string;
     optionIndex: number;
     sourceGuildId?: string;
+    voterGender?: string;
+    voterAgeBucket?: string;
+    voterNationality?: string;
   }): Promise<{ counts: number[]; totalVotes: number }> {
     await this.sql`
-      INSERT INTO distributed_poll_votes (poll_id, discord_user_id, option_index, source_guild_id)
-      VALUES (${params.pollId}, ${params.discordUserId}, ${params.optionIndex}, ${
-      params.sourceGuildId ?? null
-    })
+      INSERT INTO distributed_poll_votes (
+        poll_id, discord_user_id, option_index, source_guild_id,
+        voter_gender, voter_age_bucket, voter_nationality
+      )
+      VALUES (
+        ${params.pollId},
+        ${params.discordUserId},
+        ${params.optionIndex},
+        ${params.sourceGuildId ?? null},
+        ${params.voterGender ?? null},
+        ${params.voterAgeBucket ?? null},
+        ${params.voterNationality ?? null}
+      )
       ON CONFLICT (poll_id, discord_user_id) DO UPDATE SET
         option_index = EXCLUDED.option_index,
         source_guild_id = EXCLUDED.source_guild_id,
+        voter_gender = COALESCE(EXCLUDED.voter_gender, distributed_poll_votes.voter_gender),
+        voter_age_bucket = COALESCE(EXCLUDED.voter_age_bucket, distributed_poll_votes.voter_age_bucket),
+        voter_nationality = COALESCE(EXCLUDED.voter_nationality, distributed_poll_votes.voter_nationality),
         voted_at = NOW()
     `;
     return await this.getPollVoteCounts(params.pollId);
@@ -789,13 +850,125 @@ export class PostgresStore implements SentinelStore {
     return { counts, totalVotes };
   }
 
-  async listOptedInPollGuilds(): Promise<Array<{ guildId: string; channelId: string }>> {
+  async getPollDemographicStats(pollId: string): Promise<PollDemographicStats> {
+    const stats = createEmptyDemographicStats();
+    const rows = await this.sql`
+      SELECT voter_gender, voter_age_bucket, voter_nationality
+      FROM distributed_poll_votes
+      WHERE poll_id = ${pollId}
+    `;
+    for (const r of rows) {
+      if (r.voter_gender) {
+        const g = String(r.voter_gender);
+        stats.byGender[g] = (stats.byGender[g] ?? 0) + 1;
+      }
+      if (r.voter_age_bucket) {
+        const a = String(r.voter_age_bucket);
+        stats.byAgeBucket[a] = (stats.byAgeBucket[a] ?? 0) + 1;
+      }
+      if (r.voter_nationality) {
+        const n = String(r.voter_nationality);
+        stats.byNationality[n] = (stats.byNationality[n] ?? 0) + 1;
+      }
+    }
+    return stats;
+  }
+
+  async castPollDistributionVote(params: {
+    pollId: string;
+    guildId: string;
+    discordUserId: string;
+    accept: boolean;
+  }): Promise<{ yes: number; no: number }> {
+    await this.sql`
+      INSERT INTO distributed_poll_distribution_votes (poll_id, guild_id, discord_user_id, accept)
+      VALUES (${params.pollId}, ${params.guildId}, ${params.discordUserId}, ${params.accept})
+      ON CONFLICT (poll_id, guild_id, discord_user_id) DO UPDATE SET
+        accept = EXCLUDED.accept,
+        voted_at = NOW()
+    `;
+    return await this.getPollDistributionVoteCounts(params.pollId, params.guildId);
+  }
+
+  async getPollDistributionVoteCounts(
+    pollId: string,
+    guildId: string,
+  ): Promise<{ yes: number; no: number }> {
+    const rows = await this.sql`
+      SELECT
+        COALESCE(SUM(CASE WHEN accept THEN 1 ELSE 0 END), 0)::int AS yes_cnt,
+        COALESCE(SUM(CASE WHEN NOT accept THEN 1 ELSE 0 END), 0)::int AS no_cnt
+      FROM distributed_poll_distribution_votes
+      WHERE poll_id = ${pollId} AND guild_id = ${guildId}
+    `;
+    return {
+      yes: Number(rows[0]?.yes_cnt ?? 0),
+      no: Number(rows[0]?.no_cnt ?? 0),
+    };
+  }
+
+  async upsertVoterDemographicProfile(params: {
+    voterHash: string;
+    gender: VoterGender;
+    birthDateIso: string;
+    nationality: string;
+  }): Promise<VoterDemographicProfile> {
+    const rows = await this.sql`
+      INSERT INTO voter_demographic_profiles (voter_hash, gender, birth_date, nationality, updated_at)
+      VALUES (${params.voterHash}, ${params.gender}, ${params.birthDateIso}::date, ${params.nationality}, NOW())
+      ON CONFLICT (voter_hash) DO UPDATE SET
+        gender = EXCLUDED.gender,
+        birth_date = EXCLUDED.birth_date,
+        nationality = EXCLUDED.nationality,
+        updated_at = NOW()
+      RETURNING *
+    `;
+    const birthIso = new Date(rows[0].birth_date).toISOString().slice(0, 10);
+    return {
+      voterHash: String(rows[0].voter_hash),
+      gender: String(rows[0].gender) as VoterGender,
+      birthDateIso: birthIso,
+      ageBucket: computeAgeBucket(birthIso),
+      nationality: String(rows[0].nationality),
+      updatedAtIso: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async getVoterDemographicProfile(
+    voterHash: string,
+  ): Promise<VoterDemographicProfile | undefined> {
+    const rows = await this.sql`
+      SELECT * FROM voter_demographic_profiles WHERE voter_hash = ${voterHash} LIMIT 1
+    `;
+    if (!rows[0]) return undefined;
+    const birthIso = new Date(rows[0].birth_date).toISOString().slice(0, 10);
+    return {
+      voterHash: String(rows[0].voter_hash),
+      gender: String(rows[0].gender) as VoterGender,
+      birthDateIso: birthIso,
+      ageBucket: computeAgeBucket(birthIso),
+      nationality: String(rows[0].nationality),
+      updatedAtIso: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async deleteVoterDemographicProfile(voterHash: string): Promise<boolean> {
+    const rows = await this.sql`
+      DELETE FROM voter_demographic_profiles WHERE voter_hash = ${voterHash} RETURNING voter_hash
+    `;
+    return rows.length > 0;
+  }
+
+  async listOptedInPollGuilds(
+    targetLocale?: "all" | GuildLocale,
+  ): Promise<Array<{ guildId: string; channelId: string }>> {
     const rows = await this.sql`
       SELECT guild_id, distributed_polls_channel_id
       FROM guild_configs
       WHERE distributed_polls_enabled = TRUE
         AND distributed_polls_channel_id IS NOT NULL
         AND distributed_polls_channel_id <> ''
+        AND (${targetLocale ?? "all"} = 'all' OR locale = ${targetLocale ?? "all"})
     `;
     return rows.map((r) => ({
       guildId: String(r.guild_id),
@@ -817,6 +990,11 @@ export class PostgresStore implements SentinelStore {
       createdByUsername: String(row.created_by_username),
       isPublic: Boolean(row.is_public),
       status: String(row.status) as DistributedPollStatus,
+      scope: (row.scope ? String(row.scope) : "distributed") as PollScope,
+      sourceGuildId: row.source_guild_id ? String(row.source_guild_id) : undefined,
+      targetLocale: (row.target_locale ? String(row.target_locale) : "all") as "all" | GuildLocale,
+      durationSeconds: Number(row.duration_seconds ?? 86400),
+      publishAtIso: row.publish_at ? new Date(row.publish_at).toISOString() : undefined,
       endsAtIso: row.ends_at ? new Date(row.ends_at).toISOString() : undefined,
       createdAtIso: new Date(row.created_at).toISOString(),
     };
