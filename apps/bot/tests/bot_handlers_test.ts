@@ -1702,5 +1702,58 @@ Deno.test("bot/voice_panel & messageFormat - sends control panel in dynamic voic
   });
   assert(discord.interactionReplies.at(-1)?.content.includes("verrouillé"));
 
+  // 5. If deleteChannel fails permanently while empty, channel stays registered so rejoin + panel still work
+  const origDelete = discord.deleteChannel.bind(discord);
+  let failDelete = true;
+  discord.deleteChannel = (chId: string) => {
+    if (failDelete) return Promise.reject(new Error("Missing Access"));
+    return origDelete(chId);
+  };
+
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_vp",
+    userId: "u_1",
+    username: "Nox",
+    oldChannelId: createdVcId,
+  });
+  assertEquals(await bus.isDynamicVoiceChannel(createdVcId), true);
+
+  // Rejoin and click toggle_lock -> panel still works
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_vp",
+    userId: "u_1",
+    username: "Nox",
+    newChannelId: createdVcId,
+  });
+  await engine.handleButtonInteraction({
+    interactionId: "i_unlock",
+    interactionToken: "t_unlock",
+    guildId: "guild_vp",
+    channelId: createdVcId,
+    userId: "u_1",
+    username: "Nox",
+    isStaff: false,
+    customId: "dvoice:toggle_lock",
+  });
+  assert(discord.interactionReplies.at(-1)?.content.includes("ouvert"));
+
+  // 6. Now allow deleteChannel on retry (fail once, succeed on unlock retry) -> channel deleted & unregistered
+  let attempts = 0;
+  discord.deleteChannel = (chId: string) => {
+    attempts++;
+    if (attempts === 1) return Promise.reject(new Error("Locked"));
+    failDelete = false;
+    return origDelete(chId);
+  };
+  await engine.handleVoiceStateUpdate({
+    guildId: "guild_vp",
+    userId: "u_1",
+    username: "Nox",
+    oldChannelId: createdVcId,
+  });
+  assertEquals(attempts, 2);
+  assertEquals(discord.deletedChannels.includes(createdVcId), true);
+  assertEquals(await bus.isDynamicVoiceChannel(createdVcId), false);
+
   await bus.close();
 });

@@ -528,15 +528,55 @@ export class SentinelBotEngine {
       if (await this.#bus.isDynamicVoiceChannel(event.oldChannelId)) {
         const remaining = await this.#bus.trackDynamicVoiceLeave(event.oldChannelId, event.userId);
         if (remaining <= 0) {
-          await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty")
-            .catch(() => {});
-          await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
-          this.#lockedDynamicVoiceChannels.delete(event.oldChannelId);
-          await this.#bus.publishEvent({
-            type: "dashboard.sync",
-            guildId: event.guildId,
-            scope: "overview",
-          }).catch(() => {});
+          let deleted = false;
+          try {
+            await this.#discord.deleteChannel(event.oldChannelId, "Dynamic voice channel empty");
+            deleted = true;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes("10003") || msg.includes("404") || msg.includes("Unknown Channel")) {
+              deleted = true;
+            } else {
+              this.#logger.warn("Failed to delete empty dynamic voice channel, retrying unlocked", {
+                guildId: event.guildId,
+                channelId: event.oldChannelId,
+                error: msg,
+              });
+              await this.#discord.setVoiceChannelLocked(event.guildId, event.oldChannelId, false)
+                .catch(() => {});
+              try {
+                await this.#discord.deleteChannel(
+                  event.oldChannelId,
+                  "Dynamic voice channel empty",
+                );
+                deleted = true;
+              } catch (retryErr) {
+                const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+                if (
+                  retryMsg.includes("10003") || retryMsg.includes("404") ||
+                  retryMsg.includes("Unknown Channel")
+                ) {
+                  deleted = true;
+                } else {
+                  this.#logger.error("Dynamic voice channel deletion failed after unlock retry", {
+                    guildId: event.guildId,
+                    channelId: event.oldChannelId,
+                    error: retryMsg,
+                  });
+                }
+              }
+            }
+          }
+
+          if (deleted) {
+            await this.#bus.unregisterDynamicVoiceChannel(event.oldChannelId);
+            this.#lockedDynamicVoiceChannels.delete(event.oldChannelId);
+            await this.#bus.publishEvent({
+              type: "dashboard.sync",
+              guildId: event.guildId,
+              scope: "overview",
+            }).catch(() => {});
+          }
         }
       }
     }

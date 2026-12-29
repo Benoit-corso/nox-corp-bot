@@ -578,11 +578,25 @@ export class DiscordenoAdapter implements DiscordAdapter {
     channelId: string,
     locked: boolean,
   ): Promise<void> {
+    if (locked) {
+      await this.bot.helpers.editChannelPermissionOverrides(channelId, {
+        id: this.bot.id,
+        type: OverwriteTypes.Member,
+        allow: [
+          "VIEW_CHANNEL",
+          "CONNECT",
+          "MANAGE_CHANNELS",
+          "MOVE_MEMBERS",
+          "SEND_MESSAGES",
+        ],
+        deny: [],
+      }).catch(() => {});
+    }
     await this.bot.helpers.editChannelPermissionOverrides(channelId, {
       id: BigInt(guildId),
       type: OverwriteTypes.Role,
       deny: locked ? ["CONNECT"] : [],
-      allow: locked ? [] : ["CONNECT"],
+      allow: [],
     });
   }
 
